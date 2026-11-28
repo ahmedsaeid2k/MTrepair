@@ -8,57 +8,78 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  contents: read
+
 jobs:
   build-windows:
     name: Build Windows Application (.exe)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci || npm install
+        run: npm ci
+
+      - name: Verify, Lint & Test
+        run: npm run verify && npm run lint && npm test
 
       - name: Build Windows Installer & Portable EXE
         run: npm run build:win
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate SHA-256 Checksums
+        shell: pwsh
+        run: |
+          Get-ChildItem -Path dist-desktop -Filter *.exe | ForEach-Object {
+            $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content -Path dist-desktop/SHA256SUMS.txt -Encoding UTF8
 
       - name: Upload Windows Artifacts (.exe)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: microERP-Windows-EXE
-          path: dist-desktop/*.exe
+          path: |
+            dist-desktop/*.exe
+            dist-desktop/SHA256SUMS.txt
 
   build-mac:
     name: Build macOS Application (.dmg)
     runs-on: macos-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
           cache: 'npm'
 
       - name: Install dependencies
-        run: npm ci || npm install
+        run: npm ci
+
+      - name: Verify, Lint & Test
+        run: npm run verify && npm run lint && npm test
 
       - name: Build macOS DMG
         run: npm run build:mac
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate SHA-256 Checksums
+        run: |
+          (cd dist-desktop && shasum -a 256 *.dmg > SHA256SUMS.txt)
 
       - name: Upload Mac Artifacts (.dmg)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: microERP-Mac-DMG
-          path: dist-desktop/*.dmg
+          path: |
+            dist-desktop/*.dmg
+            dist-desktop/SHA256SUMS.txt

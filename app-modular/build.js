@@ -6,7 +6,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
 
 const startTime = Date.now();
 const rootDir = __dirname;
@@ -19,11 +19,11 @@ console.log('🚀 Starting microERP Modular Build...');
 
 // 0. Offline Barcode Library support
 const jsBarcodeFile = path.join(rootDir, '../assets/JsBarcode.all.min.js');
-let jsBarcodeTag = '<script src="https://cdnjs.cloudflare.com/ajax/libs/jsbarcode/3.12.3/JsBarcode.all.min.js"></script>';
-if (fs.existsSync(jsBarcodeFile)) {
-  const barcodeJs = fs.readFileSync(jsBarcodeFile, 'utf8');
-  jsBarcodeTag = `<script>\n/* Embedded JsBarcode for 100% Offline Support */\n${barcodeJs}\n</script>`;
+if (!fs.existsSync(jsBarcodeFile)) {
+  throw new Error(`Missing vendored JsBarcode file: ${jsBarcodeFile}`);
 }
+const barcodeJs = fs.readFileSync(jsBarcodeFile, 'utf8');
+const jsBarcodeTag = `<script>\n/* Embedded JsBarcode for 100% Offline Support */\n${barcodeJs}\n</script>`;
 
 // 1. CSS Files to bundle in exact order
 const cssFiles = [
@@ -112,7 +112,7 @@ const distHtml = `<!doctype html>
 <meta name="theme-color" content="#2563eb">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://generativelanguage.googleapis.com; object-src 'none'; base-uri 'self';">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://generativelanguage.googleapis.com; object-src 'none'; base-uri 'self';">
 <title>ميكروERP | نظام إدارة الصيانة والمبيعات المتكامل (Production Release)</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -144,7 +144,7 @@ fs.writeFileSync(rootHtmlPath, distHtml);
 const tempJsFile = path.join(distDir, '_temp_verify.js');
 fs.writeFileSync(tempJsFile, combinedJs);
 try {
-  execSync(`node -c "${tempJsFile}"`);
+  execFileSync('node', ['-c', tempJsFile]);
   console.log('✅ Bundle JavaScript Syntax Verification: PASSED (100% Error-Free)');
 } catch(err) {
   console.error('❌ Bundle Syntax Verification FAILED:', err.message);

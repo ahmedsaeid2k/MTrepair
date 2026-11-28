@@ -1,15 +1,14 @@
-const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycby-rkoaYfBuahnMc_dxPuzGepC-H5SJChwm5AJJ_bkwdmEswFhJ7tBoBbMel4gQyxUL/exec';
+const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbzSJpD2jKfkitaYOezTzLU_ejcxpSR6zmB-F-Axd9d3Rb22v4JPSkbfdMIzx08huKu0/exec';
+const ALLOWED_API_URLS = [DEFAULT_API_URL];
 
 function getApiUrl(){
   try {
-    const custom = localStorage.getItem('microerp_api_url');
-    // If the saved custom URL is the known deprecated script, clean it up automatically
-    if (custom && custom.includes('AKfycbzpi81aPJwwsvHCqUKCkUxEhT0l4NnLgcCBPab1xjvx0B3vhzamCVkwiohrOCfWkKcm')) {
-      localStorage.removeItem('microerp_api_url');
-      return DEFAULT_API_URL;
+    const custom = (localStorage.getItem('microerp_api_url') || '').trim();
+    if (custom && ALLOWED_API_URLS.includes(custom)) {
+      return custom;
     }
-    if (custom && custom.trim().startsWith('https://script.google.com/macros/s/')) {
-      return custom.trim();
+    if (custom) {
+      localStorage.removeItem('microerp_api_url');
     }
   } catch(e){}
   return DEFAULT_API_URL;
@@ -44,75 +43,10 @@ function getSessionToken() {
   }
 }
 
-let _silentReauthPromise = null;
 async function trySilentReauth() {
-  if (!navigator.onLine) return false;
-  if (_silentReauthPromise) return _silentReauthPromise;
-
-  _silentReauthPromise = (async () => {
-    try {
-      const userName = (typeof state !== 'undefined' && state && state.user && state.user.name)
-        ? String(state.user.name).trim()
-        : '';
-      if (!userName) return false;
-
-      const candidates = [];
-      try {
-        const rawVault = localStorage.getItem('microerp_auth_vault');
-        if (rawVault) {
-          const vault = JSON.parse(rawVault);
-          const entry = vault[userName.toLowerCase()];
-          if (entry) {
-            if (entry.serverHash) candidates.push(entry.serverHash);
-          }
-        }
-      } catch(e) {}
-
-      // Also check any legacy stored user objects that might still hold Password
-      try {
-        const permRaw = localStorage.getItem('microerp_users_permanent');
-        if (permRaw) {
-          const permList = JSON.parse(permRaw);
-          if (Array.isArray(permList)) {
-            const u = permList.find(x => x && x.Name && String(x.Name).trim().toLowerCase() === userName.toLowerCase());
-            if (u && (u.Password || u.password)) candidates.push(String(u.Password || u.password).trim());
-          }
-        }
-      } catch(e) {}
-
-      const uniqueCreds = [...new Set(candidates.filter(Boolean))];
-      for (const cred of uniqueCreds) {
-        try {
-          const controller = new AbortController();
-          const timeout = setTimeout(() => controller.abort(), 15000);
-          const res = await fetch(getApiUrl(), {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-            body: JSON.stringify({ action: 'login', name: userName, password: cred }),
-            signal: controller.signal
-          });
-          clearTimeout(timeout);
-          const json = await res.json();
-          if (json && json.ok && json.sessionToken) {
-            state.sessionToken = json.sessionToken;
-            try {
-              sessionStorage.setItem('microerp_session_token', json.sessionToken);
-              localStorage.setItem('microerp_session_token', json.sessionToken);
-            } catch(e) {}
-            console.log('[session] Silent background session token renewal succeeded.');
-            return true;
-          }
-        } catch(e) {}
-      }
-      return false;
-    } catch(e) {
-      return false;
-    } finally {
-      _silentReauthPromise = null;
-    }
-  })();
-
-  return _silentReauthPromise;
+  // Security: Never replay client-stored password hashes or cached passwords to action='login'.
+  // Session renewal must happen via explicit user re-authentication (promptCloudReauthModal).
+  return false;
 }
 
 let _reauthModalShown = false;
@@ -527,10 +461,42 @@ function getCache(key, fallback){
   } catch(e) { return fallback; }
 }
 
+function _scrubGeminiKeyFromSettings(settingsObj) {
+  if (typeof sanitizeSettingsForCache === 'function') {
+    return sanitizeSettingsForCache(settingsObj);
+  }
+  const copy = JSON.parse(JSON.stringify(settingsObj || {}));
+  if (copy && copy.gemini) {
+    if (typeof copy.gemini === 'string') {
+      try {
+        const g = JSON.parse(copy.gemini);
+        delete g.apiKey;
+        copy.gemini = JSON.stringify(g);
+      } catch (e) {
+        delete copy.gemini;
+      }
+    } else if (typeof copy.gemini === 'object') {
+      delete copy.gemini.apiKey;
+    }
+  }
+  return copy;
+}
+
+function sanitizeCachePayload(key, val) {
+  if (!val || typeof val !== 'object') return val;
+  if (key === 'settings' || key === 'getSettings') {
+    return _scrubGeminiKeyFromSettings(val);
+  }
+  if (key === 'getBootstrapData' && val.settings && typeof val.settings === 'object') {
+    return { ...val, settings: _scrubGeminiKeyFromSettings(val.settings) };
+  }
+  return val;
+}
+
 function setCache(key, val){
   const cacheObj = {
     _cacheTimestamp: Date.now(),
-    data: val
+    data: sanitizeCachePayload(key, val)
   };
   return safeLocalStorageSet('microerp_cache_' + key, cacheObj);
 }
@@ -551,6 +517,10 @@ function saveSyncQueue(q){
   updateSyncStatusPill();
 }
 function addToSyncQueue(action, data){
+  if (action === 'saveSetting' && data && data.key === 'gemini') {
+    console.warn('[addToSyncQueue] Refusing to persist secret setting "gemini" in offline sync queue.');
+    return false;
+  }
   const q = getSyncQueue();
   // Strip sessionToken from offline queue storage in localStorage to prevent token exposure on disk
   const itemData = { ...(data || {}) };
@@ -786,73 +756,29 @@ function convertTrackedToReceipt(tr){
 }
 
 /**
- * Reconcile and synchronize any newer sequential receipts from cloud
- * Guarantees that receipts created on other terminals (e.g. MT-2026-0098..0105+)
- * are pulled down immediately, even in local/offline token states.
+ * Reconcile and synchronize any newer receipts from cloud using authenticated endpoint
  */
 let isReconcilingReceipts = false;
 async function syncMissingReceiptsFromCloud(){
-  if (!navigator.onLine || isReconcilingReceipts) return 0;
+  if (!navigator.onLine || isReconcilingReceipts || typeof state === 'undefined' || !state.user) return 0;
   isReconcilingReceipts = true;
 
   try {
-    const curYear = new Date().getFullYear();
-    const prefix = `MT-${curYear}-`;
-    let maxSeq = 0;
-    const list = state.receipts || [];
-    for (const r of list) {
-      const rn = String(r.receiptNumber || r.ReceiptNumber || '').trim();
-      if (rn.startsWith(prefix)) {
-        const numPart = parseInt(rn.slice(prefix.length), 10);
-        if (!isNaN(numPart) && numPart > maxSeq) {
-          maxSeq = numPart;
-        }
-      }
-    }
+    const rows = await apiGet('getReceipts', { _force: true });
+    if (!Array.isArray(rows) || !rows.length) return 0;
 
-    let addedCount = 0;
-    let nextSeq = maxSeq + 1;
-    const url = getApiUrl();
-    const maxLookahead = 60;
-    let lookaheadCount = 0;
-    let consecutiveMisses = 0;
+    const existingNums = new Set(
+      (state.receipts || []).map(x => String(x.receiptNumber || x.ReceiptNumber || '').trim()).filter(Boolean)
+    );
+    const cloudReceipts = rows.map(r => (typeof rowToReceipt === 'function') ? rowToReceipt(r) : r);
+    const addedCount = cloudReceipts.filter(r => {
+      const rn = String((r && (r.receiptNumber || r.ReceiptNumber)) || '').trim();
+      return rn && !existingNums.has(rn);
+    }).length;
 
-    while (lookaheadCount < maxLookahead && consecutiveMisses < 2) {
-      const rNum = prefix + String(nextSeq).padStart(4, '0');
-      try {
-        const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 6000);
-        const res = await fetch(`${url}?action=trackReceipt&r=${encodeURIComponent(rNum)}`, {
-          signal: controller.signal
-        }).then(r => r.json()).catch(() => null);
-        clearTimeout(timeout);
-
-        if (res && res.found && res.receipt) {
-          consecutiveMisses = 0;
-          const fullR = convertTrackedToReceipt(res.receipt);
-          if (fullR) {
-            const exists = (state.receipts || []).some(x => String(x.receiptNumber || x.ReceiptNumber).trim() === fullR.receiptNumber);
-            if (!exists) {
-              if (!state.receipts) state.receipts = [];
-              state.receipts.push(fullR);
-              addedCount++;
-            }
-          }
-          nextSeq++;
-          lookaheadCount++;
-          await new Promise(r => setTimeout(r, 200));
-        } else {
-          consecutiveMisses++;
-          nextSeq++;
-          lookaheadCount++;
-          if (consecutiveMisses >= 2) break;
-          await new Promise(r => setTimeout(r, 200));
-        }
-      } catch(fetchErr) {
-        consecutiveMisses++;
-        if (consecutiveMisses >= 2) break;
-      }
-    }
+    state.receipts = (typeof mergeCloudReceiptsWithLocal === 'function')
+      ? mergeCloudReceiptsWithLocal(cloudReceipts, state.receipts)
+      : cloudReceipts;
 
     if (addedCount > 0) {
       if (typeof recoverAndSyncAllCustomerPhones === 'function') {
@@ -864,10 +790,12 @@ async function syncMissingReceiptsFromCloud(){
         return numB.localeCompare(numA, undefined, { numeric: true });
       });
       setCache('receipts', state.receipts);
-      console.log(`[syncMissingReceiptsFromCloud] Added ${addedCount} receipts (latest: MT-${curYear}-${String(nextSeq - 1).padStart(4, '0')})`);
+      console.log(`[syncMissingReceiptsFromCloud] Added ${addedCount} receipts from authenticated cloud sync`);
       if (typeof renderMain === 'function' && state.currentSection === 'maintenance') {
         renderMain();
       }
+    } else {
+      setCache('receipts', state.receipts);
     }
     return addedCount;
   } catch(e) {
@@ -890,6 +818,11 @@ async function syncMissingReceiptsFromCloud(){
 const _swrCache = {};      // { [cacheKey]: { data, timestamp } }
 const _inflightReqs = {};  // { [cacheKey]: Promise }
 const SWR_TTL_MS = 10000;  // 10-second freshness window
+
+function clearApiMemoryCaches() {
+  Object.keys(_swrCache).forEach(k => delete _swrCache[k]);
+  Object.keys(_inflightReqs).forEach(k => delete _inflightReqs[k]);
+}
 
 function _getSWRKey(action, params) {
   return action + (params ? '|' + JSON.stringify(params) : '');
@@ -979,8 +912,8 @@ async function apiPost(action, data){
   if (!payloadData.clientRef && !payloadData.ClientRef) {
     payloadData.clientRef = generateUUID();
   }
-  // Security & Resilience: login requests must never enter offline queue
-  if (action === 'login') {
+  // Security & Resilience: login and secret settings must never enter offline queue
+  if (action === 'login' || (action === 'saveSetting' && data && data.key === 'gemini')) {
     return apiPostDirect(action, data);
   }
   if(!navigator.onLine){
@@ -1019,14 +952,28 @@ async function apiPost(action, data){
         if (renewed) {
           json = await executePost(getSessionToken());
         } else {
+          if (payloadData.supervisorAuthToken) {
+            const expiredErr = new Error(json.error || 'انتهت صلاحية جلسة العمل');
+            expiredErr.isServerError = true;
+            expiredErr.statusCode = 401;
+            throw expiredErr;
+          }
           console.warn(`apiPost detected expired session on ${action}. Enqueuing for background sync.`);
           addToSyncQueue(action, payloadData);
           return { ok: true, offline: true, clientRef: payloadData.clientRef };
         }
       }
-      if(json && json.error) throw new Error(json.error);
+      if(json && json.error){
+        const serverErr = new Error(json.error);
+        serverErr.isServerError = true;
+        if (json.statusCode) serverErr.statusCode = json.statusCode;
+        throw serverErr;
+      }
       return json;
     } catch(e) {
+      if (e && e.isServerError) {
+        throw e;
+      }
       console.warn(`apiPost network error on ${action}, enqueuing for background sync:`, e.message);
       addToSyncQueue(action, payloadData);
       return { ok: true, offline: true, clientRef: payloadData.clientRef };
@@ -1077,10 +1024,18 @@ async function apiPostDirect(action, data, timeoutMs = 45000) {
       if (renewed) {
         json = await executeDirect(getSessionToken());
       } else {
-        throw new Error(json.error || 'انتهت صلاحية جلسة العمل');
+        const expiredErr = new Error(json.error || 'انتهت صلاحية جلسة العمل');
+        expiredErr.isServerError = true;
+        if (json.statusCode) expiredErr.statusCode = json.statusCode;
+        throw expiredErr;
       }
     }
-    if (json && json.error) throw new Error(json.error);
+    if (json && json.error) {
+      const serverErr = new Error(json.error);
+      serverErr.isServerError = true;
+      if (json.statusCode) serverErr.statusCode = json.statusCode;
+      throw serverErr;
+    }
     return json;
   });
 }
@@ -1106,11 +1061,11 @@ async function syncOfflineQueue(isManual = false){
           token = getSessionToken();
         }
         let bOk = false;
+        let added = 0;
         if (token && !String(token).startsWith('offline_token_')) {
           bOk = await fetchBootstrapData(true);
+          added = await syncMissingReceiptsFromCloud();
         }
-        // Always run sequential receipts reconciliation to ensure MT-2026-0098..0105+ are pulled!
-        const added = await syncMissingReceiptsFromCloud();
         if (typeof recoverAndSyncAllCustomerPhones === 'function') {
           recoverAndSyncAllCustomerPhones(false, true);
         }

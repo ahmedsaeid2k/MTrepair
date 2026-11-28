@@ -145,13 +145,53 @@ async function renderPublicTrackingPortal(receiptNum = ''){
       (x.receiptNumber && String(x.receiptNumber).trim().toLowerCase() === cleanQuery.toLowerCase())
     );
     if(match){
-      const safeMatch = (typeof normalizeReceipt === 'function') ? normalizeReceipt(match) : { ...match };
-      // Strip sensitive internal fields
-      delete safeMatch.password;
-      if(safeMatch.device) delete safeMatch.device.password;
-      delete safeMatch.technician;
-      delete safeMatch.partsCost;
-      delete safeMatch.bonus;
+      const safeMatch = JSON.parse(JSON.stringify(match));
+      // Preserve totalCost before scrubbing internal cost breakdown
+      if(safeMatch.totalCost == null){
+        safeMatch.totalCost = Number(safeMatch.cost || 0) + Number(safeMatch.partsCost || 0) + Number(safeMatch.otherAccountAmount || 0);
+      }
+      // Strip sensitive internal fields and device passwords (both lowercase & PascalCase)
+      ['password', 'Password', 'passcode', 'Passcode', 'trackToken', 'TrackToken',
+       'partsList', 'PartsList', 'serviceItems', 'ServiceItems',
+       'technician', 'Technician', 'partsCost', 'PartsCost', 'bonus', 'Bonus'].forEach(k => {
+        delete safeMatch[k];
+      });
+      const stripDevicePasscodes = (devList) => {
+        const arr = typeof devList === 'string'
+          ? (() => { try { return JSON.parse(devList); } catch (e) { return null; } })()
+          : devList;
+        if (!Array.isArray(arr)) return devList;
+        const cleaned = arr.map(d => {
+          if (!d || typeof d !== 'object') return d;
+          const dc = { ...d };
+          delete dc.password;
+          delete dc.Password;
+          delete dc.passcode;
+          delete dc.Passcode;
+          return dc;
+        });
+        return typeof devList === 'string' ? JSON.stringify(cleaned) : cleaned;
+      };
+      if(safeMatch.device && typeof safeMatch.device === 'object'){
+        delete safeMatch.device.password;
+        delete safeMatch.device.Password;
+        delete safeMatch.device.passcode;
+        delete safeMatch.device.Passcode;
+      }
+      if(safeMatch.devices != null){
+        safeMatch.devices = stripDevicePasscodes(safeMatch.devices);
+      }
+      if(safeMatch.Devices != null){
+        safeMatch.Devices = stripDevicePasscodes(safeMatch.Devices);
+      }
+      if(safeMatch.customer && typeof safeMatch.customer === 'object' && safeMatch.customer.name){
+        const firstName = String(safeMatch.customer.name).trim().split(/\s+/)[0] || '';
+        safeMatch.customer.name = firstName ? (firstName + ' ***') : '***';
+      }
+      if(safeMatch.CustomerName){
+        const firstName = String(safeMatch.CustomerName).trim().split(/\s+/)[0] || '';
+        safeMatch.CustomerName = firstName ? (firstName + ' ***') : '***';
+      }
       r = safeMatch;
     }
   }

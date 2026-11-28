@@ -30,6 +30,7 @@ async function saveEmployeeAdvanceRemote(adv){
   try {
     await apiPost('saveEmployeeAdvance', { data: adv, role: state.user ? state.user.role : 'admin' });
   } catch(e){
+    if (e && e.isServerError) throw e;
     enqueueOfflineTask('saveEmployeeAdvance', adv);
   }
   return adv;
@@ -44,6 +45,7 @@ async function saveEmployeeAdvanceRepaymentRemote(rep){
   try {
     await apiPost('saveEmployeeAdvanceRepayment', { data: rep, role: state.user ? state.user.role : 'admin' });
   } catch(e){
+    if (e && e.isServerError) throw e;
     enqueueOfflineTask('saveEmployeeAdvanceRepayment', rep);
   }
   return rep;
@@ -58,6 +60,7 @@ async function savePayrollRunRemote(payroll){
   try {
     await apiPost('savePayrollRun', { data: payroll, role: state.user ? state.user.role : 'admin' });
   } catch(e){
+    if (e && e.isServerError) throw e;
     enqueueOfflineTask('savePayrollRun', payroll);
   }
   return payroll;
@@ -74,7 +77,7 @@ async function savePayrollRunRemote(payroll){
  */
 async function disburseEmployeeAdvanceAction({ employeeName, amount, repaymentType, installmentAmount, notes, paymentMethod }){
   const numAmt = round2(amount);
-  if(!employeeName || numAmt <= 0){
+  if(!employeeName || !Number.isFinite(numAmt) || numAmt <= 0){
     throw new Error('يرجى اختيار الموظف وتحديد مبلغ السلفة بشكل صحيح');
   }
 
@@ -87,7 +90,11 @@ async function disburseEmployeeAdvanceAction({ employeeName, amount, repaymentTy
   let totalInst = 1;
 
   if(repType === 'installments'){
-    instAmt = round2(installmentAmount) > 0 ? round2(installmentAmount) : numAmt;
+    const rawInst = round2(installmentAmount);
+    if(installmentAmount != null && installmentAmount !== '' && (!Number.isFinite(rawInst) || rawInst < 0)){
+      throw new Error('قيمة القسط الشهري لا يمكن أن تكون سالبة');
+    }
+    instAmt = rawInst > 0 ? rawInst : numAmt;
     totalInst = Math.max(1, Math.ceil(numAmt / instAmt));
   }
 
@@ -164,7 +171,7 @@ async function disburseEmployeeAdvanceAction({ employeeName, amount, repaymentTy
  */
 async function repayEmployeeAdvanceAction({ advanceId, employeeName, amount, paymentMethod, notes }){
   const numAmt = round2(amount);
-  if(!employeeName || numAmt <= 0){
+  if(!employeeName || !Number.isFinite(numAmt) || numAmt <= 0){
     throw new Error('يرجى تحديد اسم الموظف والمبلغ المسدد بشكل صحيح');
   }
 
@@ -258,7 +265,7 @@ async function repayEmployeeAdvanceAction({ advanceId, employeeName, amount, pay
  */
 async function repayEmployeePurchasesAction({ employeeName, amount, paymentMethod, notes }){
   const numAmt = round2(amount);
-  if(!employeeName || numAmt <= 0){
+  if(!employeeName || !Number.isFinite(numAmt) || numAmt <= 0){
     throw new Error('يرجى تحديد اسم الموظف والمبلغ المسدد بشكل صحيح');
   }
 
@@ -332,6 +339,28 @@ async function executeMonthlyPayrollAction({ month, employeesData, paymentMethod
   if(!month || !Array.isArray(employeesData) || employeesData.length === 0){
     throw new Error('يرجى تحديد شهر المسير وبيانات الموظفين بشكل صحيح');
   }
+  const normMonth = (val) => {
+    const s = String(val || '').trim();
+    const ym = s.match(/^(\d{4}-\d{2})/);
+    return ym ? ym[1] : s;
+  };
+  const targetMonthNorm = normMonth(month);
+  if((state.payrollRuns || []).some(p => normMonth(p.Month) === targetMonthNorm)){
+    throw new Error(`تم اعتماد مسير رواتب لشهر (${month}) مسبقاً ولا يمكن تكراره`);
+  }
+
+  // Pre-validate all rows so no sub-ledger is mutated if any row has invalid/negative values
+  for(const emp of employeesData){
+    const rawBase = round2(emp.baseSalary || 0);
+    const rawBonus = round2(emp.bonus || 0);
+    const rawPenalty = round2(emp.penalties || 0);
+    const rawPur = round2(emp.purchaseDeduction || 0);
+    const rawAdv = round2(emp.advanceDeduction || 0);
+    if(!Number.isFinite(rawBase) || !Number.isFinite(rawBonus) || !Number.isFinite(rawPenalty) || !Number.isFinite(rawPur) || !Number.isFinite(rawAdv) ||
+       rawBase < 0 || rawBonus < 0 || rawPenalty < 0 || rawPur < 0 || rawAdv < 0){
+      throw new Error('القيم السالبة غير مسموح بها في مسير الرواتب');
+    }
+  }
 
   let totalGross = 0;
   let totalAdvancesDeducted = 0;
@@ -349,9 +378,16 @@ async function executeMonthlyPayrollAction({ month, employeesData, paymentMethod
     const base = round2(emp.baseSalary || 0);
     const bonus = round2(emp.bonus || 0);
     const gross = round2(base + bonus);
-    const penalty = round2(emp.penalties || 0);
-    const advDeduct = round2(emp.advanceDeduction || 0);
-    const purDeduct = round2(emp.purchaseDeduction || 0);
+    const rawPenalty = round2(emp.penalties || 0);
+    const rawPur = round2(emp.purchaseDeduction || 0);
+    const rawAdv = round2(emp.advanceDeduction || 0);
+
+    // Clamp deductions against gross pay and active advance balances BEFORE mutating sub-ledgers
+    const penalty = Math.min(gross, rawPenalty);
+    const purDeduct = Math.min(round2(gross - penalty), rawPur);
+    const activeAdvances = (state.employeeAdvances || []).filter(a => String(a.EmployeeName||'').trim().toLowerCase() === cleanName.toLowerCase() && a.Status !== 'paid');
+    const totalActiveAdv = round2(activeAdvances.reduce((s, a) => s + round2(a.RemainingBalance != null ? a.RemainingBalance : a.Amount || 0), 0));
+    const advDeduct = Math.min(totalActiveAdv, round2(gross - penalty - purDeduct), rawAdv);
     const net = Math.max(0, round2(gross - penalty - advDeduct - purDeduct));
 
     totalGross += gross;
@@ -362,9 +398,8 @@ async function executeMonthlyPayrollAction({ month, employeesData, paymentMethod
 
     // Apply Advance Deduction to employee's active advances
     if(advDeduct > 0){
-      const advances = (state.employeeAdvances || []).filter(a => String(a.EmployeeName||'').trim().toLowerCase() === cleanName.toLowerCase() && a.Status !== 'paid');
       let remToDeduct = advDeduct;
-      for(const adv of advances){
+      for(const adv of activeAdvances){
         if(remToDeduct <= 0) break;
         const curRem = round2(adv.RemainingBalance != null ? adv.RemainingBalance : adv.Amount || 0);
         const deductThis = Math.min(curRem, remToDeduct);
@@ -604,8 +639,8 @@ function openDisburseAdvanceModal(preselectedEmployee = '', onDone = null){
   }
 
   function updateInstallmentsCalc(){
-    const tot = Number(amtInp.value) || 0;
-    const inst = Number(instAmtInp.value) || 0;
+    const tot = Math.max(0, Number(amtInp.value) || 0);
+    const inst = Math.max(0, Number(instAmtInp.value) || 0);
     if(tot > 0 && inst > 0){
       const count = Math.ceil(tot / inst);
       instCountDisp.textContent = `${count} أقساط شهرياً`;
@@ -617,19 +652,25 @@ function openDisburseAdvanceModal(preselectedEmployee = '', onDone = null){
   empSel.onchange = updateEmpInfo;
   typeSel.onchange = () => {
     instRow.style.display = typeSel.value === 'installments' ? 'block' : 'none';
-    if(typeSel.value === 'installments' && !instAmtInp.value && amtInp.value){
-      instAmtInp.value = Math.round(Number(amtInp.value) / 3);
+    const curAmt = Math.max(0, Number(amtInp.value) || 0);
+    if(typeSel.value === 'installments' && !instAmtInp.value && curAmt > 0){
+      instAmtInp.value = Math.round(curAmt / 3);
     }
     updateInstallmentsCalc();
   };
 
   amtInp.oninput = () => {
-    if(typeSel.value === 'installments' && !instAmtInp.value){
-      instAmtInp.value = Math.round(Number(amtInp.value) / 3);
+    if(Number(amtInp.value) < 0) amtInp.value = 0;
+    const curAmt = Math.max(0, Number(amtInp.value) || 0);
+    if(typeSel.value === 'installments' && !instAmtInp.value && curAmt > 0){
+      instAmtInp.value = Math.round(curAmt / 3);
     }
     updateInstallmentsCalc();
   };
-  instAmtInp.oninput = updateInstallmentsCalc;
+  instAmtInp.oninput = () => {
+    if(Number(instAmtInp.value) < 0) instAmtInp.value = 0;
+    updateInstallmentsCalc();
+  };
 
   updateEmpInfo();
 
@@ -646,7 +687,11 @@ function openDisburseAdvanceModal(preselectedEmployee = '', onDone = null){
     const reason = overlay.querySelector('#advReasonInp').value.trim();
 
     if(!name){ showToast('يرجى اختيار الموظف', 'error'); return; }
-    if(!amount || amount <= 0){ showToast('يرجى إدخال مبلغ سلفة صحيح أكبر من صفر', 'error'); return; }
+    if(!Number.isFinite(amount) || amount <= 0){ showToast('يرجى إدخال مبلغ سلفة صحيح أكبر من صفر', 'error'); return; }
+    if(repayType === 'installments' && (!Number.isFinite(instAmt) || instAmt <= 0)){
+      showToast('يرجى إدخال قيمة قسط شهري صحيحة أكبر من صفر', 'error');
+      return;
+    }
 
     btn.disabled = true;
     btn.textContent = 'جارٍ تسجيل وصرف السلفة...';
@@ -773,7 +818,7 @@ function openRepayAdvanceModal(advanceId = '', employeeName = '', onDone = null)
     const notes = overlay.querySelector('#repayNotesInp').value.trim();
 
     if(!adv){ showToast('يرجى اختيار السلفة', 'error'); return; }
-    if(!amt || amt <= 0){ showToast('يرجى إدخال مبلغ سداد صحيح', 'error'); return; }
+    if(!Number.isFinite(amt) || amt <= 0){ showToast('يرجى إدخال مبلغ سداد صحيح أكبر من صفر', 'error'); return; }
 
     try {
       await repayEmployeeAdvanceAction({
@@ -865,7 +910,7 @@ function openRepayEmployeePurchasesModal(employeeName = '', onDone = null){
     const method = overlay.querySelector('#purRepMethodSelect').value;
     const notes = overlay.querySelector('#purRepNotesInp').value.trim();
 
-    if(!amt || amt <= 0){ showToast('يرجى إدخال مبلغ سداد صحيح', 'error'); return; }
+    if(!Number.isFinite(amt) || amt <= 0){ showToast('يرجى إدخال مبلغ سداد صحيح أكبر من صفر', 'error'); return; }
 
     try {
       await repayEmployeePurchasesAction({
@@ -1308,20 +1353,20 @@ function openMonthlyPayrollModal(onDone = null){
                       <div style="font-size:10.5px;color:#64748b;">${emp.role}</div>
                     </td>
                     <td style="padding:7px;text-align:center;">
-                      <input type="number" class="mono font-bold" data-fld="base" value="${emp.baseSalary}" style="width:75px;padding:3px 5px;text-align:center;font-size:12px;">
+                      <input type="number" min="0" class="mono font-bold" data-fld="base" value="${emp.baseSalary}" style="width:75px;padding:3px 5px;text-align:center;font-size:12px;">
                     </td>
                     <td style="padding:7px;text-align:center;">
-                      <input type="number" class="mono font-bold" data-fld="bonus" value="${emp.bonus}" style="width:65px;padding:3px 5px;text-align:center;font-size:12px;color:#047857;">
+                      <input type="number" min="0" class="mono font-bold" data-fld="bonus" value="${emp.bonus}" style="width:65px;padding:3px 5px;text-align:center;font-size:12px;color:#047857;">
                     </td>
                     <td style="padding:7px;text-align:center;">
-                      <input type="number" class="mono font-bold" data-fld="penalties" value="${emp.penalties}" style="width:65px;padding:3px 5px;text-align:center;font-size:12px;color:#dc2626;">
+                      <input type="number" min="0" class="mono font-bold" data-fld="penalties" value="${emp.penalties}" style="width:65px;padding:3px 5px;text-align:center;font-size:12px;color:#dc2626;">
                     </td>
                     <td style="padding:7px;text-align:center;">
-                      <input type="number" class="mono font-bold" data-fld="advDeduct" value="${emp.advDeduct}" max="${emp.maxAdv}" style="width:65px;padding:3px 5px;text-align:center;font-size:12px;color:#b45309;" title="السلف المتبقية: ${emp.maxAdv} ج.م">
+                      <input type="number" min="0" class="mono font-bold" data-fld="advDeduct" value="${emp.advDeduct}" max="${emp.maxAdv}" style="width:65px;padding:3px 5px;text-align:center;font-size:12px;color:#b45309;" title="السلف المتبقية: ${emp.maxAdv} ج.م">
                       ${emp.maxAdv > 0 ? `<div style="font-size:9.5px;color:#b45309;">(من ${emp.maxAdv})</div>` : ''}
                     </td>
                     <td style="padding:7px;text-align:center;">
-                      <input type="number" class="mono font-bold" data-fld="purDeduct" value="${emp.purDeduct}" max="${emp.maxPur}" style="width:65px;padding:3px 5px;text-align:center;font-size:12px;color:#9d174d;" title="المشتريات الآجلة: ${emp.maxPur} ج.م">
+                      <input type="number" min="0" class="mono font-bold" data-fld="purDeduct" value="${emp.purDeduct}" max="${emp.maxPur}" style="width:65px;padding:3px 5px;text-align:center;font-size:12px;color:#9d174d;" title="المشتريات الآجلة: ${emp.maxPur} ج.م">
                       ${emp.maxPur > 0 ? `<div style="font-size:9.5px;color:#9d174d;">(من ${emp.maxPur})</div>` : ''}
                     </td>
                     <td style="padding:7px;text-align:center;font-weight:900;background:rgba(224,231,255,0.4);" class="mono font-bold net-sal-cell">
@@ -1364,13 +1409,18 @@ function openMonthlyPayrollModal(onDone = null){
     let sumNet = 0;
 
     overlay.querySelectorAll('[data-emprow]').forEach((row, idx) => {
-      const base = Number(row.querySelector('[data-fld="base"]').value) || 0;
-      const bonus = Number(row.querySelector('[data-fld="bonus"]').value) || 0;
-      const penalties = Number(row.querySelector('[data-fld="penalties"]').value) || 0;
-      const advDeduct = Number(row.querySelector('[data-fld="advDeduct"]').value) || 0;
-      const purDeduct = Number(row.querySelector('[data-fld="purDeduct"]').value) || 0;
+      const empData = employeesRows[idx];
+      const base = Math.max(0, Number(row.querySelector('[data-fld="base"]').value) || 0);
+      const bonus = Math.max(0, Number(row.querySelector('[data-fld="bonus"]').value) || 0);
+      const rawPenalty = Math.max(0, Number(row.querySelector('[data-fld="penalties"]').value) || 0);
+      const rawAdv = Math.max(0, Number(row.querySelector('[data-fld="advDeduct"]').value) || 0);
+      const rawPur = Math.max(0, Number(row.querySelector('[data-fld="purDeduct"]').value) || 0);
 
       const gross = round2(base + bonus);
+      const penalties = Math.min(gross, rawPenalty);
+      const purDeduct = Math.min(round2(gross - penalties), rawPur);
+      const maxAdv = empData ? round2(empData.maxAdv || 0) : rawAdv;
+      const advDeduct = Math.min(maxAdv, round2(gross - penalties - purDeduct), rawAdv);
       const net = Math.max(0, round2(gross - penalties - advDeduct - purDeduct));
 
       row.querySelector('.net-sal-cell').textContent = `${net.toLocaleString()} ج.م`;
@@ -1403,19 +1453,37 @@ function openMonthlyPayrollModal(onDone = null){
     const payMethod = overlay.querySelector('#payrollPayoutMethodSelect').value;
 
     if(!month){ showToast('يرجى تحديد الشهر', 'error'); return; }
+    if((state.payrollRuns || []).some(p => String(p.Month) === String(month))){
+      showToast(`تم اعتماد مسير رواتب لشهر (${month}) مسبقاً ولا يمكن تكراره`, 'error');
+      return;
+    }
 
     const collected = [];
+    let hasNegative = false;
     overlay.querySelectorAll('[data-emprow]').forEach((row, idx) => {
       const empData = employeesRows[idx];
+      const baseSalary = Number(row.querySelector('[data-fld="base"]').value) || 0;
+      const bonus = Number(row.querySelector('[data-fld="bonus"]').value) || 0;
+      const penalties = Number(row.querySelector('[data-fld="penalties"]').value) || 0;
+      const advanceDeduction = Number(row.querySelector('[data-fld="advDeduct"]').value) || 0;
+      const purchaseDeduction = Number(row.querySelector('[data-fld="purDeduct"]').value) || 0;
+      if(baseSalary < 0 || bonus < 0 || penalties < 0 || advanceDeduction < 0 || purchaseDeduction < 0){
+        hasNegative = true;
+      }
       collected.push({
         employeeName: empData.name,
-        baseSalary: Number(row.querySelector('[data-fld="base"]').value) || 0,
-        bonus: Number(row.querySelector('[data-fld="bonus"]').value) || 0,
-        penalties: Number(row.querySelector('[data-fld="penalties"]').value) || 0,
-        advanceDeduction: Number(row.querySelector('[data-fld="advDeduct"]').value) || 0,
-        purchaseDeduction: Number(row.querySelector('[data-fld="purDeduct"]').value) || 0
+        baseSalary,
+        bonus,
+        penalties,
+        advanceDeduction,
+        purchaseDeduction
       });
     });
+
+    if(hasNegative){
+      showToast('القيم السالبة غير مسموح بها في مسير الرواتب', 'error');
+      return;
+    }
 
     const confirmOk = await openConfirmModal({
       title: `اعتماد مسير رواتب شهر [${month}]`,

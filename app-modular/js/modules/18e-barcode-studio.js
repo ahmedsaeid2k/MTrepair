@@ -172,8 +172,8 @@ function renderBarcodeStudioContent(main){
                   const itmCode = item.Barcode || item.barcode || '';
                   const itmVal = item.id || item.ID || itmCode || itmName;
                   return `
-                    <option value="${itmVal}" ${itmName===bs.customTitle?'selected':''}>
-                      ${itmName} — ${itmPrice} ج.م ${itmCode?'(باركود: '+itmCode+')':''}
+                    <option value="${escapeHtml(itmVal)}" ${itmName===bs.customTitle?'selected':''}>
+                      ${escapeHtml(itmName)} — ${escapeHtml(itmPrice)} ج.م ${itmCode?'(باركود: '+escapeHtml(itmCode)+')':''}
                     </option>
                   `;
                 }).join('')}
@@ -186,8 +186,8 @@ function renderBarcodeStudioContent(main){
               <label>اختر إيصال / جهاز الصيانة</label>
               <select id="bsMaintSelect">
                 ${recList.length === 0 ? '<option value="">لا توجد إيصالات صيانة</option>' : recList.map(r => `
-                  <option value="${r.id}" ${r.receiptNumber===bs.customBarcode?'selected':''}>
-                    ${r.receiptNumber} — ${r.customer?r.customer.name:''} (${r.device?r.device.brand:''})
+                  <option value="${escapeHtml(r.id)}" ${r.receiptNumber===bs.customBarcode?'selected':''}>
+                    ${escapeHtml(r.receiptNumber)} — ${escapeHtml(r.customer?r.customer.name:'')} (${escapeHtml(r.device?r.device.brand:'')})
                   </option>
                 `).join('')}
               </select>

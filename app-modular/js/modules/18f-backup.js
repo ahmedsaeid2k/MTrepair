@@ -344,10 +344,11 @@ function openRestoreConfirmationModal(backupData){
   const sheets = backupData.sheets || {};
   const sheetEntries = Object.keys(sheets).map(k => ({
     name: k,
-    count: Array.isArray(sheets[k]) ? sheets[k].length : 0
+    count: Array.isArray(sheets[k]) ? sheets[k].length : 0,
+    preserved: k === 'Users'
   })).filter(s => s.count > 0);
 
-  const totalRecords = sheetEntries.reduce((acc, s) => acc + s.count, 0);
+  const totalRecords = sheetEntries.filter(s => !s.preserved).reduce((acc, s) => acc + s.count, 0);
 
   modal.innerHTML = `
     <div style="padding: 16px 22px; background: linear-gradient(135deg, #b91c1c, #991b1b); color: #fff; display: flex; align-items: center; justify-content: space-between;">
@@ -377,18 +378,21 @@ function openRestoreConfirmationModal(backupData){
       <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; margin-bottom: 20px;">
         ${sheetEntries.map(s => `
           <div style="background:var(--paper3); border:1px solid var(--line); border-radius:6px; padding:8px 10px; display:flex; justify-content:space-between; align-items:center;">
-            <span style="font-size:12px; font-weight:600;">${s.name}</span>
+            <span style="font-size:12px; font-weight:600;">${escapeHtml(s.name)}${s.preserved ? ' <small style="color:#047857;font-weight:700;">(محفوظ)</small>' : ''}</span>
             <span class="status-badge st-done mono" style="font-size:11px;">${s.count}</span>
           </div>
         `).join('')}
       </div>
 
       <!-- Warning Callout -->
-      <div style="background: #fef2f2; border: 1px solid #fecaca; border-right: 4px solid #ef4444; border-radius: 8px; padding: 14px 16px; color: #991b1b; margin-bottom: 20px;">
+      <div style="background: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 14px 16px; color: #991b1b; margin-bottom: 20px;">
         <div style="font-weight: 800; font-size: 13px; margin-bottom: 6px;">⚠️ تنبيه عالي الخطورة:</div>
         <p style="font-size: 12px; line-height: 1.6; margin: 0;">
           استعادة هذه النسخة ستقوم باستبدال كافة البيانات الحالية في Google Sheets بالبيانات الموجودة في هذا الملف.
           (يقوم النظام تلقائياً بأخذ لقطة سريعة في Google Drive لحماية البيانات قبل التغيير).
+        </p>
+        <p style="font-size: 12px; line-height: 1.6; margin: 6px 0 0 0; font-weight: 700; color: #065f46; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 6px; padding: 6px 10px;">
+          🔒 حماية الحسابات: تبقى حسابات المستخدمين الحية (<code>Users</code>) وكلمات المرور والصلاحيات الحالية سليمة ولن يتم استبدالها أو الكتابة فوقها من ملف النسخة الاحتياطية.
         </p>
       </div>
 
@@ -433,10 +437,15 @@ function openRestoreConfirmationModal(backupData){
     showToast('جاري رفع واستعادة كافة جداول النظام على السيرفر...', 'info', 20000);
 
     try {
-      const res = await apiPostDirect('importBackup', { backup: backupData, confirmed: true }, 90000);
+      // Preserve live user accounts & credentials; never send or hydrate untrusted Users from backup JSON
+      const sanitizedSheets = { ...(backupData.sheets || {}) };
+      delete sanitizedSheets.Users;
+      const sanitizedBackup = { ...backupData, sheets: sanitizedSheets };
+
+      const res = await apiPostDirect('importBackup', { backup: sanitizedBackup, confirmed: true }, 90000);
       if(res && res.ok){
-        // Hydrate state
-        const s = backupData.sheets;
+        // Hydrate state (explicitly leaving state.users untouched)
+        const s = sanitizedBackup.sheets;
         if(s.Receipts) { state.receipts = s.Receipts; setCache('receipts', state.receipts); }
         if(s.Invoices) { state.invoices = s.Invoices; setCache('invoices', state.invoices); }
         if(s.Customers) { state.customers = s.Customers; setCache('customers', state.customers); }
@@ -448,6 +457,26 @@ function openRestoreConfirmationModal(backupData){
         if(s.Purchases) { state.purchases = s.Purchases; setCache('purchases', state.purchases); }
         if(s.Suppliers) { state.suppliers = s.Suppliers; setCache('suppliers', state.suppliers); }
         if(s.Quotations) { state.quotations = s.Quotations; setCache('quotations', state.quotations); }
+        if(s.Returns) { state.returns = s.Returns; setCache('returns', state.returns); }
+        if(s.Payments) { state.payments = s.Payments; setCache('payments', state.payments); }
+        if(s.SupplierPayments) { state.supplierPayments = s.SupplierPayments; setCache('supplier_payments', state.supplierPayments); }
+        if(s.PurchaseReturns) { state.purchaseReturns = s.PurchaseReturns; setCache('purchase_returns', state.purchaseReturns); }
+        if(s.EmployeeAdvances) { state.employeeAdvances = s.EmployeeAdvances; setCache('employee_advances', state.employeeAdvances); }
+        if(s.EmployeeAdvanceRepayments) { state.employeeAdvanceRepayments = s.EmployeeAdvanceRepayments; setCache('employee_advance_repayments', state.employeeAdvanceRepayments); }
+        if(s.PayrollRuns) { state.payrollRuns = s.PayrollRuns; setCache('payroll_runs', state.payrollRuns); }
+        if(Array.isArray(s.Settings)) {
+          const restoredSettings = {};
+          s.Settings.forEach(row => {
+            if (!row || !row.Key) return;
+            const kLow = String(row.Key).toLowerCase();
+            if (kLow.includes('gemini') || kLow.includes('apikey') || kLow.includes('secret')) return;
+            restoredSettings[row.Key] = row.Value;
+          });
+          state.settings = (typeof sanitizeSettingsForCache === 'function')
+            ? sanitizeSettingsForCache(restoredSettings)
+            : restoredSettings;
+          setCache('settings', state.settings);
+        }
         if(s.Sites) { state.cctvSites = s.Sites; setCache('cctv_sites', state.cctvSites); }
         if(s.Projects) { state.cctvProjects = s.Projects; setCache('cctv_projects', state.cctvProjects); }
         if(s.ProjectDevices) { state.cctvDevices = s.ProjectDevices; setCache('cctv_devices', state.cctvDevices); }

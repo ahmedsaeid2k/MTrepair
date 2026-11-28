@@ -376,7 +376,9 @@ function renderPosSell(main){
     ? Math.round(subtotal * (discountVal / 100))
     : Math.min(subtotal, discountVal);
   const afterDiscount = Math.max(0, subtotal - discountAmount);
-  const taxAmount = posSettings.enableTax ? Math.round(afterDiscount * (Number(posSettings.taxRate)||14) / 100) : 0;
+  const isTaxEnabledRender = Boolean(posSettings.enableTax != null ? posSettings.enableTax : posSettings.applyTax);
+  const effectiveTaxRateRender = Number(posSettings.taxRate != null ? posSettings.taxRate : (posSettings.taxPercent != null ? posSettings.taxPercent : 14));
+  const taxAmount = isTaxEnabledRender ? Math.round(afterDiscount * ((Number.isFinite(effectiveTaxRateRender) ? effectiveTaxRateRender : 0) / 100)) : 0;
   const grandTotal = afterDiscount + taxAmount;
   
   const currentPaid = ps.amountPaid !== '' ? Number(ps.amountPaid) : grandTotal;
@@ -1213,12 +1215,15 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
 
   // Complete Sale Logic
   async function processSale(isTaxInvoice){
-    const discountVal = Number(ps.discountValue || 0);
+    const posSettings = getPosSettings();
+    const isTaxEnabled = Boolean(posSettings.enableTax != null ? posSettings.enableTax : posSettings.applyTax);
+    const effectiveTaxRate = Number(posSettings.taxRate != null ? posSettings.taxRate : (posSettings.taxPercent != null ? posSettings.taxPercent : 14)) || 0;
+    const discountVal = Math.max(0, Number(ps.discountValue || 0));
     const discountAmount = ps.discountType === 'percent' 
       ? Math.round(subtotal * (discountVal / 100))
       : Math.min(subtotal, discountVal);
     const afterDiscount = Math.max(0, subtotal - discountAmount);
-    const taxAmount = (posSettings.applyTax && isTaxInvoice) ? Math.round(afterDiscount * (Number(posSettings.taxPercent || 14) / 100)) : 0;
+    const taxAmount = isTaxEnabled ? Math.round(afterDiscount * (effectiveTaxRate / 100)) : 0;
 
     if(!state.activeShift){
       showToast('لا يمكن إتمام البيع دون فتح وردية نشطة. يرجى فتح الوردية أولاً.', 'error');
@@ -1231,7 +1236,8 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
     }
     if(!cart.length){ showToast('السلة فارغة', 'error'); return; }
 
-    const posSettings = getPosSettings();
+    const saleId = 'sale_' + Date.now();
+    let supervisorAuthToken = '';
     const allowNegative = !!(posSettings.allowNegativeStock || (state.settings && state.settings.allowNegativeStock));
 
     // Pre-flight inventory stock check [U11]
@@ -1318,11 +1324,16 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
       if (!creditCheck.allowed) {
         const auth = await promptSupervisorApproval({
           action: 'تجاوز سقف مشتريات الموظف الآجلة',
-          details: `الموظف (${customerName}) - ${creditCheck.message}`
+          details: `الموظف (${customerName}) - ${creditCheck.message}`,
+          targetAction: 'saveSale',
+          targetId: saleId
         });
         if (!auth || !auth.approved) {
           showToast(creditCheck.message, 'error');
           return;
+        }
+        if (auth.supervisorAuthToken) {
+          supervisorAuthToken = auth.supervisorAuthToken;
         }
       }
     } else {
@@ -1378,7 +1389,9 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
       if(belowCostList.length > 0 && posSettings.preventBelowCost !== false){
         const auth = await promptSupervisorApproval({
           action: 'بيع بأقل من التكلفة',
-          details: `أصناف معروضة للبيع بأقل من سعر الشراء والتكلفة: (${belowCostList.map(x=>`${x.name}: بيع ${x.price} ج.م / تكلفة ${x.cost} ج.م`).join('، ')})`
+          details: `أصناف معروضة للبيع بأقل من سعر الشراء والتكلفة: (${belowCostList.map(x=>`${x.name}: بيع ${x.price} ج.م / تكلفة ${x.cost} ج.م`).join('، ')})`,
+          targetAction: 'saveSale',
+          targetId: saleId
         });
         if(!auth || !auth.approved){
           if(btn){
@@ -1386,6 +1399,9 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
             btn.textContent = isTaxInvoice ? 'إتمام وطباعة فاتورة رسمية' : 'إتمام البيع السريع (Enter)';
           }
           return;
+        }
+        if(auth.supervisorAuthToken){
+          supervisorAuthToken = auth.supervisorAuthToken;
         }
       }
 
@@ -1397,7 +1413,9 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
       if(isDiscountOver){
         const auth = await promptSupervisorApproval({
           action: 'خصم يتجاوز السقف المعتمد',
-          details: `خصم مطلوب قدره ${discountAmount} ج.م (${ps.discountValue}%) يتجاوز السقف المسموح به بدون تصريح (${maxPct}% أو ${maxAmt ? maxAmt + ' ج.م' : 'بدون حد مبلغي'})`
+          details: `خصم مطلوب قدره ${discountAmount} ج.م (${ps.discountValue}%) يتجاوز السقف المسموح به بدون تصريح (${maxPct}% أو ${maxAmt ? maxAmt + ' ج.م' : 'بدون حد مبلغي'})`,
+          targetAction: 'saveSale',
+          targetId: saleId
         });
         if(!auth || !auth.approved){
           if(btn){
@@ -1405,6 +1423,9 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
             btn.textContent = isTaxInvoice ? 'إتمام وطباعة فاتورة رسمية' : 'إتمام البيع السريع (Enter)';
           }
           return;
+        }
+        if(auth.supervisorAuthToken){
+          supervisorAuthToken = auth.supervisorAuthToken;
         }
       }
 
@@ -1449,17 +1470,31 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
         purchasePrice: c.purchasePrice
       })));
       
-      const fullCustName = customerTitle ? `${customerTitle} / ${customerName}` : customerName;
-      const saleRes = await saveSaleRemote(itemsSummary, itemsJson, grandTotal, fullCustName, customerPhone, payMethodName, paidAmount, cartSnapshot, taxAmount, finalChangeDue, splits, allowNegative);
+      const fullCustName = isEmployeeCreditSale ? customerName : (customerTitle ? `${customerTitle} / ${customerName}` : customerName);
+      const saleRes = await saveSaleRemote(
+        itemsSummary,
+        itemsJson,
+        grandTotal,
+        fullCustName,
+        customerPhone,
+        payMethodName,
+        paidAmount,
+        cartSnapshot,
+        taxAmount,
+        finalChangeDue,
+        splits,
+        allowNegative,
+        { id: saleId, supervisorAuthToken }
+      );
       
       showToast('تمت عملية البيع بنجاح', 'success');
 
       if(discountAmount > 0){
-        recordAuditLog('تطبيق خصم مبيعات POS', 'المبيعات', `تم تطبيق خصم بقيمة ${discountAmount} ج.م (${ps.discountType === 'percent' ? ps.discountValue + '%' : 'مبلغ مباشر'}) على فاتورة بقيمة ${subtotal} ج.م للعميل (${fullCustName})`, saleRes?.sale?.ID || '');
+        recordAuditLog('تطبيق خصم مبيعات POS', 'المبيعات', `تم تطبيق خصم بقيمة ${discountAmount} ج.م (${ps.discountType === 'percent' ? ps.discountValue + '%' : 'مبلغ مباشر'}) على فاتورة بقيمة ${subtotal} ج.م للعميل (${fullCustName})`, saleRes?.sale?.ID || saleId);
       }
 
       const saleData = saleRes.sale || {
-        ID: 's_' + Date.now(),
+        ID: saleId,
         Date: new Date().toISOString().slice(0,10),
         Total: grandTotal,
         AmountPaid: paidAmount,
@@ -2172,6 +2207,19 @@ function openPosReturnModal(sale){
     items = [{ name: sale.ItemsSummary || 'مبيعات POS', qty: 1, price: Number(sale.Total||0), itemId: null, costAtSale: 0 }];
   }
 
+  // Discount-adjusted net unit refund prices when original sale had a discount
+  const origSubtotal = round2(items.reduce((sum, it) => sum + (Math.max(0, Number(it.qty || 1)) * Math.max(0, Number(it.price || 0))), 0));
+  const netSaleExTax = Math.max(0, Number(sale.Total || 0) - Math.max(0, Number(sale.TaxAmount || 0)));
+  const explicitDiscount = sale.Discount != null ? Number(sale.Discount) : (sale.discountAmount != null ? Number(sale.discountAmount) : null);
+  const origDiscount = explicitDiscount != null
+    ? Math.max(0, explicitDiscount)
+    : (origSubtotal > netSaleExTax ? round2(origSubtotal - netSaleExTax) : 0);
+  const saleDiscountRatio = origSubtotal > 0 ? Math.min(1, Math.max(0, origDiscount / origSubtotal)) : 0;
+  const getNetUnitPrice = (it) => {
+    const unitPrice = Math.max(0, Number(it && it.price ? it.price : 0));
+    return round2(unitPrice * (1 - saleDiscountRatio));
+  };
+
   // Pre-check: if all items already fully returned
   const allItemsFullyReturned = items.every((it, idx) => {
     const origQ = Number(it.qty || 1);
@@ -2225,12 +2273,8 @@ function openPosReturnModal(sale){
               <span>تنبيه: انقضت مهلة الـ 14 يوماً القانونية للاسترجاع!</span>
             </div>
             <div style="font-size:11px;margin-top:3px;color:#7f1d1d;">
-              تاريخ الشراء: <span class="mono">${saleDateStr}</span> (مرّ <b>${diffDays}</b> يوماً على البيع). تتطلب اللائحة استثناءً وموافقة إدارية خاصة للمتابعة.
+              تاريخ الشراء: <span class="mono">${saleDateStr}</span> (مرّ <b>${diffDays}</b> يوماً على البيع). تتطلب اللائحة تصريح المشرف أو المدير (كلمة مرور الإدارة) عند التأكيد للمتابعة.
             </div>
-            <label class="checkbox-row" style="margin-top:8px;font-weight:800;color:#991b1b;font-size:12px;background:#fff;padding:6px 10px;border-radius:4px;border:1px dashed #f87171;">
-              <input type="checkbox" id="posRetAdminOverride">
-              <span>أقر بوجود موافقة إدارية معتمدة لاستثناء مهلة الـ 14 يوماً</span>
-            </label>
           </div>
         `}
       </div>
@@ -2317,6 +2361,7 @@ function openPosReturnModal(sale){
               const prevReturned = getPreviouslyReturnedQty(sale, idx, it.itemId, it.name);
               const remainingQty = Math.max(0, origQty - prevReturned);
               const isLineDone = remainingQty <= 0;
+              const netUnit = getNetUnitPrice(it);
 
               return `
                 <tr style="border-bottom:1px solid #e2e8f0;${isLineDone ? 'background:#f8fafc;opacity:0.6;' : ''}">
@@ -2331,12 +2376,12 @@ function openPosReturnModal(sale){
                   <td style="padding:6px 10px;text-align:center;">
                     <input type="number" class="ret-item-qty mono font-bold" data-idx="${idx}" min="${isLineDone ? 0 : 1}" max="${remainingQty}" value="${remainingQty}" ${isLineDone ? 'disabled' : ''} style="width:60px;padding:3px;text-align:center;${isLineDone ? 'background:#f1f5f9;' : ''}">
                   </td>
-                  <td style="padding:6px 10px;text-align:center;" class="mono">${Number(it.price).toLocaleString()} ج.م</td>
+                  <td style="padding:6px 10px;text-align:center;" class="mono">${netUnit.toLocaleString()} ج.م${saleDiscountRatio > 0 ? `<div style="font-size:9.5px;color:var(--ink-secondary);text-decoration:line-through;">${Number(it.price || 0).toLocaleString()}</div>` : ''}</td>
                   <td style="padding:6px 10px;text-align:center;">
                     <input type="checkbox" class="ret-item-restock" data-idx="${idx}" ${(it.itemId && !isLineDone) ? 'checked' : 'disabled'} title="إعادة رصيد الصنف للمخزن">
                   </td>
                   <td style="padding:6px 10px;text-align:center;font-weight:900;color:var(--red);" class="ret-item-row-total mono" data-idx="${idx}">
-                    ${isLineDone ? '0 ج.م' : (remainingQty * it.price).toLocaleString() + ' ج.م'}
+                    ${isLineDone ? '0 ج.م' : round2(remainingQty * netUnit).toLocaleString() + ' ج.م'}
                   </td>
                 </tr>
               `;
@@ -2385,12 +2430,12 @@ function openPosReturnModal(sale){
         const prevQ = getPreviouslyReturnedQty(sale, idx, it.itemId, it.name);
         const maxQ = Math.max(0, origQ - prevQ);
         let q = Number(qtyInp ? qtyInp.value : maxQ);
-        if(isNaN(q) || q < 1) q = 1;
+        if(!Number.isFinite(q) || q <= 0) q = maxQ > 0 ? 1 : 0;
         if(q > maxQ) q = maxQ;
         if(qtyInp && Number(qtyInp.value) !== q) qtyInp.value = q;
-        const p = Number(it.price || 0);
-        const rowTot = q * p;
-        sumRefund += rowTot;
+        const netUnit = getNetUnitPrice(it);
+        const rowTot = round2(q * netUnit);
+        sumRefund = round2(sumRefund + rowTot);
         if(rowTotEl) rowTotEl.textContent = rowTot.toLocaleString() + ' ج.م';
       } else {
         if(rowTotEl) rowTotEl.textContent = '0 ج.م';
@@ -2403,12 +2448,11 @@ function openPosReturnModal(sale){
     // Check conditions
     const hasReceipt = overlay.querySelector('#posRetHasReceipt')?.checked;
     const goodCondition = overlay.querySelector('#posRetGoodCondition')?.checked;
-    const adminOverride = !isWithin14 ? overlay.querySelector('#posRetAdminOverride')?.checked : true;
     const hasSelectedItems = sumRefund > 0;
 
     const btnConfirm = overlay.querySelector('#btnConfirmPosReturn');
     if(btnConfirm){
-      const canSubmit = hasReceipt && goodCondition && adminOverride && hasSelectedItems;
+      const canSubmit = hasReceipt && goodCondition && hasSelectedItems;
       btnConfirm.disabled = !canSubmit;
       btnConfirm.style.opacity = canSubmit ? '1' : '0.5';
       btnConfirm.style.cursor = canSubmit ? 'pointer' : 'not-allowed';
@@ -2422,8 +2466,6 @@ function openPosReturnModal(sale){
   if(chkReceipt) chkReceipt.onchange = updateRefundSummary;
   const chkCondition = overlay.querySelector('#posRetGoodCondition');
   if(chkCondition) chkCondition.onchange = updateRefundSummary;
-  const chkOverride = overlay.querySelector('#posRetAdminOverride');
-  if(chkOverride) chkOverride.onchange = updateRefundSummary;
 
   const chkAll = overlay.querySelector('#posRetCheckAll');
   if(chkAll){
@@ -2451,6 +2493,26 @@ function openPosReturnModal(sale){
       confirmBtn.textContent = 'جارٍ معالجة الارتجاع...';
 
       try {
+        let returnSupervisorAuthToken = '';
+        if(!isWithin14){
+          const currentUser = state.user || {};
+          const isAdminOrSuper = String(currentUser.role || '').toLowerCase() === 'admin' || !!currentUser.superuser || !!currentUser.Superuser;
+          if(!isAdminOrSuper){
+            const auth = await promptSupervisorApproval({
+              action: 'pos_return_override',
+              targetAction: 'saveReturn',
+              targetId: sale.ID,
+              reason: `استرجاع فاتورة بعد انقضاء مهلة الـ 14 يوماً (${diffDays} يوم) - فاتورة #${sale.ID.slice(-8)}`
+            });
+            if(!auth || !auth.approved){
+              confirmBtn.disabled = false;
+              confirmBtn.textContent = 'تأكيد الاسترجاع وإصدار إشعار دائن ↩️';
+              return;
+            }
+            returnSupervisorAuthToken = auth.supervisorAuthToken || '';
+          }
+        }
+
         const returnedItems = [];
         const chks = overlay.querySelectorAll('.ret-item-chk');
         let totalRefund = 0;
@@ -2464,12 +2526,16 @@ function openPosReturnModal(sale){
             const origQ = Number(it.qty || 1);
             const prevQ = getPreviouslyReturnedQty(sale, idx, it.itemId, it.name);
             const maxQ = Math.max(0, origQ - prevQ);
+            if(maxQ <= 0) continue;
             let retQty = Number(qtyInp ? qtyInp.value : maxQ);
-            if(isNaN(retQty) || retQty < 1) retQty = 1;
+            if(!Number.isFinite(retQty) || retQty <= 0){
+              throw new Error('كمية الصنف المرتجع يجب أن تكون أكبر من صفر');
+            }
             if(retQty > maxQ) retQty = maxQ;
             const shouldRestock = restockChk ? restockChk.checked : false;
-            const lineTot = retQty * Number(it.price || 0);
-            totalRefund += lineTot;
+            const netUnit = getNetUnitPrice(it);
+            const lineTot = round2(retQty * netUnit);
+            totalRefund = round2(totalRefund + lineTot);
 
             // F4/F9: Strictly use costAtSale stored in ItemsJSON
             const unitCost = Number(it.costAtSale != null ? it.costAtSale : (it.purchasePrice || 0));
@@ -2478,26 +2544,21 @@ function openPosReturnModal(sale){
               idx: Number(idx),
               name: it.name,
               qty: retQty,
-              price: it.price,
+              price: netUnit,
               itemId: it.itemId,
               costAtSale: unitCost,
               restocked: shouldRestock,
               lineTotal: lineTot
             });
-
-            // 1. Restock inventory
-            if(shouldRestock && it.itemId && !String(it.itemId).startsWith('srv_')){
-              try {
-                await adjustInventoryQtyRemote(it.itemId, retQty);
-              } catch(e){
-                console.warn('Restock error:', e);
-              }
-            }
           }
         }
 
+        if(!returnedItems.length || totalRefund <= 0){
+          throw new Error('يرجى تحديد صنف واحد على الأقل بكمية مرتجعة أكبر من صفر');
+        }
+
         const commInp = overlay.querySelector('#posRetCommission');
-        const commissionDeducted = Number(commInp ? commInp.value : 0) || 0;
+        const commissionDeducted = Math.max(0, Number(commInp ? commInp.value : 0) || 0);
         const reasonInp = overlay.querySelector('#posRetReason');
         const returnReason = (reasonInp ? reasonInp.value : '').trim() || 'مرتجع بناء على رغبة العميل';
 
@@ -2523,25 +2584,62 @@ function openPosReturnModal(sale){
           diffDays: diffDays
         };
 
-        // Maintain cumulative returns array on sale
-        if(!Array.isArray(sale.Returns)){
-          sale.Returns = sale.ReturnDetails ? [sale.ReturnDetails] : [];
-        }
-        sale.Returns.push(returnDetails);
-        sale.ReturnDetails = returnDetails;
-
-        // F9-1: Partial vs Full Return calculation per line item
-        let isFullyReturned = true;
-        let hasAnyReturned = false;
+        // Compute post-return status without mutating sale before saveReturn succeeds
+        const projectedReturns = (Array.isArray(sale.Returns) ? [...sale.Returns] : (sale.ReturnDetails ? [sale.ReturnDetails] : []));
+        projectedReturns.push(returnDetails);
+        let projectedFullyReturned = true;
+        let projectedAnyReturned = false;
         items.forEach((it, idx) => {
           const origQty = Number(it.qty || 1);
-          const totalRet = getPreviouslyReturnedQty(sale, idx, it.itemId, it.name);
-          if(totalRet > 0) hasAnyReturned = true;
-          if(totalRet < origQty) isFullyReturned = false;
+          const prevRet = getPreviouslyReturnedQty(sale, idx, it.itemId, it.name);
+          const currentRet = returnedItems.filter(r => r.idx === idx).reduce((s, r) => s + Number(r.qty || 0), 0);
+          const totalRet = prevRet + currentRet;
+          if(totalRet > 0) projectedAnyReturned = true;
+          if(totalRet < origQty) projectedFullyReturned = false;
+        });
+        const projectedPartiallyReturned = !projectedFullyReturned && projectedAnyReturned;
+
+        // Sync return to remote Google Apps Script backend BEFORE mutating local inventory/state
+        const saveRetRes = await apiPost('saveReturn', {
+          saleId: sale.ID,
+          clientRef: clientRef,
+          creditNoteNumber: cnNumber,
+          isFullyReturned: projectedFullyReturned,
+          isPartiallyReturned: projectedPartiallyReturned,
+          date: returnDetails.returnDate,
+          itemsSummary: returnedItems.map(x => `${x.qty}x ${x.name}`).join('، '),
+          items: returnedItems,
+          refundAmount: totalRefund,
+          refundMethod: refundMethod,
+          returnDetails: returnDetails,
+          user: returnDetails.processedBy,
+          supervisorAuthToken: returnSupervisorAuthToken
         });
 
-        sale.IsReturned = isFullyReturned;
-        sale.IsPartiallyReturned = !isFullyReturned && hasAnyReturned;
+        if(!saveRetRes || saveRetRes.error || saveRetRes.ok === false){
+          throw new Error((saveRetRes && saveRetRes.error) || 'فشل تسجيل المرتجع على السيرفر');
+        }
+
+        // Restock local inventory only after saveReturn succeeds (server already restocks in saveReturn)
+        let inventoryUpdated = false;
+        returnedItems.forEach(rit => {
+          if(rit.restocked && rit.itemId && !String(rit.itemId).startsWith('srv_')){
+            const invItem = (state.inventory || []).find(x => String(x.ID || x.id) === String(rit.itemId));
+            if(invItem){
+              invItem.Quantity = Number(invItem.Quantity || 0) + Number(rit.qty || 0);
+              inventoryUpdated = true;
+            }
+          }
+        });
+        if(inventoryUpdated){
+          setCache('inventory', state.inventory);
+        }
+
+        // Maintain cumulative returns array on sale
+        sale.Returns = projectedReturns;
+        sale.ReturnDetails = returnDetails;
+        sale.IsReturned = projectedFullyReturned;
+        sale.IsPartiallyReturned = projectedPartiallyReturned;
         setCache('sales', state.sales);
 
         // F9-4: Create Credit Note in state.invoices
@@ -2599,22 +2697,6 @@ function openPosReturnModal(sale){
         if(!state.returns) state.returns = [];
         state.returns.push(returnRecord);
         setCache('returns', state.returns);
-
-        // Sync return to remote Google Apps Script backend with clientRef
-        apiPost('saveReturn', {
-          saleId: sale.ID,
-          clientRef: clientRef,
-          creditNoteNumber: cnNumber,
-          isFullyReturned: sale.IsReturned,
-          isPartiallyReturned: sale.IsPartiallyReturned,
-          date: returnDetails.returnDate,
-          itemsSummary: returnedItems.map(x => `${x.qty}x ${x.name}`).join('، '),
-          items: returnedItems,
-          refundAmount: totalRefund,
-          refundMethod: refundMethod,
-          returnDetails: returnDetails,
-          user: returnDetails.processedBy
-        }).catch(e => console.warn('Sync return to remote warning:', e));
 
         // Auto Journal Entry with dual reversal (Revenue & COGS using costAtSale)
         const isBank = (refundMethod.includes('فيزا') || refundMethod.includes('visa') || refundMethod.includes('card') || refundMethod.includes('instapay') || refundMethod.includes('محفظ') || refundMethod.includes('wallet'));

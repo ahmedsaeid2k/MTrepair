@@ -497,11 +497,11 @@ function renderUsersManagementPage(main){
                   <td class="mono" style="color:var(--ink-secondary);">${idx+1}</td>
                   <td>
                     <div style="font-weight:900;font-size:13.5px;color:var(--ink);">${escapeHtml(u.Name)}</div>
-                    ${u.ID ? `<div class="mono" style="font-size:10.5px;color:var(--slate-400);">${u.ID}</div>` : ''}
+                    ${u.ID ? `<div class="mono" style="font-size:10.5px;color:var(--slate-400);">${escapeHtml(u.ID)}</div>` : ''}
                   </td>
                   <td>
                     <span class="status-badge ${isAdmin ? 'st-done' : 'st-check'}" style="font-size:11px;">
-                      ${isAdmin ? 'مدير عام' : (u.Role === 'cashier' ? 'كاشير مبيعات' : (u.Role === 'technician' ? 'فني صيانة' : (u.Role === 'accountant' ? 'محاسب مالي' : (u.Role === 'storekeeper' ? 'أمين مخزن' : u.Role))))}
+                      ${isAdmin ? 'مدير عام' : (u.Role === 'cashier' ? 'كاشير مبيعات' : (u.Role === 'technician' ? 'فني صيانة' : (u.Role === 'accountant' ? 'محاسب مالي' : (u.Role === 'storekeeper' ? 'أمين مخزن' : escapeHtml(u.Role)))))}
                     </span>
                   </td>
                   <td class="mono font-bold" style="color:var(--ink);">${b.salary.toLocaleString()} ج.م</td>
@@ -540,9 +540,9 @@ function renderUsersManagementPage(main){
                   <td class="row-actions" style="white-space:nowrap;">
                     <button class="btn btn-xs btn-ghost" data-useract="advance" data-uname="${escapeHtml(u.Name)}" title="صرف سلفة للموظف">${getSvgIcon('creditCard', 13)} سلفة</button>
                     <button class="btn btn-xs btn-purple" data-useract="statement" data-uname="${escapeHtml(u.Name)}" title="كشف حساب الموظف">${getSvgIcon('fileText', 13)} كشف حساب</button>
-                    <button class="btn btn-xs btn-primary" data-useract="edit" data-uid="${u.ID||u.Name}">${getSvgIcon("edit", 13)} تخصيص</button>
+                    <button class="btn btn-xs btn-primary" data-useract="edit" data-uid="${escapeHtml(u.ID||u.Name)}">${getSvgIcon("edit", 13)} تخصيص</button>
                     ${u.Name !== 'admin' && (!state.user || state.user.name !== u.Name) ? `
-                      <button class="btn btn-xs btn-red" data-useract="del" data-uid="${u.ID||u.Name}">${getSvgIcon('trash', 13)}</button>
+                      <button class="btn btn-xs btn-red" data-useract="del" data-uid="${escapeHtml(u.ID||u.Name)}">${getSvgIcon('trash', 13)}</button>
                     ` : ''}
                   </td>
                 </tr>
@@ -966,11 +966,12 @@ function renderAuditCenterPage(main){
                   const isSale = (l.action||'').includes('بيع') || (l.action||'').includes('POS');
                   const isStatus = (l.action||'').includes('حالة');
 
-                  let actBadge = `<span class="badge" style="background:#f1f5f9;color:#334155;font-weight:800;border:1px solid #cbd5e1;">${l.action}</span>`;
-                  if(isDelete) actBadge = `<span class="badge" style="background:#fee2e2;color:#b91c1c;font-weight:800;border:1px solid #fecaca;">${l.action}</span>`;
-                  else if(isPay) actBadge = `<span class="badge" style="background:#e0f2fe;color:#0369a1;font-weight:800;border:1px solid #bae6fd;">${l.action}</span>`;
-                  else if(isSale) actBadge = `<span class="badge" style="background:#dcfce7;color:#15803d;font-weight:800;border:1px solid #bbf7d0;">${l.action}</span>`;
-                  else if(isStatus) actBadge = `<span class="badge" style="background:#fef3c7;color:#b45309;font-weight:800;border:1px solid #fde68a;">${l.action}</span>`;
+                  const safeAction = escapeHtml(l.action || '');
+                  let actBadge = `<span class="badge" style="background:#f1f5f9;color:#334155;font-weight:800;border:1px solid #cbd5e1;">${safeAction}</span>`;
+                  if(isDelete) actBadge = `<span class="badge" style="background:#fee2e2;color:#b91c1c;font-weight:800;border:1px solid #fecaca;">${safeAction}</span>`;
+                  else if(isPay) actBadge = `<span class="badge" style="background:#e0f2fe;color:#0369a1;font-weight:800;border:1px solid #bae6fd;">${safeAction}</span>`;
+                  else if(isSale) actBadge = `<span class="badge" style="background:#dcfce7;color:#15803d;font-weight:800;border:1px solid #bbf7d0;">${safeAction}</span>`;
+                  else if(isStatus) actBadge = `<span class="badge" style="background:#fef3c7;color:#b45309;font-weight:800;border:1px solid #fde68a;">${safeAction}</span>`;
 
                   return `
                     <tr>
@@ -988,7 +989,7 @@ function renderAuditCenterPage(main){
                       <td class="mono" style="font-size:11.5px;color:var(--primary);">${escapeHtml(l.refId||'-')}</td>
                       <td style="text-align:center;">
                         <span class="status-badge ${l.status==='مرفوض'?'st-failed':(l.status==='بتصريح فوري'?'st-done':(l.status==='بانتظار الموافقة'?'st-repair':'st-check'))}" style="font-size:10.5px;">
-                          ${l.status==='بتصريح فوري'?'بتصريح فوري':(l.status==='معتمد'?'معتمد':(l.status==='مرفوض'?'مرفوض':l.status||'مسجل'))}
+                          ${l.status==='بتصريح فوري'?'بتصريح فوري':(l.status==='معتمد'?'معتمد':(l.status==='مرفوض'?'مرفوض':escapeHtml(l.status||'مسجل')))}
                         </span>
                       </td>
                     </tr>
@@ -1039,10 +1040,10 @@ function renderAuditCenterPage(main){
                   </div>
 
                   <div style="display:flex;gap:8px;align-items:center;">
-                    <button class="btn btn-green btn-sm" data-approveauth="${req.id}" style="font-weight:800;padding:8px 14px;">
+                    <button class="btn btn-green btn-sm" data-approveauth="${escapeHtml(req.id)}" style="font-weight:800;padding:8px 14px;">
                       ${getSvgIcon("check", 13)} موافقة واعتماد الحذف الآن
                     </button>
-                    <button class="btn btn-red btn-sm" data-rejectauth="${req.id}" style="font-weight:800;padding:8px 14px;">
+                    <button class="btn btn-red btn-sm" data-rejectauth="${escapeHtml(req.id)}" style="font-weight:800;padding:8px 14px;">
                       ${getSvgIcon("x", 13)} رفض الطلب
                     </button>
                   </div>

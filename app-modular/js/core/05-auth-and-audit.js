@@ -17,8 +17,9 @@ function getAuthVault() {
     let sanitized = false;
     if (vault && typeof vault === 'object') {
       for (const k in vault) {
-        if (vault[k] && vault[k]._cred) {
+        if (vault[k] && (vault[k]._cred || vault[k].serverHash)) {
           delete vault[k]._cred;
+          delete vault[k].serverHash;
           sanitized = true;
         }
       }
@@ -185,6 +186,8 @@ async function loadUsers(){
             Role: r.Role,
             Sections: r.Sections,
             Superuser: !!r.Superuser,
+            Salary: Number(r.Salary || 0),
+            PurchasesCreditLimit: Number(r.PurchasesCreditLimit || 0),
             Notes: r.Notes || ''
           };
           if(idx > -1){
@@ -221,7 +224,6 @@ async function saveUserRemote(usr){
     try {
       const cleanPass = String(usr.Password).trim();
       const { hash, salt } = await hashPasswordWithSalt(cleanPass);
-      const serverHash = await sha256Hex(cleanPass);
       const vault = getAuthVault();
       vault[usr.Name.trim().toLowerCase()] = {
         name: usr.Name.trim(),
@@ -230,7 +232,6 @@ async function saveUserRemote(usr){
         sections: usr.Sections,
         hash,
         salt,
-        serverHash,
         updatedAt: Date.now()
       };
       saveAuthVault(vault);
@@ -529,46 +530,59 @@ function openNotificationCenterModal(){
   });
 }
 
-async function verifySupervisorPin(pass){
+async function verifySupervisorPinWithToken(pass, targetAction, targetId){
   const clean = String(pass||'').trim();
   if(!clean) return null;
 
-  // 1. If online, attempt direct verification with server
+  // 1. If online, verify directly with server and fail closed on rejection/error
   if(navigator.onLine){
     try {
-      const res = await apiPostDirect('verifySupervisorPin', { pin: clean }, 4000);
+      const payload = { pin: clean };
+      if (targetAction) payload.targetAction = targetAction;
+      if (targetId != null && targetId !== '') payload.targetId = String(targetId);
+      const res = await apiPostDirect('verifySupervisorPin', payload, 4000);
       if(res && res.valid && res.adminName){
-        return res.adminName;
+        return {
+          adminName: res.adminName,
+          supervisorAuthToken: res.supervisorAuthToken || ''
+        };
       }
     } catch(e) {
-      console.warn('Supervisor PIN remote verification unavailable, checking local vault:', e.message);
+      console.warn('Supervisor PIN remote verification failed:', e.message);
     }
+    return null;
   }
 
-  // 2. Check against local Auth Vault for administrators
+  // 2. Offline-only fallback: verify strictly against salted admin/superuser entries in local Auth Vault
   try {
     const vault = getAuthVault();
     for (const uname in vault) {
       const u = vault[uname];
       if (u && (u.role === 'admin' || u.superuser)) {
         const isMatch = await verifyLocalPassword(clean, u);
-        if (isMatch) return u.name || uname;
+        if (isMatch) {
+          return {
+            adminName: u.name || uname,
+            supervisorAuthToken: ''
+          };
+        }
       }
-    }
-    // Emergency bootstrap check if vault has no admin set yet
-    if (clean === 'admin' || clean === '123456') {
-      return 'admin';
     }
   } catch(e){}
 
   return null;
 }
 
+async function verifySupervisorPin(pass, targetAction, targetId){
+  const res = await verifySupervisorPinWithToken(pass, targetAction, targetId);
+  return res ? res.adminName : null;
+}
+
 /**
  * نافذة طلب موافقة وتصريح المشرف للعمليات المالية الحساسة (خصم استثنائي، بيع بأقل من التكلفة...)
- * تعيد كائن Promise: { approved: true, adminName } أو { approved: false }
+ * تعيد كائن Promise: { approved: true, adminName, supervisorAuthToken } أو { approved: false }
  */
-function promptSupervisorApproval({ action, reason, details }){
+function promptSupervisorApproval({ action, targetAction, targetId, reason, details }){
   return new Promise((resolve) => {
     const currentUser = state.user || { name: 'مستخدم', role: 'staff' };
     const isSuperuser = currentUser.role === 'admin' || !!currentUser.superuser || !!currentUser.Superuser;
@@ -581,7 +595,7 @@ function promptSupervisorApproval({ action, reason, details }){
         icon: 'check',
         onConfirm: () => {
           recordAuditLog(action, 'رقابة مالية', `${action}: ${details || reason || ''} - تم الاعتماد مباشرة بواسطة المدير (${currentUser.name})`, '');
-          resolve({ approved: true, adminName: currentUser.name });
+          resolve({ approved: true, adminName: currentUser.name, supervisorAuthToken: '' });
         },
         onCancel: () => resolve({ approved: false })
       });
@@ -592,7 +606,7 @@ function promptSupervisorApproval({ action, reason, details }){
     overlay.className = 'modal-overlay';
     overlay.style.zIndex = '13000';
     overlay.innerHTML = `
-      <div class="modal-content" style="max-width:460px;border-top:4px solid #f59e0b;padding:22px;border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,0.3);">
+      <div class="modal-content" style="max-width:460px;border:1px solid #fde68a;padding:22px;border-radius:16px;box-shadow:0 24px 60px rgba(0,0,0,0.3);">
         <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:14px;">
           <div style="display:flex;align-items:center;gap:8px;">
             <div style="width:36px;height:36px;border-radius:50%;background:rgba(245,158,11,0.15);color:var(--amber);display:flex;align-items:center;justify-content:center;font-size:18px;">🔑</div>
@@ -645,8 +659,8 @@ function promptSupervisorApproval({ action, reason, details }){
       confirmBtn.disabled = true;
       confirmBtn.textContent = 'جارٍ التحقق...';
       try {
-        const adminName = await verifySupervisorPin(pin);
-        if(!adminName){
+        const res = await verifySupervisorPinWithToken(pin, targetAction, targetId);
+        if(!res || !res.adminName){
           showToast('كلمة مرور المشرف غير صحيحة! تم رفض التصريح', 'error');
           recordAuditLog('محاولة تصريح فاشلة', 'رقابة مالية', `محاولة تصريح غير مصرح بها لـ (${action}) من الموظف (${currentUser.name}) - كلمة سر خاطئة`, '');
           pinInp.value = '';
@@ -656,10 +670,11 @@ function promptSupervisorApproval({ action, reason, details }){
           return;
         }
 
+        const adminName = res.adminName;
         recordAuditLog(action, 'رقابة مالية', `${action}: ${details || reason || ''} - تم الاعتماد بواسطة المشرف (${adminName}) للموظف (${currentUser.name})`, '');
         overlay.remove();
         showToast(`تم اعتماد التصريح بنجاح بواسطة (${adminName})`, 'success');
-        resolve({ approved: true, adminName });
+        resolve({ approved: true, adminName, supervisorAuthToken: res.supervisorAuthToken || '' });
       } catch(e) {
         showToast('تعذر الاتصال للتحقق من كلمة المرور', 'error');
         confirmBtn.disabled = false;
@@ -893,8 +908,15 @@ async function loginRemote(name, password){
         remoteError = res.error;
       }
     } catch(netErr){
+      if (netErr && (netErr.isServerError || (netErr.statusCode && netErr.statusCode >= 400))) {
+        throw netErr;
+      }
       console.warn('[auth] Remote server login unavailable:', netErr.message);
     }
+  }
+
+  if(remoteError){
+    throw new Error(remoteError);
   }
 
   // 2. Remote login succeeded
@@ -926,21 +948,25 @@ async function loginRemote(name, password){
     setCache('users', sanitizeUsersForStorage(state.users));
     try { localStorage.setItem('microerp_users_permanent', JSON.stringify(sanitizeUsersForStorage(state.users))); } catch(e){}
 
-    // Cache in local Auth Vault with unique salt + serverHash for silent 24h session renewal
+    // Cache in local Auth Vault with unique salt only when "Remember me" isn't explicitly unchecked
     try {
-      const { hash, salt } = await hashPasswordWithSalt(cleanPass);
-      const serverHash = await sha256Hex(cleanPass);
+      const remEl = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('loginRemember') : null;
+      const shouldRemember = remEl ? Boolean(remEl.checked) : true;
       const vault = getAuthVault();
-      vault[cleanName.toLowerCase()] = {
-        name: remoteRes.name,
-        role: effectiveRole,
-        superuser: isSuper,
-        sections: effectiveSecs,
-        hash,
-        salt,
-        serverHash,
-        lastLogin: Date.now()
-      };
+      if (shouldRemember) {
+        const { hash, salt } = await hashPasswordWithSalt(cleanPass);
+        vault[cleanName.toLowerCase()] = {
+          name: remoteRes.name,
+          role: effectiveRole,
+          superuser: isSuper,
+          sections: effectiveSecs,
+          hash,
+          salt,
+          lastLogin: Date.now()
+        };
+      } else {
+        delete vault[cleanName.toLowerCase()];
+      }
       saveAuthVault(vault);
     } catch(vaultErr){}
 
@@ -961,11 +987,6 @@ async function loginRemote(name, password){
   if(vaultUser){
     const valid = await verifyLocalPassword(cleanPass, vaultUser);
     if(valid){
-      try {
-        vaultUser.serverHash = await sha256Hex(cleanPass);
-        vault[cleanName.toLowerCase()] = vaultUser;
-        saveAuthVault(vault);
-      } catch(e){}
       const effectiveRole = vaultUser.role || 'cashier';
       const isSuper = effectiveRole === 'admin' || !!vaultUser.superuser;
       const effectiveSecs = getEffectiveSections(vaultUser, vaultUser.sections);
@@ -979,11 +1000,6 @@ async function loginRemote(name, password){
         isOffline: true
       };
     }
-  }
-
-  // 5. If server provided a specific error reason (and vault did not match)
-  if(remoteError){
-    throw new Error(remoteError);
   }
 
   throw new Error('اسم المستخدم أو كلمة المرور غير صحيحة');

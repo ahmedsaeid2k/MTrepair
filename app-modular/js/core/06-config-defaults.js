@@ -541,7 +541,7 @@ async function detectWindowsPrinters(verbose = false){
       }
     });
     state.settings.knownWindowsPrinters = current;
-    setCache('settings', state.settings);
+    setCache('settings', typeof sanitizeSettingsForCache === 'function' ? sanitizeSettingsForCache(state.settings) : state.settings);
   }
 
   if(verbose){

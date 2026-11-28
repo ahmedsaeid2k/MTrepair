@@ -6,6 +6,11 @@
 
 const { app, BrowserWindow, ipcMain, shell, Menu } = require('electron');
 const path = require('path');
+const { pathToFileURL } = require('url');
+
+const appHtmlPath = path.join(__dirname, 'app-modular', 'dist', 'index.html');
+const appHtmlUrl = pathToFileURL(appHtmlPath).href;
+const ALLOWED_EXTERNAL_PROTOCOLS = new Set(['https:', 'http:', 'mailto:', 'tel:']);
 
 // Enforce single instance lock
 const gotTheLock = app.requestSingleInstanceLock();
@@ -26,12 +31,55 @@ if (!gotTheLock) {
 
 function isSafeExternalUrl(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return false;
+  for (let i = 0; i < rawUrl.length; i += 1) {
+    const code = rawUrl.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) return false;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (!ALLOWED_EXTERNAL_PROTOCOLS.has(parsed.protocol)) {
+      return false;
+    }
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return Boolean(parsed.hostname);
+    }
+    if (parsed.protocol === 'mailto:') {
+      return Boolean(parsed.pathname && parsed.pathname.includes('@'));
+    }
+    if (parsed.protocol === 'tel:') {
+      return /^[+\d][\d\s().-]*$/.test(parsed.pathname);
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+function isTrustedAppUrl(rawUrl) {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
   try {
     const parsed = new URL(rawUrl);
-    return ['https:', 'http:', 'tel:', 'mailto:'].includes(parsed.protocol);
+    if (parsed.protocol !== 'file:') return false;
+    parsed.hash = '';
+    return parsed.href === appHtmlUrl;
   } catch {
-    return /^(tel|mailto):/.test(rawUrl);
+    return false;
   }
+}
+
+function isAuthorizedIpcEvent(event) {
+  if (!event || !event.senderFrame || typeof event.senderFrame.url !== 'string') {
+    return false;
+  }
+  if (!isTrustedAppUrl(event.senderFrame.url)) {
+    return false;
+  }
+  if (mainWindow && event.sender && event.sender !== mainWindow.webContents) {
+    return false;
+  }
+  return true;
 }
 
 function createMainWindow() {
@@ -52,7 +100,8 @@ function createMainWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       spellcheck: false,
-      sandbox: true
+      sandbox: true,
+      webviewTag: false
     }
   });
 
@@ -125,8 +174,12 @@ function createMainWindow() {
   Menu.setApplicationMenu(menu);
 
   // Load the production-bundled single-page app
-  const appHtmlPath = path.join(__dirname, 'app-modular', 'dist', 'index.html');
   mainWindow.loadFile(appHtmlPath);
+
+  // Block webview tag attachment
+  mainWindow.webContents.on('will-attach-webview', (event) => {
+    event.preventDefault();
+  });
 
   // Intercept new window creations (e.g. WhatsApp, phone links, external websites)
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -136,9 +189,9 @@ function createMainWindow() {
     return { action: 'deny' };
   });
 
-  // Intercept navigation away from local file
+  // Intercept navigation away from the exact bundled app HTML URL
   mainWindow.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith('file://')) {
+    if (!isTrustedAppUrl(url)) {
       event.preventDefault();
       if (isSafeExternalUrl(url)) {
         shell.openExternal(url);
@@ -154,7 +207,8 @@ function createMainWindow() {
 // ---------------- IPC Desktop API Handlers ---------------- //
 
 // 1. Get available printers list
-ipcMain.handle('get-printers', async () => {
+ipcMain.handle('get-printers', async (event) => {
+  if (!isAuthorizedIpcEvent(event)) return [];
   if (!mainWindow) return [];
   try {
     return await mainWindow.webContents.getPrintersAsync();
@@ -166,15 +220,17 @@ ipcMain.handle('get-printers', async () => {
 
 // 2. Silent Print (Thermal receipts, direct POS printing)
 ipcMain.handle('print-silent', async (event, options = {}) => {
+  if (!isAuthorizedIpcEvent(event)) return { success: false, error: 'Unauthorized IPC sender' };
   if (!mainWindow) return { success: false, error: 'No active window' };
+  const safeOptions = (options && typeof options === 'object') ? options : {};
   return new Promise((resolve) => {
     mainWindow.webContents.print({
       silent: true,
       printBackground: true,
-      deviceName: options.deviceName || '',
-      copies: options.copies || 1,
-      margins: options.margins || { marginType: 'none' },
-      pageSize: options.pageSize || undefined
+      deviceName: safeOptions.deviceName || '',
+      copies: safeOptions.copies || 1,
+      margins: safeOptions.margins || { marginType: 'none' },
+      pageSize: safeOptions.pageSize || undefined
     }, (success, errorType) => {
       resolve({ success, error: errorType });
     });
@@ -183,12 +239,14 @@ ipcMain.handle('print-silent', async (event, options = {}) => {
 
 // 3. Open system print dialog
 ipcMain.handle('print-dialog', async (event, options = {}) => {
+  if (!isAuthorizedIpcEvent(event)) return { success: false, error: 'Unauthorized IPC sender' };
   if (!mainWindow) return { success: false, error: 'No active window' };
+  const safeOptions = (options && typeof options === 'object') ? options : {};
   return new Promise((resolve) => {
     mainWindow.webContents.print({
-      silent: false,
       printBackground: true,
-      ...options
+      ...safeOptions,
+      silent: false
     }, (success, errorType) => {
       resolve({ success, error: errorType });
     });
@@ -197,6 +255,7 @@ ipcMain.handle('print-dialog', async (event, options = {}) => {
 
 // 4. Open External URL (strictly validated protocols)
 ipcMain.handle('open-external', async (event, url) => {
+  if (!isAuthorizedIpcEvent(event)) return false;
   if (isSafeExternalUrl(url)) {
     try {
       await shell.openExternal(url);
@@ -210,7 +269,8 @@ ipcMain.handle('open-external', async (event, url) => {
 });
 
 // 5. Get App Version
-ipcMain.handle('get-app-version', () => {
+ipcMain.handle('get-app-version', (event) => {
+  if (!isAuthorizedIpcEvent(event)) return null;
   return app.getVersion();
 });
 

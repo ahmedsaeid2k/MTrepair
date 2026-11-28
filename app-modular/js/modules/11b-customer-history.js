@@ -214,14 +214,14 @@ function openReIntakeDeviceModal(previousReceipt){
       <div class="field" style="margin-bottom:12px;">
         <label style="font-weight:800;">الأعطال المرصودة في هذه الدورة</label>
         <div class="chip-group" id="reIntakeFaultChips" style="margin-top:6px;">
-          ${getCommonFaults().map(f=>`<div class="chip ${(previousReceipt.faults||[]).includes(f)?'sel':''}" data-f="${f}">${f}</div>`).join('')}
+          ${getCommonFaults().map(f=>`<div class="chip ${(previousReceipt.faults||[]).includes(f)?'sel':''}" data-f="${escapeHtml(f)}">${escapeHtml(f)}</div>`).join('')}
         </div>
       </div>
 
       <!-- Notes / Diagnosis -->
       <div class="field" style="margin-bottom:12px;">
         <label>ملاحظات الاستلام والتشخيص الجديد</label>
-        <textarea id="reIntakeNotes" placeholder="اكتب شكوى العميل عند إعادة الاستلام وملاحظات الفحص..." style="height:60px;">إعادة استلام الجهاز (صيانة راجعة بضمان) تابعة للإيصال السابق #${previousReceipt.receiptNumber}</textarea>
+        <textarea id="reIntakeNotes" placeholder="اكتب شكوى العميل عند إعادة الاستلام وملاحظات الفحص..." style="height:60px;">إعادة استلام الجهاز (صيانة راجعة بضمان) تابعة للإيصال السابق #${escapeHtml(previousReceipt.receiptNumber)}</textarea>
       </div>
 
       <!-- Technician and Cost Details -->
@@ -230,7 +230,7 @@ function openReIntakeDeviceModal(previousReceipt){
           <label>الفني المكلف</label>
           <select id="reIntakeTech">
             <option value="">-- اختر فني --</option>
-            ${state.technicians.map(t=>`<option ${t===previousReceipt.technician?'selected':''}>${t}</option>`).join('')}
+            ${state.technicians.map(t=>`<option ${t===previousReceipt.technician?'selected':''}>${escapeHtml(t)}</option>`).join('')}
           </select>
         </div>
         <div class="field">

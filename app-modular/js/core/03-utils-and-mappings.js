@@ -113,14 +113,15 @@ if (typeof window !== 'undefined') {
    ============================================================ */
 function computeDocTotals(opts = {}) {
   const items = Array.isArray(opts.items) ? opts.items : [];
-  const discount = Math.max(0, Number(opts.discount || 0));
-  const taxPercent = Math.max(0, Number(opts.taxPercent || 0));
+  const discount = Math.max(0, Number(opts.discount || 0) || 0);
+  const taxPercent = Math.max(0, Number(opts.taxPercent || 0) || 0);
   const isTaxInclusive = Boolean(opts.isTaxInclusive);
 
   let subtotal = 0;
   items.forEach(it => {
-    const qty = Number(it.Qty != null ? it.Qty : (it.qty != null ? it.qty : 1));
-    const price = Number(it.Price != null ? it.Price : (it.price != null ? it.price : 0));
+    if (!it || typeof it !== 'object') return;
+    const qty = Math.max(0, Number(it.Qty != null ? it.Qty : (it.qty != null ? it.qty : 1)) || 0);
+    const price = Math.max(0, Number(it.Price != null ? it.Price : (it.price != null ? it.price : 0)) || 0);
     subtotal += Math.round(qty * price * 100) / 100;
   });
   subtotal = Math.round(subtotal * 100) / 100;
@@ -184,8 +185,12 @@ function showToast(msg, type='info', duration=2800){
   t.className = `toast ${type}`;
   t.style.cursor = 'pointer';
   t.title = 'انقر للإغلاق السريع';
+  const msgText = String(msg ?? '');
+  const safeMsg = typeof escapeHtml === 'function'
+    ? escapeHtml(msgText)
+    : msgText.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
   const iconMarkup = type === 'success' ? getSvgIcon('check', 16) : (type === 'error' ? getSvgIcon('alert', 16) : getSvgIcon('search', 16));
-  t.innerHTML = `<span style="display:inline-flex;align-items:center;">${iconMarkup}</span><span>${msg}</span><span style="margin-right:auto;font-size:14px;opacity:0.6;margin-left:4px;line-height:1;">&times;</span>`;
+  t.innerHTML = `<span style="display:inline-flex;align-items:center;">${iconMarkup}</span><span>${safeMsg}</span><span style="margin-right:auto;font-size:14px;opacity:0.6;margin-left:4px;line-height:1;">&times;</span>`;
   
   t.onclick = ()=>{ t.remove(); };
 
@@ -209,7 +214,7 @@ function cleanRestName(str){
 
 function parseCustomerTitleAndName(rawStr){
   if(!rawStr || typeof rawStr !== 'string') return { title: '', name: '' };
-  let str = rawStr.replace(/["`]/g, '').trim();
+  let str = rawStr.replace(/["'`]/g, '').trim();
   if(!str) return { title: '', name: '' };
 
   function isFemaleName(namePart){
@@ -363,7 +368,7 @@ function _getRawCustomerTitleField(c){
     c.title ?? c.Title ?? c.CustomerTitle ?? c.customerTitle ??
     c['اللقب'] ?? c['صفة'] ?? c['صفة العميل'] ??
     (c.customer ? (c.customer.title ?? c.customer.Title ?? c.customer.CustomerTitle) : '') ?? ''
-  ).replace(/["`]/g, '').trim();
+  ).replace(/["'`]/g, '').trim();
 }
 
 function findCustomerInDirectory(rawName){
@@ -514,7 +519,7 @@ function deduplicateCustomerDirectory(){
 function extractCustomerTitle(obj){
   if(!obj) return '';
   if(typeof obj === 'string'){
-    const trimmed = obj.replace(/["`]/g, '').trim();
+    const trimmed = obj.replace(/["'`]/g, '').trim();
     if(CUSTOMER_TITLES.includes(trimmed)) return trimmed;
     const parsed = parseCustomerTitleAndName(trimmed);
     return parsed.title || '';
@@ -525,7 +530,7 @@ function extractCustomerTitle(obj){
   let val = obj.CustomerTitle ?? obj.customerTitle ?? obj.Title ?? obj.title ??
             obj['اللقب'] ?? obj['صفة'] ?? obj['صفة العميل'] ??
             (obj.customer ? (obj.customer.title ?? obj.customer.Title ?? obj.customer.CustomerTitle) : '') ?? '';
-  val = String(val).replace(/["`]/g, '').trim();
+  val = String(val).replace(/["'`]/g, '').trim();
   if(val && CUSTOMER_TITLES.includes(val)) return val;
 
   // 2. Extract embedded prefix from customer name
@@ -1540,6 +1545,28 @@ if(typeof window !== 'undefined'){
 }
 
 
+/* Settings Cache Sanitizer (strips sensitive API keys before disk persistence) */
+function sanitizeSettingsForCache(settingsObj) {
+  const copy = JSON.parse(JSON.stringify(settingsObj || {}));
+  if (copy.gemini) {
+    if (typeof copy.gemini === 'string') {
+      try {
+        const g = JSON.parse(copy.gemini);
+        if (g && typeof g === 'object') {
+          delete g.apiKey;
+          copy.gemini = JSON.stringify(g);
+        }
+      } catch (e) {
+        delete copy.gemini;
+      }
+    } else if (typeof copy.gemini === 'object') {
+      delete copy.gemini.apiKey;
+    }
+  }
+  return copy;
+}
+if (typeof window !== 'undefined') window.sanitizeSettingsForCache = sanitizeSettingsForCache;
+
 /* Entity Loaders */
 async function loadSettings(){
   let s = {};
@@ -1571,16 +1598,19 @@ async function loadSettings(){
     }
   } catch(e){}
 
+  if (!('gemini' in s) && state.settings.gemini) {
+    delete state.settings.gemini;
+  }
   state.settings = { ...state.settings, ...s };
   if(!state.settings.shopName) state.settings.shopName = 'صيانة ميكروتك';
-  setCache('settings', state.settings);
+  setCache('settings', sanitizeSettingsForCache(state.settings));
   return state.settings;
 }
 
 async function saveSettingRemote(key, value){
   if(!state.settings) state.settings = {};
   state.settings[key] = value;
-  setCache('settings', state.settings);
+  setCache('settings', sanitizeSettingsForCache(state.settings));
 
   // Dedicated permanent local storage backups
   if(key === 'printers'){
@@ -1590,6 +1620,9 @@ async function saveSettingRemote(key, value){
     try { localStorage.setItem('microerp_known_printers', typeof value === 'string' ? value : JSON.stringify(value)); } catch(e){}
   }
 
+  if (key === 'gemini') {
+    return apiPostDirect('saveSetting', { key, value });
+  }
   return apiPost('saveSetting', {key, value});
 }
 
@@ -1805,10 +1838,10 @@ function openDuplicatePaymentsReviewModal(onDone){
                   <tr style="background:#f8fafc;border-top:1.5px solid #cbd5e1;">
                     <td style="padding:6px 10px;font-weight:700;">
                       <span class="badge" style="background:#dbeafe;color:#1e40af;margin-left:4px;">الأصلية</span>
-                      #${orig.ReceiptID}
+                      #${escapeHtml(orig.ReceiptID)}
                     </td>
                     <td style="padding:6px 10px;text-align:center;" class="mono font-bold">${Number(orig.Amount).toLocaleString()} ج.م</td>
-                    <td style="padding:6px 10px;text-align:center;" class="mono">${orig.Date} ${orig.Time || ''}</td>
+                    <td style="padding:6px 10px;text-align:center;" class="mono">${escapeHtml(orig.Date)} ${escapeHtml(orig.Time || '')}</td>
                     <td style="padding:6px 10px;text-align:center;">${escapeHtml(orig.PaymentMethod || 'نقدي')}</td>
                     <td style="padding:6px 10px;">${escapeHtml(orig.Note || '-')}</td>
                     <td style="padding:6px 10px;text-align:center;">${escapeHtml(orig.By || '-')}</td>
@@ -1817,15 +1850,15 @@ function openDuplicatePaymentsReviewModal(onDone){
                   <tr style="background:#fef2f2;border-bottom:1.5px solid #fca5a5;">
                     <td style="padding:6px 10px;font-weight:700;">
                       <span class="badge" style="background:#fee2e2;color:#991b1b;margin-left:4px;">المكررة المشتبه بها</span>
-                      #${dup.ReceiptID}
+                      #${escapeHtml(dup.ReceiptID)}
                     </td>
                     <td style="padding:6px 10px;text-align:center;" class="mono font-bold" style="color:#b91c1c;">${Number(dup.Amount).toLocaleString()} ج.م</td>
-                    <td style="padding:6px 10px;text-align:center;" class="mono">${dup.Date} ${dup.Time || ''}</td>
+                    <td style="padding:6px 10px;text-align:center;" class="mono">${escapeHtml(dup.Date)} ${escapeHtml(dup.Time || '')}</td>
                     <td style="padding:6px 10px;text-align:center;">${escapeHtml(dup.PaymentMethod || 'نقدي')}</td>
                     <td style="padding:6px 10px;">${escapeHtml(dup.Note || '-')}</td>
                     <td style="padding:6px 10px;text-align:center;">${escapeHtml(dup.By || '-')}</td>
                     <td style="padding:6px 10px;text-align:center;">
-                      <button class="btn btn-xs btn-red delete-dup-btn" data-pid="${dup.ID}" style="font-size:11px;padding:3px 8px;">
+                      <button class="btn btn-xs btn-red delete-dup-btn" data-pid="${escapeHtml(dup.ID)}" style="font-size:11px;padding:3px 8px;">
                         ${getSvgIcon('trash', 12)} حذف المكررة
                       </button>
                     </td>
@@ -1914,16 +1947,24 @@ async function loadSales(){
   setCache('sales', rows);
   return rows;
 }
-async function saveSaleRemote(itemsSummary, itemsJson, total, customerName, customerPhone, paymentMethod, amountPaid, itemsList = [], taxAmount = 0, changeDue = null, splits = [], allowNegativeStock = false){
+async function saveSaleRemote(itemsSummary, itemsJson, total, customerName, customerPhone, paymentMethod, amountPaid, itemsList = [], taxAmount = 0, changeDue = null, splits = [], allowNegativeStock = false, extraOpts = null){
   const now = new Date();
   const dateStr = (typeof localDateStr === 'function') ? localDateStr() : now.toISOString().slice(0,10);
   const timeStr = (typeof localTimeStr === 'function') ? localTimeStr() : now.toTimeString().slice(0, 8);
   const finalPaid = amountPaid != null ? Number(amountPaid) : Number(total || 0);
   const finalChangeDue = changeDue != null ? Number(changeDue) : Math.max(0, round2(finalPaid - Number(total || 0)));
   const splitsJson = (Array.isArray(splits) && splits.length > 0) ? JSON.stringify(splits) : '';
+  const optsObj = (extraOpts && typeof extraOpts === 'object') ? extraOpts : {};
+  const supervisorAuthToken = typeof extraOpts === 'string'
+    ? extraOpts
+    : (optsObj.supervisorAuthToken || '');
+  const clientRef = optsObj.clientRef || ((typeof generateUUID === 'function')
+    ? generateUUID()
+    : ('uuid_' + Date.now() + '_' + Math.random().toString(36).slice(2, 11)));
 
   const sale = {
-    ID: 'sale_' + Date.now(),
+    ID: optsObj.id || ('sale_' + Date.now()),
+    ClientRef: clientRef,
     Date: dateStr,
     Time: timeStr,
     ItemsSummary: itemsSummary,
@@ -2116,8 +2157,9 @@ async function saveSaleRemote(itemsSummary, itemsJson, total, customerName, cust
   state.journalEntries.push(journalEntryObj);
   setCache('journal', state.journalEntries);
 
-  const res = await apiPost('saveSale', {
+  const salePayload = {
     id: sale.ID,
+    clientRef,
     itemsSummary,
     itemsJson,
     splits,
@@ -2136,7 +2178,11 @@ async function saveSaleRemote(itemsSummary, itemsJson, total, customerName, cust
     user: sale.By,
     items: itemsList.map(c => ({ itemId: c.itemId || c.id, qty: c.qty, price: c.price, purchasePrice: c.purchasePrice })),
     journalEntry: journalEntryObj
-  });
+  };
+  if (supervisorAuthToken) {
+    salePayload.supervisorAuthToken = supervisorAuthToken;
+  }
+  const res = await apiPost('saveSale', salePayload);
   return { sale: res.sale || sale };
 }
 
@@ -2245,8 +2291,18 @@ async function saveQuotationPaymentRemote(quotationId, amount, note){
   return q;
 }
 
+function _ensureClientRef(doc) {
+  const existing = doc && (doc.clientRef || doc.ClientRef);
+  if (existing) return existing;
+  return (typeof generateUUID === 'function')
+    ? generateUUID()
+    : ('uuid_' + Date.now() + '_' + Math.random().toString(36).slice(2, 11));
+}
+
 async function saveExpenseRemote(exp){
   if(!exp.ID) exp.ID = 'exp_' + Date.now();
+  const clientRef = _ensureClientRef(exp);
+  exp.clientRef = clientRef;
   if(!exp.Date) exp.Date = new Date().toISOString().slice(0,10);
   if(!exp.Time) exp.Time = new Date().toTimeString().slice(0, 8);
   exp.By = state.user ? state.user.name : 'نظام';
@@ -2310,7 +2366,7 @@ async function saveExpenseRemote(exp){
     ).catch(e=>{});
   }
 
-  return apiPost('saveExpense', {data: exp, user: exp.By});
+  return apiPost('saveExpense', {data: exp, clientRef, user: exp.By});
 }
 async function deleteExpenseRemote(id){
   state.expenses = state.expenses.filter(x=>x.ID!==id);
@@ -2330,6 +2386,8 @@ async function loadPurchases(){
 }
 async function savePurchaseRemote(p, itemsList = []){
   if(!p.ID) p.ID = 'pur_' + Date.now();
+  const clientRef = _ensureClientRef(p);
+  p.clientRef = clientRef;
   if(!p.Date) p.Date = new Date().toISOString().slice(0, 10);
   p.By = state.user ? state.user.name : 'نظام';
   p.Total = Number(p.Total || 0);
@@ -2415,6 +2473,7 @@ async function savePurchaseRemote(p, itemsList = []){
 
   return apiPost('savePurchase', {
     id: p.ID,
+    clientRef,
     date: p.Date,
     supplier: p.Supplier,
     supplierId: p.SupplierID || '',
@@ -2461,8 +2520,15 @@ async function loadInvoices(){
   setCache('invoices', mapped);
   return mapped;
 }
-async function saveInvoiceRemote(inv){
+async function saveInvoiceRemote(inv, extraOpts = null){
   if(!inv.ID) inv.ID = 'inv_' + Date.now();
+  const clientRef = _ensureClientRef(inv);
+  inv.clientRef = clientRef;
+  const optsObj = (extraOpts && typeof extraOpts === 'object') ? extraOpts : {};
+  const supervisorAuthToken = typeof extraOpts === 'string'
+    ? extraOpts
+    : (inv.supervisorAuthToken || optsObj.supervisorAuthToken || '');
+  if ('supervisorAuthToken' in inv) delete inv.supervisorAuthToken;
   if(!inv.InvoiceNumber) inv.InvoiceNumber = (typeof nextInvoiceNumber === 'function') ? nextInvoiceNumber() : ('INV-' + new Date().getFullYear() + '-0001');
   if(!inv.Date) inv.Date = new Date().toISOString().slice(0,10);
   if(!inv.DueDate) inv.DueDate = inv.Date;
@@ -2580,7 +2646,11 @@ async function saveInvoiceRemote(inv){
     ).catch(e => console.warn('Invoice journal posting error:', e));
   }
 
-  const res = await apiPost('saveInvoice', {data: inv, journalEntry, user: inv.By, autoRenumber: true});
+  const invoicePayload = { data: inv, clientRef, journalEntry, user: inv.By, autoRenumber: true };
+  if (supervisorAuthToken) {
+    invoicePayload.supervisorAuthToken = supervisorAuthToken;
+  }
+  const res = await apiPost('saveInvoice', invoicePayload);
 
   if(res && res.renumbered && res.newInvoiceNumber){
     inv.InvoiceNumber = res.newInvoiceNumber;
@@ -2959,6 +3029,8 @@ async function loadPurchaseReturns(){
 
 async function savePurchaseReturnRemote(pret, itemsList = []){
   if(!pret.ID) pret.ID = 'pret_' + Date.now();
+  const clientRef = _ensureClientRef(pret);
+  pret.clientRef = clientRef;
   if(!pret.ReturnNumber) pret.ReturnNumber = 'PR-' + new Date().getFullYear() + '-' + Math.floor(Math.random() * 10000);
   if(!pret.Date) pret.Date = new Date().toISOString().slice(0, 10);
   pret.By = state.user ? state.user.name : 'نظام';
@@ -3021,6 +3093,7 @@ async function savePurchaseReturnRemote(pret, itemsList = []){
 
   return apiPost('savePurchaseReturn', {
     id: pret.ID,
+    clientRef,
     returnNumber: pret.ReturnNumber,
     purchaseId: pret.PurchaseID || '',
     supplierId: pret.SupplierID || '',

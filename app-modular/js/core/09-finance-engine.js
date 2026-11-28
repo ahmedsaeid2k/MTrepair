@@ -121,14 +121,14 @@
    * Calculate invoice total with multi-item breakdown, discount, and optional VAT.
    */
   function calculateInvoiceTotals(items = [], options = {}) {
-    const discount = parseMoney(options.discount || 0);
-    const taxRate = options.isTaxable ? (options.taxRate != null ? parseMoney(options.taxRate) : DEFAULT_VAT_RATE) : 0;
-    const shipping = parseMoney(options.shipping || 0);
+    const discount = Math.max(0, parseMoney(options.discount || 0));
+    const taxRate = options.isTaxable ? Math.max(0, options.taxRate != null ? parseMoney(options.taxRate) : DEFAULT_VAT_RATE) : 0;
+    const shipping = Math.max(0, parseMoney(options.shipping || 0));
 
     let subtotal = 0;
     (items || []).forEach(item => {
-      const qty = parseMoney(item.quantity != null ? item.quantity : (item.qty != null ? item.qty : 1));
-      const price = parseMoney(item.price != null ? item.price : item.unitPrice);
+      const qty = Math.max(0, parseMoney(item.quantity != null ? item.quantity : (item.qty != null ? item.qty : 1)));
+      const price = Math.max(0, parseMoney(item.price != null ? item.price : item.unitPrice));
       subtotal = sumMoney(subtotal, qty * price);
     });
 
@@ -609,16 +609,9 @@
   }
 
   function checkEmergencyAdminBootstrap(name, password) {
-    const cleanName = String(name || '').trim().toLowerCase();
-    const cleanPass = String(password || '').trim();
-    if (cleanName === 'admin' && (cleanPass === 'admin' || cleanPass === '123456')) {
-      return {
-        name: 'admin',
-        role: 'admin',
-        superuser: true,
-        sections: VALID_APP_SECTIONS
-      };
-    }
+    // Security hardening: hardcoded emergency admin/123456 bootstrap is permanently disabled.
+    void name;
+    void password;
     return null;
   }
 

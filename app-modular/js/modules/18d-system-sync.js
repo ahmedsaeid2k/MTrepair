@@ -368,6 +368,10 @@ function renderSyncSettings(main){
   const testSyncApiBtn = document.getElementById('testSyncApiBtn');
   const saveSyncApiBtn = document.getElementById('saveSyncApiBtn');
   const resetSyncApiBtn = document.getElementById('resetSyncApiBtn');
+  const allowedApiUrls = (typeof ALLOWED_API_URLS !== 'undefined' && Array.isArray(ALLOWED_API_URLS))
+    ? ALLOWED_API_URLS
+    : [DEFAULT_API_URL];
+  const isAllowedApiUrl = (u) => !!u && allowedApiUrls.includes(u);
 
   if(resetSyncApiBtn && syncApiInp){
     resetSyncApiBtn.onclick = () => {
@@ -379,8 +383,8 @@ function renderSyncSettings(main){
   if(saveSyncApiBtn && syncApiInp){
     saveSyncApiBtn.onclick = () => {
       const val = syncApiInp.value.trim();
-      if(val && !val.startsWith('https://script.google.com/macros/s/')){
-        showToast('يجب أن يبدأ الرابط بـ https://script.google.com/macros/s/', 'error');
+      if(val && !isAllowedApiUrl(val)){
+        showToast('رابط الخادم السحابي غير معتمد في قائمة النشر المصرح بها', 'error');
         return;
       }
       if(val === DEFAULT_API_URL || !val){
@@ -399,6 +403,16 @@ function renderSyncSettings(main){
       const url = syncApiInp.value.trim();
       if(!url){
         showToast('يرجى إدخال الرابط للفحص', 'error');
+        return;
+      }
+      if(!isAllowedApiUrl(url)){
+        showToast('رابط الخادم السحابي غير معتمد في قائمة النشر المصرح بها', 'error');
+        if(syncApiFeedback){
+          syncApiFeedback.style.display = 'block';
+          syncApiFeedback.style.background = 'var(--red-bg)';
+          syncApiFeedback.style.color = 'var(--red-text)';
+          syncApiFeedback.textContent = '✕ الرابط المدخل غير معتمد في قائمة الخوادم المصرح بها.';
+        }
         return;
       }
       testSyncApiBtn.disabled = true;

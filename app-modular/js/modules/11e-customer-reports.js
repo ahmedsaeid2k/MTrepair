@@ -355,7 +355,7 @@ window.openCustomerConsolidatedInvoiceModal = function(custName){
           return `
             <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:8px 10px;background:var(--paper);border:1px solid var(--line);border-radius:6px;cursor:pointer;">
               <div style="display:flex;align-items:center;gap:8px;">
-                <input type="checkbox" class="cust-inv-rec-chk" value="${r.id || rNum}" checked>
+                <input type="checkbox" class="cust-inv-rec-chk" value="${escapeHtml(r.id || rNum)}" checked>
                 <div>
                   <div style="display:flex;align-items:center;gap:6px;">
                     <b class="mono" style="color:var(--primary);font-size:12.5px;">#${escapeHtml(rNum)}</b>
@@ -418,6 +418,7 @@ function openInvoiceModal(existingInv, isFromReceipt=false){
   const isPaidLocked = isEdit && Number(existingInv.AmountPaid || 0) > 0;
   let editAuthorized = false;
   let authorizedBy = '';
+  let supervisorAuthToken = '';
 
   const inv = existingInv ? {
     ...existingInv,
@@ -483,11 +484,11 @@ function openInvoiceModal(existingInv, isFromReceipt=false){
         <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:16px;">
           <div>
             <h3 style="margin:0;font-size:18px;font-weight:900;color:var(--primary);">
-              ${isFromReceipt ? `إصدار فاتورة رسمية من إيصال صيانة (#${inv.ReferenceID})` : (isEdit ? `تعديل فاتورة: ${inv.InvoiceNumber}` : `إصدار فاتورة ضريبية / رسمية جديدة`)}
+              ${isFromReceipt ? `إصدار فاتورة رسمية من إيصال صيانة (#${escapeHtml(inv.ReferenceID)})` : (isEdit ? `تعديل فاتورة: ${escapeHtml(inv.InvoiceNumber)}` : `إصدار فاتورة ضريبية / رسمية جديدة`)}
             </h3>
             <div style="font-size:12px;color:var(--ink-secondary);margin-top:2px;">
-              رقم المستند: <span class="mono font-bold">${inv.InvoiceNumber}</span>
-              ${inv.ReferenceType ? ` | مرجع: <span class="status-badge st-check" style="font-size:10px;">${inv.ReferenceType==='Receipt'?'إيصال صيانة':inv.ReferenceType} #${inv.ReferenceID}</span>` : ''}
+              رقم المستند: <span class="mono font-bold">${escapeHtml(inv.InvoiceNumber)}</span>
+              ${inv.ReferenceType ? ` | مرجع: <span class="status-badge st-check" style="font-size:10px;">${inv.ReferenceType==='Receipt'?'إيصال صيانة':escapeHtml(inv.ReferenceType)} #${escapeHtml(inv.ReferenceID)}</span>` : ''}
             </div>
           </div>
           <button class="btn btn-ghost btn-xs" id="closeInvModal">إغلاق</button>
@@ -497,18 +498,18 @@ function openInvoiceModal(existingInv, isFromReceipt=false){
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
             <h3 style="font-size:13.5px;margin:0;display:flex;align-items:center;gap:6px;"><span style="display:flex;align-items:center;gap:6px;">${getSvgIcon("user", 15)} بيانات العميل</span></h3>
             <div style="display:flex;gap:6px;align-items:center;">
-              <button class="btn btn-xs btn-ghost" id="quickWalkInCustBtn" type="button">عميل زائر</button>
-              <button class="btn btn-xs btn-blue" id="quickNewCustBtn" type="button">${getSvgIcon("plus", 12)} عميل جديد</button>
+              <button class="btn btn-xs btn-ghost" id="quickWalkInCustBtn" type="button" ${isPaidLocked && !editAuthorized ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''}>عميل زائر</button>
+              <button class="btn btn-xs btn-blue" id="quickNewCustBtn" type="button" ${isPaidLocked && !editAuthorized ? 'disabled style="opacity:0.5;cursor:not-allowed;"' : ''}>${getSvgIcon("plus", 12)} عميل جديد</button>
             </div>
           </div>
           <div class="field" style="margin-bottom:12px;">
-            <select id="invCustomerSelect" style="width:100%;font-weight:600;">
+            <select id="invCustomerSelect" style="width:100%;font-weight:600;" ${isPaidLocked && !editAuthorized ? 'disabled' : ''}>
               <option value="">-- اضغط لاختيار عميل مسجل (${state.customers.length} عميل) --</option>
               <option value="__WALKIN__" ${inv.CustomerName==='عميل زائر'?'selected':''}>عميل زائر (نقدي / Walk-in)</option>
               <option value="__NEW__">${getSvgIcon("plus", 12)} عميل جديد</option>
               ${state.customers.length ? `
                 <optgroup label="قائمة العملاء">
-                  ${state.customers.map(c=>`<option value="${c.name}" ${inv.CustomerName===c.name?'selected':''}>${c.title ? c.title+' / ' : ''}${c.name} - ${c.phone||'بدون هاتف'}</option>`).join('')}
+                  ${state.customers.map(c=>`<option value="${escapeHtml(c.name)}" ${inv.CustomerName===c.name?'selected':''}>${c.title ? escapeHtml(c.title)+' / ' : ''}${escapeHtml(c.name)} - ${escapeHtml(c.phone||'بدون هاتف')}</option>`).join('')}
                 </optgroup>
               ` : ''}
             </select>
@@ -516,18 +517,18 @@ function openInvoiceModal(existingInv, isFromReceipt=false){
           <div style="display:grid;grid-template-columns:140px 1.5fr 1fr 1fr;gap:10px;">
             <div class="field">
               <label>اللقب (اختياري)</label>
-              <select id="invCustTitle">
+              <select id="invCustTitle" ${isPaidLocked && !editAuthorized ? 'disabled' : ''}>
                 ${titleOptions}
               </select>
             </div>
-            <div class="field"><label>اسم العميل / الشركة *</label><input id="invCustName" value="${inv.CustomerName||''}"></div>
-            <div class="field"><label>رقم هاتف العميل</label><input id="invCustPhone" class="mono" value="${inv.CustomerPhone||''}"></div>
-            <div class="field"><label>الرقم الضريبي</label><input id="invCustTax" class="mono" value="${inv.CustomerTaxNumber||''}"></div>
+            <div class="field"><label>اسم العميل / الشركة *</label><input id="invCustName" value="${escapeHtml(inv.CustomerName||'')}" ${isPaidLocked && !editAuthorized ? 'disabled style="background:var(--paper2);cursor:not-allowed;"' : ''}></div>
+            <div class="field"><label>رقم هاتف العميل</label><input id="invCustPhone" class="mono" value="${escapeHtml(inv.CustomerPhone||'')}"></div>
+            <div class="field"><label>الرقم الضريبي</label><input id="invCustTax" class="mono" value="${escapeHtml(inv.CustomerTaxNumber||'')}"></div>
           </div>
           <div class="grid3">
-            <div class="field"><label>تاريخ المستند *</label><input id="invDate" type="date" value="${cleanDate(inv.Date)}"></div>
-            <div class="field"><label>تاريخ الاستحقاق</label><input id="invDueDate" type="date" value="${cleanDate(inv.DueDate)}"></div>
-            <div class="field"><label>العنوان</label><input id="invCustAddr" value="${inv.CustomerAddress||''}"></div>
+            <div class="field"><label>تاريخ المستند *</label><input id="invDate" type="date" value="${escapeHtml(cleanDate(inv.Date))}"></div>
+            <div class="field"><label>تاريخ الاستحقاق</label><input id="invDueDate" type="date" value="${escapeHtml(cleanDate(inv.DueDate))}"></div>
+            <div class="field"><label>العنوان</label><input id="invCustAddr" value="${escapeHtml(inv.CustomerAddress||'')}"></div>
           </div>
         </div>
 
@@ -567,7 +568,7 @@ function openInvoiceModal(existingInv, isFromReceipt=false){
               <tbody id="invoiceLinesTableBody">
                 ${inv.Items.map((it, idx)=>`
                   <tr>
-                    <td><input value="${it.Name||''}" data-linefield="Name" data-idx="${idx}" style="width:100%;" ${isPaidLocked && !editAuthorized ? 'disabled style="background:var(--paper2);cursor:not-allowed;"' : ''}></td>
+                    <td><input value="${escapeHtml(it.Name||'')}" data-linefield="Name" data-idx="${idx}" style="width:100%;" ${isPaidLocked && !editAuthorized ? 'disabled style="background:var(--paper2);cursor:not-allowed;"' : ''}></td>
                     <td><input type="number" class="mono" min="1" value="${it.Qty||1}" data-linefield="Qty" data-idx="${idx}" style="width:100%;text-align:center;" ${isPaidLocked && !editAuthorized ? 'disabled style="background:var(--paper2);cursor:not-allowed;"' : ''}></td>
                     <td><input type="number" class="mono" step="any" value="${it.Price||0}" data-linefield="Price" data-idx="${idx}" style="width:100%;text-align:center;" ${isPaidLocked && !editAuthorized ? 'disabled style="background:var(--paper2);cursor:not-allowed;"' : ''}></td>
                     <td class="mono font-bold" style="color:var(--primary);">${(Number(it.Qty||1) * Number(it.Price||0)).toLocaleString()} ج.م</td>
@@ -583,10 +584,10 @@ function openInvoiceModal(existingInv, isFromReceipt=false){
           <div class="card" style="padding:14px 16px;background:var(--paper3);">
             <h3 style="font-size:13.5px;margin-bottom:10px;display:flex;align-items:center;gap:6px;">${getSvgIcon("creditCard", 15)} السداد والحالة</h3>
             <div class="grid2">
-              <div class="field"><label>طريقة السداد</label><select id="invPaymentMethod">${['نقدي','فيزا / كارت','تحويل بنكي','فودافون كاش','آجل'].map(m=>`<option ${m===inv.PaymentMethod?'selected':''}>${m}</option>`).join('')}</select></div>
-              <div class="field"><label>المبلغ المدفوع (ج.م)</label><input id="invPaidInput" type="number" class="mono" value="${inv.AmountPaid||0}"></div>
+              <div class="field"><label>طريقة السداد</label><select id="invPaymentMethod">${['نقدي','فيزا / كارت','تحويل بنكي','فودافون كاش','آجل'].map(m=>`<option ${m===inv.PaymentMethod?'selected':''}>${escapeHtml(m)}</option>`).join('')}</select></div>
+              <div class="field"><label>المبلغ المدفوع (ج.م)</label><input id="invPaidInput" type="number" class="mono" value="${inv.AmountPaid||0}" ${isPaidLocked && !editAuthorized && Number(existingInv.Remaining || 0) <= 0.005 ? 'disabled style="background:var(--paper2);cursor:not-allowed;"' : ''}></div>
             </div>
-            <div class="field"><label>ملاحظات وشروط</label><textarea id="invNotesText">${inv.Notes||''}</textarea></div>
+            <div class="field"><label>ملاحظات وشروط</label><textarea id="invNotesText">${escapeHtml(inv.Notes||'')}</textarea></div>
           </div>
           <div class="card" style="padding:14px 16px;">
             <h3 style="font-size:13.5px;margin-bottom:10px;display:flex;align-items:center;gap:6px;">${getSvgIcon("finance", 15)} الملخص المالي</h3>
@@ -697,11 +698,14 @@ function openInvoiceModal(existingInv, isFromReceipt=false){
       unlockBtn.onclick = async ()=>{
         const auth = await promptSupervisorApproval({
           action: 'تعديل بنود وإجمالي فاتورة مسددة',
-          details: `فاتورة #${existingInv.InvoiceNumber} للعميل (${existingInv.CustomerName}) - المسدد: ${Number(existingInv.AmountPaid).toLocaleString()} ج.م من أصل ${Number(existingInv.Total).toLocaleString()} ج.م`
+          details: `فاتورة #${existingInv.InvoiceNumber} للعميل (${existingInv.CustomerName}) - المسدد: ${Number(existingInv.AmountPaid).toLocaleString()} ج.م من أصل ${Number(existingInv.Total).toLocaleString()} ج.م`,
+          targetAction: 'saveInvoice',
+          targetId: inv.ID
         });
         if(auth && auth.approved){
           editAuthorized = true;
           authorizedBy = auth.adminName || (state.user ? state.user.name : 'المدير');
+          supervisorAuthToken = auth.supervisorAuthToken || '';
           showToast(`تم فتح تعديل الفاتورة بتصريح المشرف (${authorizedBy})`, 'success');
           renderModal();
         }
@@ -757,26 +761,39 @@ function openInvoiceModal(existingInv, isFromReceipt=false){
       if(belowCostInvItems.length > 0){
         const auth = await promptSupervisorApproval({
           action: 'بيع بأقل من التكلفة في الفاتورة',
-          details: `أصناف بسعر بيع أقل من سعر الشراء: (${belowCostInvItems.map(x=>`${x.name}: بيع ${x.price} ج.م / تكلفة ${x.cost} ج.م`).join('، ')})`
+          details: `أصناف بسعر بيع أقل من سعر الشراء: (${belowCostInvItems.map(x=>`${x.name}: بيع ${x.price} ج.م / تكلفة ${x.cost} ج.م`).join('، ')})`,
+          targetAction: 'saveInvoice',
+          targetId: inv.ID
         });
         if(!auth || !auth.approved){
           setButtonsDisabled(false);
           return;
         }
+        if(auth.supervisorAuthToken){
+          supervisorAuthToken = auth.supervisorAuthToken;
+        }
+        if(!authorizedBy && auth.adminName){
+          authorizedBy = auth.adminName;
+        }
+        inv.supervisorAuthToken = supervisorAuthToken || '';
       }
 
       // 2. Paid Invoice Lock Verification & Adjustment Journal [F10]
       if(isPaidLocked){
         const itemsChanged = JSON.stringify(inv.Items) !== JSON.stringify(existingInv.Items);
         const totalChanged = Math.abs(Number(inv.Total || 0) - Number(existingInv.Total || 0)) > 0.005;
+        const discountChanged = Math.abs(Number(inv.Discount || 0) - Number(existingInv.Discount || 0)) > 0.005;
+        const taxChanged = Math.abs(Number(inv.TaxAmount || 0) - Number(existingInv.TaxAmount || 0)) > 0.005;
+        const customerChanged = String(inv.CustomerName || '').trim() !== String(existingInv.CustomerName || '').trim();
+        const paidReduced = Number(inv.AmountPaid || 0) < Number(existingInv.AmountPaid || 0) - 0.005;
 
-        if((itemsChanged || totalChanged) && !editAuthorized){
+        if((itemsChanged || totalChanged || discountChanged || taxChanged || customerChanged || paidReduced) && !editAuthorized){
           setButtonsDisabled(false);
-          showToast('لا يمكن تعديل بنود أو إجمالي فاتورة مسددة دون تصريح إداري', 'error');
+          showToast('لا يمكن تعديل بنود أو إجمالي أو عميل فاتورة مسددة دون تصريح إداري', 'error');
           return;
         }
 
-        if(editAuthorized && (itemsChanged || totalChanged)){
+        if(editAuthorized && (itemsChanged || totalChanged || discountChanged || taxChanged || customerChanged || paidReduced)){
           const oldTot = Number(existingInv.Total || 0);
           const newTot = Number(inv.Total || 0);
           const diff = Math.round((newTot - oldTot) * 100) / 100;
@@ -804,7 +821,7 @@ function openInvoiceModal(existingInv, isFromReceipt=false){
             inv.ID
           );
 
-          inv.supervisorAuth = authorizedBy;
+          inv.supervisorAuthToken = supervisorAuthToken || '';
           inv.skipAutoJournal = true;
         }
       }
@@ -865,10 +882,10 @@ function openInventoryPickerModal(onSelect){
       return;
     }
     box.innerHTML = list.map(it => `
-      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:var(--paper3);border-radius:var(--radius-sm);border:1px solid var(--line);cursor:pointer;" data-pickid="${it.ID}">
+      <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 12px;background:var(--paper3);border-radius:var(--radius-sm);border:1px solid var(--line);cursor:pointer;" data-pickid="${escapeHtml(it.ID)}">
         <div>
-          <div style="font-weight:800;font-size:13px;">${it.Name}</div>
-          <div class="mono" style="font-size:11px;color:var(--ink-secondary);">باركود: ${it.Barcode||'-'} | المتاح: <b>${it.Quantity}</b></div>
+          <div style="font-weight:800;font-size:13px;">${escapeHtml(it.Name)}</div>
+          <div class="mono" style="font-size:11px;color:var(--ink-secondary);">باركود: ${escapeHtml(it.Barcode||'-')} | المتاح: <b>${it.Quantity}</b></div>
         </div>
         <div class="mono font-bold" style="color:var(--green);font-size:13.5px;">${Number(it.SellPrice||it.PurchasePrice||0).toLocaleString()} ج.م</div>
       </div>
@@ -904,7 +921,7 @@ function openInvoicePrint(inv, docType='invoice'){
     <!-- Invoice/Quote Header -->
     <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0f172a;padding-bottom:12px;margin-bottom:14px;">
       <div>
-        ${state.settings.logoUrl ? `<img src="${state.settings.logoUrl}" style="max-height:38px;max-width:140px;object-fit:contain;margin-bottom:4px;">` : ''}
+        ${state.settings.logoUrl ? `<img src="${escapeHtml(state.settings.logoUrl)}" style="max-height:38px;max-width:140px;object-fit:contain;margin-bottom:4px;">` : ''}
         <h2 style="margin:0;font-size:20px;font-weight:900;color:#0f172a;">${escapeHtml(state.settings.shopName || 'صيانة ميكروتك')}</h2>
         <div style="font-size:11px;color:#475569;margin-top:2px;">${docTitle}</div>
       </div>
@@ -913,7 +930,7 @@ function openInvoicePrint(inv, docType='invoice'){
           ${qrSvgHtml}
         </div>
         <div style="text-align:left;">
-          <div style="background:${isQuote?'#0284c7':'#0f172a'};color:#fff;font-size:14px;font-weight:900;padding:3px 12px;border-radius:4px;display:inline-block;" class="mono">${inv.InvoiceNumber}</div>
+          <div style="background:${isQuote?'#0284c7':'#0f172a'};color:#fff;font-size:14px;font-weight:900;padding:3px 12px;border-radius:4px;display:inline-block;" class="mono">${escapeHtml(inv.InvoiceNumber)}</div>
           <div style="font-size:11px;color:#475569;margin-top:3px;">التاريخ: <b>${cleanDate(inv.Date)}</b></div>
           <div style="font-size:10.5px;color:#64748b;">الصلاحية / الاستحقاق: <b>${cleanDate(inv.DueDate)}</b></div>
         </div>
@@ -924,17 +941,17 @@ function openInvoicePrint(inv, docType='invoice'){
     <div style="display:grid;grid-template-columns: 1fr 1fr;gap:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:10px 14px;margin-bottom:16px;font-size:12px;">
       <div>
         <div style="color:#64748b;font-size:11px;margin-bottom:2px;">بيانات العميل / المشتري:</div>
-        <div style="font-size:14px;font-weight:900;color:#0f172a;">${inv.CustomerName}</div>
-        <div class="mono" style="color:#334155;margin-top:2px;">هاتف: ${inv.CustomerPhone || 'غير محدد'}</div>
-        ${inv.CustomerTaxNumber ? `<div style="font-size:11px;color:#475569;margin-top:2px;">الرقم الضريبي: <b>${inv.CustomerTaxNumber}</b></div>` : ''}
-        ${inv.CustomerAddress ? `<div style="font-size:11px;color:#475569;">العنوان: ${inv.CustomerAddress}</div>` : ''}
+        <div style="font-size:14px;font-weight:900;color:#0f172a;">${escapeHtml(inv.CustomerName)}</div>
+        <div class="mono" style="color:#334155;margin-top:2px;">هاتف: ${escapeHtml(inv.CustomerPhone || 'غير محدد')}</div>
+        ${inv.CustomerTaxNumber ? `<div style="font-size:11px;color:#475569;margin-top:2px;">الرقم الضريبي: <b>${escapeHtml(inv.CustomerTaxNumber)}</b></div>` : ''}
+        ${inv.CustomerAddress ? `<div style="font-size:11px;color:#475569;">العنوان: ${escapeHtml(inv.CustomerAddress)}</div>` : ''}
       </div>
       <div style="text-align:left;">
         <div style="color:#64748b;font-size:11px;margin-bottom:2px;">تفاصيل المستند:</div>
         <div>نوع المستند: <b style="color:${isQuote?'#0284c7':'#0f172a'};">${isQuote ? 'عرض أسعار / بيان تكلفة' : 'فاتورة مبيعات وخدمات'}</b></div>
-        <div>طريقة السداد: <b>${inv.PaymentMethod||'نقدي'}</b></div>
-        ${!isQuote ? `<div>حالة الفاتورة: <b style="color:${inv.Remaining<=0?'#16a34a':'#e11d48'};">${inv.Status}</b></div>` : ''}
-        ${inv.ReferenceType ? `<div style="font-size:11px;color:#2563eb;margin-top:2px;">مرجع: ${inv.ReferenceType==='Receipt'?'إيصال صيانة #':inv.ReferenceType} ${inv.ReferenceID}</div>` : ''}
+        <div>طريقة السداد: <b>${escapeHtml(inv.PaymentMethod||'نقدي')}</b></div>
+        ${!isQuote ? `<div>حالة الفاتورة: <b style="color:${inv.Remaining<=0?'#16a34a':'#e11d48'};">${escapeHtml(inv.Status)}</b></div>` : ''}
+        ${inv.ReferenceType ? `<div style="font-size:11px;color:#2563eb;margin-top:2px;">مرجع: ${inv.ReferenceType==='Receipt'?'إيصال صيانة #':escapeHtml(inv.ReferenceType)} ${escapeHtml(inv.ReferenceID)}</div>` : ''}
       </div>
     </div>
 
@@ -953,7 +970,7 @@ function openInvoicePrint(inv, docType='invoice'){
         ${(inv.Items||[]).map((it, idx)=>`
           <tr style="border-bottom:1px solid #e2e8f0;">
             <td style="padding:7px 10px;color:#64748b;" class="mono">${idx+1}</td>
-            <td style="padding:7px 10px;font-weight:700;">${it.Name}</td>
+            <td style="padding:7px 10px;font-weight:700;">${escapeHtml(it.Name)}</td>
             <td style="padding:7px 10px;text-align:center;" class="mono">${it.Qty||1}</td>
             <td style="padding:7px 10px;text-align:center;" class="mono">${Number(it.Price||0).toLocaleString()} ج.م</td>
             <td style="padding:7px 10px;text-align:center;font-weight:900;" class="mono">${(Number(it.Qty||1)*Number(it.Price||0)).toLocaleString()} ج.م</td>
@@ -966,7 +983,7 @@ function openInvoicePrint(inv, docType='invoice'){
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:20px;margin-bottom:18px;">
       <div style="flex:1;font-size:11px;color:#475569;background:#f8fafc;border:1px dashed #cbd5e1;border-radius:6px;padding:10px 12px;line-height:1.6;">
         <b>${isQuote ? 'شروط وأحكام عرض السعر:' : 'ملاحظات وشروط الضمان:'}</b>
-        <div>${inv.Notes || (isQuote ? '• هذا البيان يعتبر عرض أسعار رسمي صالح لمدة 7 أيام من تاريخ إصداره.\n• الأسعار والكميات الموضحة خاضعة للتوافر والتأكيد النهائي عند بدء التنفيذ.' : 'البضاعة المباعة تخضع للضمان المحدد بالفاتورة. لا يُقبل الاسترجاع إلا بوجود أصل الفاتورة.')}</div>
+        <div>${inv.Notes ? escapeHtml(inv.Notes) : (isQuote ? '• هذا البيان يعتبر عرض أسعار رسمي صالح لمدة 7 أيام من تاريخ إصداره.\n• الأسعار والكميات الموضحة خاضعة للتوافر والتأكيد النهائي عند بدء التنفيذ.' : 'البضاعة المباعة تخضع للضمان المحدد بالفاتورة. لا يُقبل الاسترجاع إلا بوجود أصل الفاتورة.')}</div>
       </div>
       <div style="width:240px;background:#f1f5f9;border-radius:6px;padding:10px 14px;font-size:11.5px;">
         <div style="display:flex;justify-content:space-between;margin-bottom:4px;">

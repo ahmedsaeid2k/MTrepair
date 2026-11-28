@@ -9,6 +9,9 @@ on:
       - '**'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   validate:
     name: Verify, Lint & Unit Test
@@ -16,10 +19,10 @@ jobs:
 
     steps:
       - name: Checkout Code
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Node.js 20
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
           cache: 'npm'
@@ -29,6 +32,9 @@ jobs:
 
       - name: 1. Verify Modular Bundler & Syntax
         run: npm run verify
+
+      - name: 1b. Verify Committed HTML Matches Bundler Output
+        run: git diff --exit-code index.html app-modular/dist/index.html
 
       - name: 2. Run ESLint Quality Check
         run: npm run lint

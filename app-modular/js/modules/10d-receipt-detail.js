@@ -31,7 +31,7 @@ async function openReceiptDetail(rawR){
       </div>
 
       <div style="background:var(--paper2);border:1px solid var(--line);border-radius:var(--radius-sm);padding:7px 12px;margin-bottom:12px;font-size:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
-        <div><b>تاريخ ووقت الاستلام:</b> <span class="mono">${cleanDate(r.date)}</span> <b class="mono" style="color:var(--primary);margin-right:4px;">${formatReceiptTime(r) || r.time || 'غير محدد'}</b></div>
+        <div><b>تاريخ ووقت الاستلام:</b> <span class="mono">${cleanDate(r.date)}</span> <b class="mono" style="color:var(--primary);margin-right:4px;">${escapeHtml(formatReceiptTime(r) || r.time || 'غير محدد')}</b></div>
         ${r.createdBy ? `<div style="color:var(--ink-secondary);font-size:11.5px;">الموظف المستلم: <b>${escapeHtml(r.createdBy)}</b></div>` : ''}
       </div>
 
@@ -98,17 +98,17 @@ async function openReceiptDetail(rawR){
       </div>
       <div class="field"><label>الأعطال</label>
         <div class="chip-group" id="editFaultChips">
-          ${getCommonFaults().map(f=>`<div class="chip ${(r.faults||[]).includes(f)?'sel':''}" data-f="${f}">${f}</div>`).join('')}
+          ${getCommonFaults().map(f=>`<div class="chip ${(r.faults||[]).includes(f)?'sel':''}" data-f="${escapeHtml(f)}">${escapeHtml(f)}</div>`).join('')}
         </div>
       </div>
-      <div class="field"><label>ملاحظات التشخيص والفحص</label><textarea id="eFaultNotes">${r.faultNotes||''}</textarea></div>
+      <div class="field"><label>ملاحظات التشخيص والفحص</label><textarea id="eFaultNotes">${escapeHtml(r.faultNotes||'')}</textarea></div>
       
       <div class="grid2">
         <div class="field"><label>الفني المسؤول</label>
-          <select id="eTech"><option value="">--</option>${(Array.isArray(state.technicians)?state.technicians:[]).map(t=>`<option ${t===r.technician?'selected':''}>${t}</option>`).join('')}</select>
+          <select id="eTech"><option value="">--</option>${(Array.isArray(state.technicians)?state.technicians:[]).map(t=>`<option ${t===r.technician?'selected':''}>${escapeHtml(t)}</option>`).join('')}</select>
         </div>
         <div class="field"><label>حالة الجهاز</label>
-          <select id="eStatus">${STATUSES.map(s=>`<option ${s.v===r.status?'selected':''}>${s.icon} ${s.v}</option>`).join('')}</select>
+          <select id="eStatus">${STATUSES.map(s=>`<option ${s.v===r.status?'selected':''}>${s.icon} ${escapeHtml(s.v)}</option>`).join('')}</select>
         </div>
     </div>
 

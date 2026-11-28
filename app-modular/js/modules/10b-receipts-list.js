@@ -14,16 +14,94 @@ const STATUS_GROUPS = {
 
 /* ---------------- Table & Cards Views with Unified Actions ---------------- */
 
+function ensureArchiveViewDelegation(){
+  if(typeof document === 'undefined' || typeof window === 'undefined' || window.__archiveViewDelegated) return;
+  window.__archiveViewDelegated = true;
+
+  document.addEventListener('click', (e) => {
+    const viewRoot = e.target && e.target.closest && e.target.closest('[data-archive-view]');
+    if(!viewRoot) return;
+
+    const quickPhone = e.target.closest('[data-quick-add-phone]');
+    if(quickPhone){
+      e.stopPropagation();
+      openQuickAddPhoneModal(
+        quickPhone.dataset.custName || '',
+        quickPhone.dataset.custTitle || '',
+        quickPhone.dataset.receiptId || '',
+        quickPhone.dataset.receiptNum || ''
+      );
+      return;
+    }
+
+    const quickStatus = e.target.closest('.btn-status-quick[data-receipt-id]');
+    if(quickStatus){
+      e.stopPropagation();
+      openQuickStatusModalDirect(
+        quickStatus.dataset.receiptId || '',
+        quickStatus.dataset.receiptNum || ''
+      );
+      return;
+    }
+
+    if(e.target.closest('[data-stop-prop], .receipt-select-cb, a, button, input, select')){
+      return;
+    }
+
+    const row = e.target.closest('tr.selectable-row[data-receipt-id]');
+    if(row){
+      handleReceiptRowClick(row.dataset.receiptId || '', row.dataset.receiptNum || '', e);
+      return;
+    }
+
+    const card = e.target.closest('.smart-receipt-card[data-receipt-id]');
+    if(card){
+      handleReceiptCardClick(card.dataset.receiptId || '', card.dataset.receiptNum || '', e);
+    }
+  });
+
+  document.addEventListener('dblclick', (e) => {
+    const viewRoot = e.target && e.target.closest && e.target.closest('[data-archive-view]');
+    if(!viewRoot) return;
+
+    if(e.target.closest('[data-stop-prop], [data-quick-add-phone], .btn-status-quick, .receipt-select-cb, a, button, input, select')){
+      return;
+    }
+
+    const targetEl = e.target.closest('tr.selectable-row[data-receipt-id], .smart-receipt-card[data-receipt-id]');
+    if(targetEl){
+      openReceiptDetailModal(targetEl.dataset.receiptId || '', targetEl.dataset.receiptNum || '');
+    }
+  });
+
+  document.addEventListener('change', (e) => {
+    const viewRoot = e.target && e.target.closest && e.target.closest('[data-archive-view]');
+    if(!viewRoot) return;
+
+    const selectAllCb = e.target.closest('#receiptSelectAllCb');
+    if(selectAllCb){
+      window.toggleSelectAllReceipts(selectAllCb.checked);
+      return;
+    }
+
+    const cb = e.target.closest('.receipt-select-cb');
+    if(cb){
+      window.toggleReceiptMultiSelection(cb.value, cb.checked, e);
+    }
+  });
+}
+
 function archiveTable(list){
+  ensureArchiveViewDelegation();
   const selIds = state.selectedReceiptIds || [];
   const allSelected = list.length > 0 && list.every(rawR => {
     const sId = String(rawR.id != null ? rawR.id : (rawR.ID != null ? rawR.ID : rawR.receiptNumber));
     return selIds.includes(sId);
   });
 
-  return `<div class="table-wrap"><table><thead><tr>
+  return `<div class="table-wrap" data-archive-view="1"><table><thead><tr>
     <th style="width:36px;text-align:center;">
-      <input type="checkbox" id="receiptSelectAllCb" ${allSelected ? 'checked' : ''} onchange="window.toggleSelectAllReceipts(this.checked)" title="تحديد الكل" style="cursor:pointer;width:16px;height:16px;" />
+      <input type="checkbox" id="receiptSelectAllCb" ${allSelected ? 'checked' : ''} title="تحديد الكل" style="cursor:pointer;width:16px;height:16px;" />
     </th>
     <th style="width:12%;">رقم الإيصال</th>
     <th style="width:16%;">العميل</th>
@@ -79,9 +157,9 @@ function archiveTable(list){
       <div>${dCat} - ${dBrand} <span style="color:var(--ink-secondary);">${dModel}</span></div>
     `;
 
-    return `<tr class="selectable-row ${isSelected ? 'selected-row' : ''}" data-receipt-id="${safeTargetId}" data-receipt-num="${rNum}" onclick="handleReceiptRowClick('${safeTargetId}', '${rNum}', event)" ondblclick="openReceiptDetailModal('${safeTargetId}', '${rNum}')" style="cursor:pointer;${isOverdue?'background:rgba(245,158,11,0.08);':''}" title="نقر لتحديد الإيصال • نقر مزدوج لفتح بطاقة الصيانة">
-      <td style="text-align:center;" onclick="event.stopPropagation();">
-        <input type="checkbox" class="receipt-select-cb" value="${safeTargetId}" ${isChecked ? 'checked' : ''} onchange="window.toggleReceiptMultiSelection('${safeTargetId}', this.checked, event)" style="cursor:pointer;width:16px;height:16px;" />
+    return `<tr class="selectable-row ${isSelected ? 'selected-row' : ''}" data-receipt-id="${safeTargetId}" data-receipt-num="${rNum}" style="cursor:pointer;${isOverdue?'background:rgba(245,158,11,0.08);':''}" title="نقر لتحديد الإيصال • نقر مزدوج لفتح بطاقة الصيانة">
+      <td style="text-align:center;" data-stop-prop="1">
+        <input type="checkbox" class="receipt-select-cb" value="${safeTargetId}" ${isChecked ? 'checked' : ''} style="cursor:pointer;width:16px;height:16px;" />
       </td>
       <td>
         <div style="display:flex;align-items:center;gap:4px;">
@@ -91,7 +169,7 @@ function archiveTable(list){
         ${r.previousReceiptNumber ? `<div style="font-size:10px;color:#b45309;font-weight:700;margin-top:1px;direction:ltr;unicode-bidi:isolate;">صيانة راجعة (#${escapeHtml(r.previousReceiptNumber)})</div>` : ''}
         <div style="color:var(--ink-secondary);font-size:11px;display:flex;align-items:center;gap:4px;margin-top:2px;">
           <span>${getSvgIcon("calendar", 11)} ${cleanDate(r.receivedAt || r.date || r.Date)}</span>
-          ${(formatReceiptTime(r) || r.time || (r.receivedAt ? cleanTime(r.receivedAt) : '')) ? `<span class="mono" style="color:var(--primary);font-size:10px;font-weight:600;direction:ltr;unicode-bidi:isolate;">${getSvgIcon("clock", 11)} ${formatReceiptTime(r) || r.time || cleanTime(r.receivedAt)}</span>` : ''}
+          ${(formatReceiptTime(r) || r.time || (r.receivedAt ? cleanTime(r.receivedAt) : '')) ? `<span class="mono" style="color:var(--primary);font-size:10px;font-weight:600;direction:ltr;unicode-bidi:isolate;">${getSvgIcon("clock", 11)} ${escapeHtml(formatReceiptTime(r) || r.time || cleanTime(r.receivedAt))}</span>` : ''}
         </div>
       </td>
       <td>
@@ -102,16 +180,16 @@ function archiveTable(list){
         ${cPhone && cPhone !== '0000000000' ? `
           <div style="color:var(--ink-secondary);font-size:11.5px;display:flex;align-items:center;gap:4px;margin-top:2px;" class="mono">
             <span dir="ltr" style="unicode-bidi:isolate;">${escapeHtml(cPhone)}</span>
-            <a href="https://wa.me/${normalizePhoneForWa(cPhone)}" target="_blank" style="color:#22c55e;text-decoration:none;font-size:12px;" title="محادثة واتساب" onclick="event.stopPropagation();">${getSvgIcon('message', 12)}</a>
+            <a href="https://wa.me/${normalizePhoneForWa(cPhone)}" target="_blank" data-stop-prop="1" style="color:#22c55e;text-decoration:none;font-size:12px;" title="محادثة واتساب">${getSvgIcon('message', 12)}</a>
           </div>
         ` : `
-          <div style="color:var(--amber-text);font-size:10.5px;font-weight:700;cursor:pointer;margin-top:2px;" onclick="openQuickAddPhoneModal('${escapeHtml(cName)}', '${escapeHtml(cTitle)}', '${safeTargetId}', '${rNum}'); event.stopPropagation();">هاتف غير مسجل (اضغط للإضافة)</div>
+          <div data-quick-add-phone="1" data-cust-name="${escapeHtml(cName)}" data-cust-title="${escapeHtml(cTitle)}" data-receipt-id="${safeTargetId}" data-receipt-num="${rNum}" style="color:var(--amber-text);font-size:10.5px;font-weight:700;cursor:pointer;margin-top:2px;">هاتف غير مسجل (اضغط للإضافة)</div>
         `}
       </td>
       <td>${deviceHtml}</td>
       <td>${r.technician ? `<span style="font-weight:600;">${escapeHtml(r.technician)}</span>` : '<span style="color:var(--slate-400);">-</span>'}</td>
       <td style="text-align:center;">
-        <button class="btn-status-quick" onclick="openQuickStatusModalDirect('${safeTargetId}', '${rNum}'); event.stopPropagation();" title="اضغط لتغيير حالة الجهاز فورًا"><span class="status-badge ${st.cls}">${escapeHtml(r.status)}</span></button>
+        <button class="btn-status-quick" data-receipt-id="${safeTargetId}" data-receipt-num="${rNum}" title="اضغط لتغيير حالة الجهاز فورًا"><span class="status-badge ${st.cls}">${escapeHtml(r.status)}</span></button>
         ${(r.customerApproval && r.customerApproval.approved) ? `<div style="font-size:10px;color:#7c3aed;font-weight:700;margin-top:2px;" title="موافقة معتمدة من ${escapeHtml(r.customerApproval.approverName)}">✅ معتمد (${Number(r.customerApproval.approvedCost||r.cost).toLocaleString()} ج.م)</div>` : ''}
         ${(r.warrantyEnd && r.warrantyEnd >= (typeof localDateStr === 'function' ? localDateStr() : new Date().toISOString().slice(0,10))) ? `<div style="font-size:9.5px;color:#047857;font-weight:700;margin-top:2px;" title="ضمان ساري حتى ${cleanDate(r.warrantyEnd)}">🛡️ ضمان: ${cleanDate(r.warrantyEnd)}</div>` : ''}
       </td>
@@ -131,8 +209,9 @@ function archiveTable(list){
 }
 
 function archiveCards(list){
+  ensureArchiveViewDelegation();
   const selIds = state.selectedReceiptIds || [];
-  return `<div class="smart-cards-grid">
+  return `<div class="smart-cards-grid" data-archive-view="1">
   ${list.map(rawR=>{
     const r = (typeof normalizeReceipt === 'function') ? (normalizeReceipt(rawR) || rawR) : rawR;
     if(!r) return '';
@@ -157,11 +236,11 @@ function archiveCards(list){
 
     const isMultiDev = Array.isArray(r.devices) && r.devices.length > 1;
 
-    return `<div class="smart-receipt-card ${isSelected ? 'selected-card' : ''}" data-receipt-id="${safeTargetId}" data-receipt-num="${rNum}" onclick="handleReceiptCardClick('${safeTargetId}', '${rNum}', event)" ondblclick="openReceiptDetailModal('${safeTargetId}', '${rNum}')" style="cursor:pointer;${isOverdue?'border-right: 4px solid var(--amber);background:rgba(245,158,11,0.03);':''}" title="نقر لتحديد الإيصال • نقر مزدوج لفتح بطاقة الصيانة">
+    return `<div class="smart-receipt-card ${isSelected ? 'selected-card' : ''}" data-receipt-id="${safeTargetId}" data-receipt-num="${rNum}" style="cursor:pointer;${isOverdue?'border-right: 4px solid var(--amber);background:rgba(245,158,11,0.03);':''}" title="نقر لتحديد الإيصال • نقر مزدوج لفتح بطاقة الصيانة">
       <div>
         <div class="smart-card-header">
           <div style="display:flex;align-items:flex-start;gap:8px;">
-            <input type="checkbox" class="receipt-select-cb" value="${safeTargetId}" ${isChecked ? 'checked' : ''} onclick="event.stopPropagation();" onchange="window.toggleReceiptMultiSelection('${safeTargetId}', this.checked, event)" style="cursor:pointer;width:18px;height:18px;margin-top:2px;" />
+            <input type="checkbox" class="receipt-select-cb" value="${safeTargetId}" ${isChecked ? 'checked' : ''} style="cursor:pointer;width:18px;height:18px;margin-top:2px;" />
             <div>
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                 ${isSelected ? `<span class="selected-badge-indicator">${getSvgIcon('check', 11)} محدد</span>` : ''}
@@ -173,11 +252,11 @@ function archiveCards(list){
               </div>
               <div style="color:var(--ink-secondary);font-size:11px;display:flex;align-items:center;gap:6px;margin-top:3px;">
                 <span>${getSvgIcon("calendar", 11)} ${cleanDate(r.receivedAt || r.date || r.Date)}</span>
-                ${(formatReceiptTime(r) || r.time || (r.receivedAt ? cleanTime(r.receivedAt) : '')) ? `<span class="mono" style="color:var(--primary);font-size:10.5px;font-weight:600;">${getSvgIcon("clock", 11)} ${formatReceiptTime(r) || r.time || cleanTime(r.receivedAt)}</span>` : ''}
+                ${(formatReceiptTime(r) || r.time || (r.receivedAt ? cleanTime(r.receivedAt) : '')) ? `<span class="mono" style="color:var(--primary);font-size:10.5px;font-weight:600;">${getSvgIcon("clock", 11)} ${escapeHtml(formatReceiptTime(r) || r.time || cleanTime(r.receivedAt))}</span>` : ''}
               </div>
             </div>
           </div>
-          <button class="btn-status-quick" onclick="openQuickStatusModalDirect('${safeTargetId}', '${rNum}'); event.stopPropagation();" title="اضغط لتغيير حالة الجهاز فوراً" style="margin:0;"><span class="status-badge ${st.cls}">${escapeHtml(r.status)}</span></button>
+          <button class="btn-status-quick" data-receipt-id="${safeTargetId}" data-receipt-num="${rNum}" title="اضغط لتغيير حالة الجهاز فوراً" style="margin:0;"><span class="status-badge ${st.cls}">${escapeHtml(r.status)}</span></button>
         </div>
 
         <div style="margin-top:10px;">
@@ -210,7 +289,7 @@ function archiveCards(list){
                 <a href="https://wa.me/${normalizePhoneForWa(cPhone)}" target="_blank" style="color:#22c55e;text-decoration:none;font-size:13px;" title="واتساب">${getSvgIcon('message', 12)}</a>
               </span>
             ` : `
-              <span style="color:var(--amber-text);font-size:10.5px;font-weight:700;cursor:pointer;margin-right:auto;" onclick="openQuickAddPhoneModal('${escapeHtml(cName)}', '${escapeHtml(cTitle)}', '${safeTargetId}', '${rNum}'); event.stopPropagation();">هاتف غير مسجل</span>
+              <span data-quick-add-phone="1" data-cust-name="${escapeHtml(cName)}" data-cust-title="${escapeHtml(cTitle)}" data-receipt-id="${safeTargetId}" data-receipt-num="${rNum}" style="color:var(--amber-text);font-size:10.5px;font-weight:700;cursor:pointer;margin-right:auto;">هاتف غير مسجل</span>
             `}
           </div>
           <div style="font-size:11px;color:var(--ink-secondary);margin-top:5px;display:flex;align-items:center;gap:4px;">
@@ -340,9 +419,9 @@ function renderArchive(main){
     </div>
 
     <div class="filters-bar">
-      <input id="fq" placeholder="بحث برقم الإيصال / اسم العميل / الهاتف / الموديل" value="${f.q || ''}" style="flex:1;">
+      <input id="fq" placeholder="بحث برقم الإيصال / اسم العميل / الهاتف / الموديل" value="${escapeHtml(f.q || '')}" style="flex:1;">
       <select id="fstatus"><option value="">كل الحالات</option>${STATUSES.map(s=>`<option ${f.status===s.v?'selected':''}>${s.icon} ${s.v}</option>`).join('')}</select>
-      <select id="ftech"><option value="">كل الفنيين</option>${state.technicians.map(t=>`<option ${f.tech===t?'selected':''}>${t}</option>`).join('')}</select>
+      <select id="ftech"><option value="">كل الفنيين</option>${state.technicians.map(t=>`<option ${f.tech===t?'selected':''}>${escapeHtml(t)}</option>`).join('')}</select>
       <span id="clearFiltersSlot">${(f.q||f.status||f.tech||f.group!=='all') ? `<button class="btn btn-ghost btn-sm" id="clearFiltersBtn">مسح الفلاتر</button>` : ''}</span>
     </div>
 
@@ -396,7 +475,11 @@ function renderArchive(main){
     if(!receiptIdOrNum || !newStatus) return;
     const qStr = String(receiptIdOrNum).trim().toLowerCase();
     const st = STATUSES.find(s => s.v === newStatus) || STATUSES[0];
-    const elements = document.querySelectorAll(`[data-receipt-id="${qStr}"], [data-receipt-num="${qStr}"]`);
+    const elements = Array.from(document.querySelectorAll('[data-receipt-id], [data-receipt-num]')).filter(el => {
+      const id = String(el.dataset.receiptId || '').trim().toLowerCase();
+      const num = String(el.dataset.receiptNum || '').trim().toLowerCase();
+      return id === qStr || num === qStr;
+    });
     elements.forEach(el => {
       const badge = el.querySelector('.status-badge');
       if(badge){

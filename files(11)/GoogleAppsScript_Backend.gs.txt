@@ -75,6 +75,48 @@ const SHEET_BUNDLE_ITEMS = 'BundleItems';
 const SHEET_STOCKTAKE_SESSIONS = 'StocktakeSessions';
 const SHEET_STOCKTAKE_LINES = 'StocktakeLines';
 const SHEET_WAREHOUSE_TRANSFERS = 'Warehouse_Transfers';
+const SHEET_EMPLOYEE_ADVANCES = 'EmployeeAdvances';
+const SHEET_EMPLOYEE_ADVANCE_REPAYMENTS = 'EmployeeAdvanceRepayments';
+const SHEET_PAYROLL_RUNS = 'PayrollRuns';
+
+// Whitelist of allowed column names per sheet to prevent schema pollution attacks
+const ALLOWED_HEADERS = {
+  'Receipts': ['ID','ReceiptNumber','TrackToken','Date','Time','ReceivedAt','CustomerTitle','CustomerName','CustomerPhone','CustomerEmail','Category','Brand','Model','Accessories','Password','Faults','FaultNotes','Technician','Cost','Deposit','Refunded','RefundMethod','RefundReason','PartsCost','PartsUsed','PartsJSON','InspectionFee','EstimateTime','Warranty','WarrantyMonths','WarrantyEnd','CustomerApprovalJSON','ServiceItems','Devices','Photos','OtherAccountDesc','OtherAccountAmount','DeliveryDate','Status','Paid','Bonus','CreatedBy','UpdatedBy','UpdatedAt','PreviousReceiptID','PreviousReceiptNumber','RootReceiptID','ReIntakeReason','ServiceCycle','NextReceiptID','NextReceiptNumber'],
+  'Customers': ['Name','Phone','Email','Address','TaxNumber','Debt','Notes'],
+  'Technicians': ['Name'],
+  'Settings': ['Key','Value'],
+  'Payments': ['ID','ReceiptID','ClientRef','Date','Time','ShiftID','Amount','Note','By','PaymentMethod'],
+  'Inventory': ['ID','Name','Category','SubCategory','SKU','Barcode','ShelfLocation','Quantity','MinStock','Unit','PurchasePrice','SellPrice','WholesalePrice','WarrantyMonths','CompatibleModels','ImageURL'],
+  'Sales': ['ID','Date','Time','ShiftID','ItemsSummary','ItemsJSON','SplitsJSON','Total','TaxAmount','PaymentMethod','AmountPaid','ChangeDue','CustomerName','CustomerPhone','By','IsReturned','IsPartiallyReturned','ReturnDetails'],
+  'Returns': ['ID','SaleID','ClientRef','CreditNoteNumber','Date','ItemsSummary','ItemsJSON','RefundAmount','RefundMethod','By'],
+  'Quotations': ['ID','Date','ClientName','ClientPhone','ItemsSummary','LaborCost','Total','Status','By'],
+  'Services': ['Name','DefaultPrice','Notes'],
+  'Purchases': ['ID','Date','Supplier','SupplierID','ItemsSummary','Total','TaxAmount','AmountPaid','PaymentMethod','WarrantyMonths','By'],
+  'PurchaseReturns': ['ID','ReturnNumber','PurchaseID','SupplierID','SupplierName','Date','ItemsSummary','ItemsJSON','Total','TaxAmount','RefundMethod','By','Notes'],
+  'Suppliers': ['ID','Name','Phone','Notes','Debt'],
+  'Serials': ['ID','ItemID','ItemName','Serial','PurchaseID','SupplierID','WarrantyMonths','WarrantyEnd','Status','SoldRef','SoldDate','ProjectID','Notes'],
+  'BundleItems': ['ID','BundleItemID','ComponentItemID','ComponentName','Quantity','Notes'],
+  'StocktakeSessions': ['ID','SessionNumber','Date','Title','Status','TotalDiscrepancyCost','NetDifferenceQty','CreatedBy','CommittedBy','Notes'],
+  'StocktakeLines': ['ID','SessionID','ItemID','ItemName','ExpectedQty','CountedQty','DifferenceQty','UnitCost','TotalDifferenceCost','Notes'],
+  'Warehouse_Transfers': ['ID','Date','ItemID','ItemName','Barcode','FromWarehouse','ToWarehouse','Qty','User','Notes','Timestamp'],
+  'SupplierPayments': ['ID','SupplierID','PurchaseID','Date','Amount','Note','By'],
+  'Expenses': ['ID','Date','Time','ShiftID','Category','Title','Amount','Type','PaymentMethod','Supplier','Reference','AccountCode','Notes','By'],
+  'Accounts': ['Code','Name','Type','ParentCode','Nature','Description','Balance'],
+  'JournalEntries': ['ID','EntryNumber','Date','Description','ReferenceType','ReferenceID','LinesJSON','TotalDebit','TotalCredit','By'],
+  'Invoices': ['ID','InvoiceNumber','Type','Date','DueDate','CustomerName','CustomerPhone','CustomerTaxNumber','CustomerAddress','ItemsSummary','ItemsJSON','Subtotal','TaxPercent','TaxAmount','IsTaxInclusive','Discount','Total','AmountPaid','Remaining','Status','PaymentMethod','ReferenceType','ReferenceID','Notes','By'],
+  'Users': ['ID','Name','Password','Salt','Role','Sections','Superuser','Notes','Salary','PurchasesCreditLimit'],
+  'AuditLog': ['Timestamp','User','Action','ReceiptID','RefType','Details','RowHash'],
+  'Sites': ['ID','CustomerName','CustomerPhone','SiteName','Address','City','Coordinates','SiteContact','Notes','CreatedBy','CreatedAt'],
+  'Projects': ['ID','SiteID','Title','Type','Status','StartDate','TargetDate','DeliveredDate','ContractValue','PaymentTerms','Engineer','Notes','QuotationID','InvoiceID'],
+  'ProjectDevices': ['ID','ProjectID','Category','ItemID','Serial','Brand','Model','Channel','Location','LensType','Resolution','InstallDate','WarrantyMonths','WarrantyEnd','Status'],
+  'ServiceVisits': ['ID','ProjectID','SiteID','ScheduledDate','VisitType','Technician','Status','CheckInAt','CheckOutAt','Findings','ActionsTaken','PartsUsed','NextVisitDate','CustomerSignature','PhotosJSON'],
+  'MaintenanceContracts': ['ID','SiteID','ProjectID','StartDate','EndDate','VisitFrequency','AnnualValue','VisitsIncluded','VisitsUsed','Status','AutoRenew'],
+  'ProjectMilestones': ['ID','ProjectID','Title','Percent','Amount','DueCondition','InvoiceID','Status'],
+  'EmployeeAdvances': ['ID','EmployeeID','EmployeeName','Amount','Date','Time','Reason','RepaymentType','InstallmentAmount','TotalInstallments','RemainingInstallments','RemainingBalance','PaymentMethod','Status','ShiftID','CreatedBy','Notes'],
+  'EmployeeAdvanceRepayments': ['ID','AdvanceID','EmployeeName','Amount','Date','Time','Type','PaymentMethod','Notes','ShiftID','CreatedBy'],
+  'PayrollRuns': ['ID','Month','Date','TotalGross','TotalPenalties','TotalAdvancesDeducted','TotalPurchasesDeducted','TotalNetPaid','EmployeesCount','PaymentMethod','Notes','EmployeesJSON','ProcessedBy'],
+  'Idempotency': ['Key','Action','CreatedAt','User','Details']
+};
 /* أضف ورقة عمل جديدة باسم Invoices لإدارة الفواتير الضريبية والرسمية:
       أعمدة: ID | InvoiceNumber | Date | DueDate | CustomerName | CustomerPhone | CustomerTaxNumber | CustomerAddress |
               ItemsSummary | ItemsJSON | Subtotal | TaxPercent | TaxAmount | Discount | Total |
@@ -162,13 +204,26 @@ function verifyPassword(input, storedHash, storedSalt) {
   const inStr = String(input || '').trim();
   const storedStr = String(storedHash || '').trim();
   if (storedSalt) {
-    if (safeEquals(hashPasswordIterated(inStr, storedSalt), storedStr)) return true;
-    if (safeEquals(inStr, storedStr)) return true;
+    return safeEquals(hashPasswordIterated(inStr, storedSalt), storedStr);
   }
-  // Legacy migration fallback: check legacy SHA-256 hash or plaintext
+  // Legacy migration fallback ONLY for unmigrated rows without Salt; never accept raw 64-hex digests
   if (safeEquals(hashPassword(inStr), storedStr)) return true;
-  if (safeEquals(inStr, storedStr)) return true;
+  if (!/^[0-9a-f]{64}$/i.test(storedStr) && safeEquals(inStr, storedStr)) return true;
   return false;
+}
+
+function getUserAuthVersionKey(name) {
+  return 'u_ver_' + String(name || '').trim().toLowerCase();
+}
+
+function rotateUserAuthVersion(name, revokeOnly) {
+  const key = getUserAuthVersionKey(name);
+  if (!key || key === 'u_ver_') return '';
+  const val = revokeOnly ? 'REVOKED' : Utilities.getUuid();
+  try {
+    PropertiesService.getScriptProperties().setProperty(key, val);
+  } catch(e) {}
+  return val;
 }
 
 /**
@@ -178,11 +233,19 @@ function verifyPassword(input, storedHash, storedSalt) {
  */
 function createSession(userObj) {
   const token = (Utilities.getUuid() + Utilities.getUuid()).replace(/[^a-zA-Z0-9]/g, '').slice(0, 48);
+  const props = PropertiesService.getScriptProperties();
+  const unameKey = getUserAuthVersionKey(userObj.Name);
+  let authVersion = '';
+  try { authVersion = props.getProperty(unameKey) || ''; } catch(e) {}
+  if (!authVersion || authVersion === 'REVOKED') {
+    authVersion = rotateUserAuthVersion(userObj.Name, false);
+  }
   const sessionData = {
     name: userObj.Name,
     role: userObj.Role,
     sections: userObj.Sections || '',
     superuser: parseBool(userObj.Superuser),
+    authVersion: authVersion,
     created: Date.now()
   };
   const jsonStr = JSON.stringify(sessionData);
@@ -191,7 +254,7 @@ function createSession(userObj) {
   try { CacheService.getScriptCache().put('sess_' + token, jsonStr, 21600); } catch(e) {}
 
   // 2. Persistent storage in script properties for high durability across server cycles
-  try { PropertiesService.getScriptProperties().setProperty('sess_' + token, jsonStr); } catch(e) {}
+  try { props.setProperty('sess_' + token, jsonStr); } catch(e) {}
 
   return token;
 }
@@ -227,6 +290,17 @@ function getSession(token) {
   const maxAgeMs = 24 * 60 * 60 * 1000;
   if (sessionData.created && (Date.now() - sessionData.created > maxAgeMs)) {
     destroySession(cleanToken);
+    return null;
+  }
+
+  // 4. Per-User Auth Version / Revocation Check
+  try {
+    const currentVer = PropertiesService.getScriptProperties().getProperty(getUserAuthVersionKey(sessionData.name));
+    if (!currentVer || currentVer === 'REVOKED' || !sessionData.authVersion || sessionData.authVersion !== currentVer) {
+      destroySession(cleanToken);
+      return null;
+    }
+  } catch(e) {
     return null;
   }
 
@@ -270,6 +344,64 @@ function cleanupExpiredSessions() {
 function verifyAdminRole(body, session) {
   if (!session) return false;
   return (String(session.role || '').toLowerCase() === 'admin' || !!session.superuser);
+}
+
+/**
+ * Verifies and immediately consumes a single-use server-issued supervisor step-up token.
+ */
+function verifyAndConsumeSupervisorToken(token, actorUser, expectedAction, expectedTargetId, requireExactTargetId) {
+  const stepUpTok = String(token || '').trim();
+  if (!stepUpTok) return { valid: false, adminName: '' };
+  try {
+    const cache = CacheService.getScriptCache();
+    if (!cache) return { valid: false, adminName: '' };
+    const cacheKey = 'sup_auth_' + stepUpTok;
+    const raw = cache.get(cacheKey);
+    if (!raw) return { valid: false, adminName: '' };
+    const su = JSON.parse(raw);
+    if (!su || su.actor !== actorUser) return { valid: false, adminName: '' };
+    if (expectedAction && su.action !== expectedAction) return { valid: false, adminName: '' };
+    if (requireExactTargetId) {
+      if (String(su.targetId || '') !== String(expectedTargetId || '')) return { valid: false, adminName: '' };
+    } else if (su.targetId && expectedTargetId && String(su.targetId) !== String(expectedTargetId)) {
+      return { valid: false, adminName: '' };
+    }
+    cache.remove(cacheKey);
+    return { valid: true, adminName: su.adminName || '' };
+  } catch (e) {
+    return { valid: false, adminName: '' };
+  }
+}
+
+function getServerPosSettings() {
+  const defaults = {
+    allowNegativeStock: false,
+    preventBelowCost: true,
+    maxDiscountPercent: 10,
+    maxDiscountAmount: 0
+  };
+  try {
+    const rows = getAllRows(SHEET_SETTINGS);
+    const posRow = rows.find(r => String(r.Key || '').trim() === 'pos');
+    if (posRow && posRow.Value) {
+      const parsed = typeof posRow.Value === 'string' ? JSON.parse(posRow.Value) : posRow.Value;
+      if (parsed && typeof parsed === 'object') {
+        if (parsed.allowNegativeStock != null) defaults.allowNegativeStock = parseBool(parsed.allowNegativeStock);
+        if (parsed.preventBelowCost != null) defaults.preventBelowCost = parseBool(parsed.preventBelowCost);
+        if (parsed.maxDiscountPercent != null && Number.isFinite(Number(parsed.maxDiscountPercent))) {
+          defaults.maxDiscountPercent = Math.max(0, Number(parsed.maxDiscountPercent));
+        }
+        if (parsed.maxDiscountAmount != null && Number.isFinite(Number(parsed.maxDiscountAmount))) {
+          defaults.maxDiscountAmount = Math.max(0, Number(parsed.maxDiscountAmount));
+        }
+      }
+    }
+    const negRow = rows.find(r => String(r.Key || '').trim() === 'allowNegativeStock');
+    if (negRow && negRow.Value != null && negRow.Value !== '') {
+      defaults.allowNegativeStock = parseBool(negRow.Value);
+    }
+  } catch (e) {}
+  return defaults;
 }
 
 const ACTION_ROLES = {
@@ -349,7 +481,7 @@ const AUTOPOST_REFS = [
   'Invoice', 'Invoice_Void', 'Invoice_Adjustment', 'Quotation_Payment', 'Quotation_Delivery', 'Quotation',
   'Project_Milestone', 'Project_Delivery', 'CCTV_Project',
   'CashIn', 'CashOut', 'Shift_Open', 'Shift_Close', 'Shift_Variance', 'Opening_Balance',
-  'Stocktake_Adjustment', 'Purchase_Return', 'Payroll', 'Advance', 'AdvanceRepayment'
+  'Stocktake_Adjustment', 'Purchase_Return', 'Payroll', 'Payroll_Run', 'Advance', 'Employee_Advance', 'AdvanceRepayment', 'Advance_Repayment'
 ];
 
 function postAutoJournal(desc, refType, refId, lines, actorUser) {
@@ -492,17 +624,76 @@ function renderAppHtml() {
     .setTitle('ميكروERP');
 }
 
+function hasReadSection(session, allowedSections, allowedRoles) {
+  const role = String((session && session.role) || 'cashier').toLowerCase();
+  if (role === 'admin' || !!(session && session.superuser)) return true;
+  if (allowedRoles && allowedRoles.includes(role)) return true;
+  const rawSecs = String((session && session.sections) || '').trim();
+  const secs = (rawSecs ? rawSecs : 'maintenance').split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
+  if (secs.includes('cameras')) secs.push('cameras_projects', 'cameras_visits', 'cameras_contracts');
+  return allowedSections.some(s => secs.includes(s));
+}
+
+function sanitizeReceiptsForSession(rows, session) {
+  const role = String((session && session.role) || 'cashier').toLowerCase();
+  const canSeeTechSecrets = role === 'admin' || !!(session && session.superuser) || hasReadSection(session, ['maintenance'], ['technician']);
+  const canSeePartsCost = canSeeTechSecrets || role === 'accountant';
+  return rows.map(r => {
+    const copy = Object.assign({}, r);
+    if (!canSeeTechSecrets) {
+      delete copy.Password;
+      delete copy.password;
+      delete copy.Passcode;
+      delete copy.passcode;
+      if (copy.Devices != null && copy.Devices !== '') {
+        try {
+          const parsedDevs = typeof copy.Devices === 'string' ? JSON.parse(copy.Devices) : copy.Devices;
+          if (Array.isArray(parsedDevs)) {
+            const sanitizedDevs = parsedDevs.map(dev => {
+              if (!dev || typeof dev !== 'object') return dev;
+              const dCopy = Object.assign({}, dev);
+              delete dCopy.password;
+              delete dCopy.Password;
+              delete dCopy.passcode;
+              delete dCopy.Passcode;
+              return dCopy;
+            });
+            copy.Devices = typeof copy.Devices === 'string' ? JSON.stringify(sanitizedDevs) : sanitizedDevs;
+          }
+        } catch (e) {
+          copy.Devices = '[]';
+        }
+      }
+    }
+    if (!canSeePartsCost) delete copy.PartsCost;
+    return copy;
+  });
+}
+
 /**
  * Unified Read Action Dispatcher
  * Serves read queries for both doGet (legacy) and doPost (modern, URL-token free).
  * S13: Strips Gemini API key and any credentials from non-admin responses.
  */
 function executeReadAction(action, session, params) {
-  const isAdmin = (session.role === 'admin' || !!session.superuser);
-  const role = session.role || 'cashier';
-  const isPrivileged = role === 'admin' || role === 'accountant' || isAdmin;
+  const role = String((session && session.role) || 'cashier').toLowerCase();
+  const isAdmin = (role === 'admin' || !!session.superuser);
+  const isPrivileged = role === 'admin' || role === 'accountant' || !!session.superuser;
+
+  const canMaint = hasReadSection(session, ['maintenance'], ['technician']);
+  const canPos = hasReadSection(session, ['pos', 'cashdrawer'], ['cashier']);
+  const canInvoices = hasReadSection(session, ['invoices'], ['accountant']);
+  const canInventory = hasReadSection(session, ['inventory', 'pos', 'maintenance'], ['accountant', 'technician']);
+  const canCameras = hasReadSection(session, ['cameras', 'cameras_projects', 'cameras_visits', 'cameras_contracts'], []);
+  const canCustomers = canMaint || canPos || canInvoices || canCameras || isPrivileged;
+  const canReceipts = canMaint || isPrivileged;
+  const canPayments = canMaint || canPos || isPrivileged;
+  const canSales = canPos || isPrivileged;
+  const canReturns = canPos || isPrivileged;
+  const canQuotations = canMaint || canPos || canCameras || isPrivileged;
 
   if (action === 'nextDocumentNumber') {
+    if (!requireActionRole('nextDocumentNumber', session)) return jsonOut({ error: 'غير مصرح' }, 403);
     const docType = params.type || params.docType || 'Receipt';
     const year = params.year || new Date().getFullYear();
     const nextNum = getNextServerDocNumber(docType, year);
@@ -537,8 +728,8 @@ function executeReadAction(action, session, params) {
   }
 
   if (action === 'getBootstrapData') {
-    const receipts = getAllRows(SHEET_RECEIPTS);
-    const customers = getAllRows(SHEET_CUSTOMERS);
+    const receipts = canReceipts ? sanitizeReceiptsForSession(getAllRows(SHEET_RECEIPTS), session) : [];
+    const customers = canCustomers ? getAllRows(SHEET_CUSTOMERS) : [];
     const technicians = getAllRows(SHEET_TECHNICIANS);
     const rawSettings = getAllRows(SHEET_SETTINGS);
     const settings = {};
@@ -550,36 +741,64 @@ function executeReadAction(action, session, params) {
       }
       settings[r.Key] = r.Value;
     });
-    const payments = getAllRows(SHEET_PAYMENTS);
-    const inventory = getAllRows(SHEET_INVENTORY);
-    const sales = getAllRows(SHEET_SALES);
-    const quotations = getAllRows(SHEET_QUOTATIONS);
+    const payments = canPayments ? getAllRows(SHEET_PAYMENTS) : [];
+    const inventory = (canInventory || isPrivileged) ? getAllRows(SHEET_INVENTORY) : [];
+    const sales = canSales ? getAllRows(SHEET_SALES) : [];
+    const quotations = canQuotations ? getAllRows(SHEET_QUOTATIONS) : [];
     const services = getAllRows(SHEET_SERVICES);
     const purchases = isPrivileged ? getAllRows(SHEET_PURCHASES) : [];
     const suppliers = isPrivileged ? getAllRows(SHEET_SUPPLIERS) : [];
     const expenses = isPrivileged ? getAllRows(SHEET_EXPENSES) : [];
     const accounts = isPrivileged ? getAllRows(SHEET_ACCOUNTS) : [];
     const journalEntries = isPrivileged ? getAllRows(SHEET_JOURNAL) : [];
-    const invoices = getAllRows(SHEET_INVOICES);
-    const users = getAllRows(SHEET_USERS).map(u => ({
-      Name: u.Name,
-      Role: u.Role,
-      Sections: u.Sections || '',
-      Superuser: parseBool(u.Superuser)
-    }));
-    const returns = getAllRows(SHEET_RETURNS);
-    const serials = getAllRows(SHEET_SERIALS);
+    const invoices = (canInvoices || isPrivileged) ? getAllRows(SHEET_INVOICES) : [];
+    const rawUsers = getAllRows(SHEET_USERS);
+    const users = isPrivileged
+      ? rawUsers.map(u => ({
+          ID: u.ID,
+          Name: u.Name,
+          Role: u.Role,
+          Sections: u.Sections || '',
+          Superuser: parseBool(u.Superuser),
+          Salary: safeNumber(u.Salary, 0),
+          PurchasesCreditLimit: safeNumber(u.PurchasesCreditLimit, 0)
+        }))
+      : rawUsers
+          .filter(u => canPos || String(u.Name || '').trim().toLowerCase() === String(session.name || '').trim().toLowerCase())
+          .map(u => {
+            const isSelf = String(u.Name || '').trim().toLowerCase() === String(session.name || '').trim().toLowerCase();
+            if (isSelf) {
+              return {
+                ID: u.ID,
+                Name: u.Name,
+                Role: u.Role,
+                Sections: u.Sections || '',
+                Superuser: parseBool(u.Superuser),
+                Salary: safeNumber(u.Salary, 0),
+                PurchasesCreditLimit: safeNumber(u.PurchasesCreditLimit, 0)
+              };
+            }
+            return {
+              Name: u.Name,
+              PurchasesCreditLimit: safeNumber(u.PurchasesCreditLimit, 0)
+            };
+          });
+    const returns = canReturns ? getAllRows(SHEET_RETURNS) : [];
+    const serials = (canInventory || canCameras || isPrivileged) ? getAllRows(SHEET_SERIALS) : [];
     const supplierPayments = isPrivileged ? getAllRows(SHEET_SUPPLIER_PAYMENTS) : [];
-    const cctvSites = getAllRows(SHEET_SITES);
-    const cctvProjects = getAllRows(SHEET_PROJECTS);
-    const cctvDevices = getAllRows(SHEET_PROJECT_DEVICES);
-    const cctvVisits = getAllRows(SHEET_SERVICE_VISITS);
-    const cctvContracts = getAllRows(SHEET_MAINTENANCE_CONTRACTS);
-    const cctvMilestones = getAllRows(SHEET_PROJECT_MILESTONES);
+    const cctvSites = canCameras ? getAllRows(SHEET_SITES) : [];
+    const cctvProjects = canCameras ? getAllRows(SHEET_PROJECTS) : [];
+    const cctvDevices = canCameras ? getAllRows(SHEET_PROJECT_DEVICES) : [];
+    const cctvVisits = canCameras ? getAllRows(SHEET_SERVICE_VISITS) : [];
+    const cctvContracts = (canCameras || isPrivileged) ? getAllRows(SHEET_MAINTENANCE_CONTRACTS) : [];
+    const cctvMilestones = canCameras ? getAllRows(SHEET_PROJECT_MILESTONES) : [];
     const purchaseReturns = isPrivileged ? getAllRows(SHEET_PURCHASE_RETURNS) : [];
-    const bundleItems = getAllRows(SHEET_BUNDLE_ITEMS);
-    const stocktakeSessions = getAllRows(SHEET_STOCKTAKE_SESSIONS);
-    const stocktakeLines = getAllRows(SHEET_STOCKTAKE_LINES);
+    const bundleItems = (canInventory || isPrivileged) ? getAllRows(SHEET_BUNDLE_ITEMS) : [];
+    const stocktakeSessions = (hasReadSection(session, ['inventory'], []) || isPrivileged) ? getAllRows(SHEET_STOCKTAKE_SESSIONS) : [];
+    const stocktakeLines = (hasReadSection(session, ['inventory'], []) || isPrivileged) ? getAllRows(SHEET_STOCKTAKE_LINES) : [];
+    const employeeAdvances = isPrivileged ? getAllRows(SHEET_EMPLOYEE_ADVANCES) : [];
+    const employeeAdvanceRepayments = isPrivileged ? getAllRows(SHEET_EMPLOYEE_ADVANCE_REPAYMENTS) : [];
+    const payrollRuns = isPrivileged ? getAllRows(SHEET_PAYROLL_RUNS) : [];
 
     return jsonOut({
       ok: true,
@@ -612,7 +831,10 @@ function executeReadAction(action, session, params) {
       purchaseReturns,
       bundleItems,
       stocktakeSessions,
-      stocktakeLines
+      stocktakeLines,
+      employeeAdvances,
+      employeeAdvanceRepayments,
+      payrollRuns
     });
   }
 
@@ -623,7 +845,9 @@ function executeReadAction(action, session, params) {
       Name: u.Name,
       Role: u.Role,
       Sections: u.Sections || '',
-      Superuser: parseBool(u.Superuser)
+      Superuser: parseBool(u.Superuser),
+      Salary: safeNumber(u.Salary, 0),
+      PurchasesCreditLimit: safeNumber(u.PurchasesCreditLimit, 0)
     }));
     return jsonOut(users);
   }
@@ -642,18 +866,37 @@ function executeReadAction(action, session, params) {
     return jsonOut(obj);
   }
 
-  if (action === 'getReceipts') return jsonOut(getAllRows(SHEET_RECEIPTS));
-  if (action === 'getCustomers') return jsonOut(getAllRows(SHEET_CUSTOMERS));
+  if (action === 'getReceipts') {
+    if (!canReceipts) return jsonOut({ error: 'غير مصرح' }, 403);
+    return jsonOut(sanitizeReceiptsForSession(getAllRows(SHEET_RECEIPTS), session));
+  }
+  if (action === 'getCustomers') {
+    if (!canCustomers) return jsonOut({ error: 'غير مصرح' }, 403);
+    return jsonOut(getAllRows(SHEET_CUSTOMERS));
+  }
   if (action === 'getTechnicians') return jsonOut(getAllRows(SHEET_TECHNICIANS));
   if (action === 'getPayments') {
+    if (!canPayments) return jsonOut({ error: 'غير مصرح' }, 403);
     let rows = getAllRows(SHEET_PAYMENTS);
     if (params && params.receiptId) rows = rows.filter(r => String(r.ReceiptID) === String(params.receiptId));
     return jsonOut(rows);
   }
-  if (action === 'getInventory') return jsonOut(getAllRows(SHEET_INVENTORY));
-  if (action === 'getSales') return jsonOut(getAllRows(SHEET_SALES));
-  if (action === 'getReturns') return jsonOut(getAllRows(SHEET_RETURNS));
-  if (action === 'getQuotations') return jsonOut(getAllRows(SHEET_QUOTATIONS));
+  if (action === 'getInventory') {
+    if (!canInventory && !isPrivileged) return jsonOut({ error: 'غير مصرح' }, 403);
+    return jsonOut(getAllRows(SHEET_INVENTORY));
+  }
+  if (action === 'getSales') {
+    if (!canSales) return jsonOut({ error: 'غير مصرح' }, 403);
+    return jsonOut(getAllRows(SHEET_SALES));
+  }
+  if (action === 'getReturns') {
+    if (!canReturns) return jsonOut({ error: 'غير مصرح' }, 403);
+    return jsonOut(getAllRows(SHEET_RETURNS));
+  }
+  if (action === 'getQuotations') {
+    if (!canQuotations) return jsonOut({ error: 'غير مصرح' }, 403);
+    return jsonOut(getAllRows(SHEET_QUOTATIONS));
+  }
   if (action === 'getServices') return jsonOut(getAllRows(SHEET_SERVICES));
   if (action === 'getPurchases') {
     if (!isPrivileged) return jsonOut({ error: 'غير مصرح' }, 403);
@@ -664,6 +907,7 @@ function executeReadAction(action, session, params) {
     return jsonOut(getAllRows(SHEET_SUPPLIERS));
   }
   if (action === 'getSerials') {
+    if (!canInventory && !canCameras && !isPrivileged) return jsonOut({ error: 'غير مصرح' }, 403);
     let rows = getAllRows(SHEET_SERIALS);
     if (params && params.itemId) rows = rows.filter(r => String(r.ItemID) === String(params.itemId));
     if (params && params.status) rows = rows.filter(r => r.Status === params.status);
@@ -673,9 +917,16 @@ function executeReadAction(action, session, params) {
     if (!isPrivileged) return jsonOut({ error: 'غير مصرح' }, 403);
     return jsonOut(getAllRows(SHEET_PURCHASE_RETURNS));
   }
-  if (action === 'getBundleItems') return jsonOut(getAllRows(SHEET_BUNDLE_ITEMS));
-  if (action === 'getStocktakeSessions') return jsonOut(getAllRows(SHEET_STOCKTAKE_SESSIONS));
+  if (action === 'getBundleItems') {
+    if (!canInventory && !isPrivileged) return jsonOut({ error: 'غير مصرح' }, 403);
+    return jsonOut(getAllRows(SHEET_BUNDLE_ITEMS));
+  }
+  if (action === 'getStocktakeSessions') {
+    if (!isPrivileged && !hasReadSection(session, ['inventory'], [])) return jsonOut({ error: 'غير مصرح' }, 403);
+    return jsonOut(getAllRows(SHEET_STOCKTAKE_SESSIONS));
+  }
   if (action === 'getStocktakeLines') {
+    if (!isPrivileged && !hasReadSection(session, ['inventory'], [])) return jsonOut({ error: 'غير مصرح' }, 403);
     let rows = getAllRows(SHEET_STOCKTAKE_LINES);
     if (params && params.sessionId) rows = rows.filter(r => String(r.SessionID) === String(params.sessionId));
     return jsonOut(rows);
@@ -696,13 +947,46 @@ function executeReadAction(action, session, params) {
     if (!isPrivileged) return jsonOut({ error: 'غير مصرح' }, 403);
     return jsonOut(getAllRows(SHEET_JOURNAL));
   }
-  if (action === 'getInvoices') return jsonOut(getAllRows(SHEET_INVOICES));
-  if (action === 'getSites') return jsonOut(getAllRows(SHEET_SITES));
-  if (action === 'getProjects') return jsonOut(getAllRows(SHEET_PROJECTS));
-  if (action === 'getProjectDevices') return jsonOut(getAllRows(SHEET_PROJECT_DEVICES));
-  if (action === 'getServiceVisits') return jsonOut(getAllRows(SHEET_SERVICE_VISITS));
-  if (action === 'getMaintenanceContracts') return jsonOut(getAllRows(SHEET_MAINTENANCE_CONTRACTS));
-  if (action === 'getProjectMilestones') return jsonOut(getAllRows(SHEET_PROJECT_MILESTONES));
+  if (action === 'getInvoices') {
+    if (!canInvoices && !isPrivileged) return jsonOut({ error: 'غير مصرح' }, 403);
+    return jsonOut(getAllRows(SHEET_INVOICES));
+  }
+  if (action === 'getSites') {
+    if (!canCameras) return jsonOut({ error: 'غير مصرح' }, 403);
+    return jsonOut(getAllRows(SHEET_SITES));
+  }
+  if (action === 'getProjects') {
+    if (!canCameras) return jsonOut({ error: 'غير مصرح' }, 403);
+    return jsonOut(getAllRows(SHEET_PROJECTS));
+  }
+  if (action === 'getProjectDevices') {
+    if (!canCameras) return jsonOut({ error: 'غير مصرح' }, 403);
+    return jsonOut(getAllRows(SHEET_PROJECT_DEVICES));
+  }
+  if (action === 'getServiceVisits') {
+    if (!canCameras) return jsonOut({ error: 'غير مصرح' }, 403);
+    return jsonOut(getAllRows(SHEET_SERVICE_VISITS));
+  }
+  if (action === 'getMaintenanceContracts') {
+    if (!canCameras && !isPrivileged) return jsonOut({ error: 'غير مصرح' }, 403);
+    return jsonOut(getAllRows(SHEET_MAINTENANCE_CONTRACTS));
+  }
+  if (action === 'getProjectMilestones') {
+    if (!canCameras) return jsonOut({ error: 'غير مصرح' }, 403);
+    return jsonOut(getAllRows(SHEET_PROJECT_MILESTONES));
+  }
+  if (action === 'getEmployeeAdvances') {
+    if (!isPrivileged) return jsonOut({ error: 'غير مصرح' }, 403);
+    return jsonOut(getAllRows(SHEET_EMPLOYEE_ADVANCES));
+  }
+  if (action === 'getEmployeeAdvanceRepayments') {
+    if (!isPrivileged) return jsonOut({ error: 'غير مصرح' }, 403);
+    return jsonOut(getAllRows(SHEET_EMPLOYEE_ADVANCE_REPAYMENTS));
+  }
+  if (action === 'getPayrollRuns') {
+    if (!isPrivileged) return jsonOut({ error: 'غير مصرح' }, 403);
+    return jsonOut(getAllRows(SHEET_PAYROLL_RUNS));
+  }
 
   if (action === 'exportBackup') {
     if (!isAdmin) return jsonOut({ error: 'تصدير النسخة الاحتياطية متاح حصراً لمدير النظام' }, 403);
@@ -719,37 +1003,20 @@ function executeReadAction(action, session, params) {
  */
 function handleTrackReceipt(tokenParam) {
   const qToken = String(tokenParam || '').trim();
-  if (!qToken) return jsonOut({ error: 'رمز التتبع مطلوب' }, 400);
+  if (!qToken || qToken.length < 16) return jsonOut({ error: 'رمز التتبع غير صالح أو مفقود' }, 400);
 
   const sh = getSheet(SHEET_RECEIPTS);
   const headers = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(h => String(h || '').trim());
   const tokenCol = headers.indexOf('TrackToken');
-  const rNumCol = headers.indexOf('ReceiptNumber');
 
   let matchedRow = null;
   const values = sh.getDataRange().getValues();
 
-  // 1. Primary lookup: Match exact 20-char TrackToken
+  // Match exclusively by high-entropy TrackToken (no sequential ReceiptNumber fallback)
   if (tokenCol !== -1) {
     for (let i = 1; i < values.length; i++) {
       if (String(values[i][tokenCol] || '').trim() === qToken) {
         matchedRow = values[i];
-        break;
-      }
-    }
-  }
-
-  // 2. Strict Fallback for legacy receipts not yet backfilled with TrackToken
-  // Only match strictly formatted receipt numbers (e.g. MT-2026-0001)
-  if (!matchedRow && rNumCol !== -1 && /^MT-\d{4}-\d+$/i.test(qToken)) {
-    for (let i = 1; i < values.length; i++) {
-      if (String(values[i][rNumCol] || '').trim().toUpperCase() === qToken.toUpperCase()) {
-        matchedRow = values[i];
-        // Auto backfill TrackToken if column exists
-        if (tokenCol !== -1 && !values[i][tokenCol]) {
-          const newToken = (Utilities.getUuid() + Utilities.getUuid()).replace(/[^a-zA-Z0-9]/g, '').slice(0, 20);
-          sh.getRange(i + 1, tokenCol + 1).setValue(newToken);
-        }
         break;
       }
     }
@@ -775,7 +1042,6 @@ function handleTrackReceipt(tokenParam) {
     found: true,
     receipt: {
       receiptNumber: r.ReceiptNumber,
-      trackToken: r.TrackToken || '',
       date: r.Date,
       customer: { name: maskedCustName },
       device: {
@@ -786,7 +1052,6 @@ function handleTrackReceipt(tokenParam) {
         accessories: r.Accessories || 'بدون ملحقات'
       },
       faults: (r.Faults ? String(r.Faults).split('،') : []),
-      faultNotes: r.FaultNotes || '',
       status: r.Status || 'قيد الفحص',
       totalCost: customerTotal,
       deposit: deposit,
@@ -803,23 +1068,33 @@ function doGet(e) {
     return renderAppHtml();
   }
 
-  // Anti-DoS Rate Limit Check with derived key + global traffic limit
-  const clientKey = 'get_' + hashKey(e.parameter.sessionToken || 'anon_get');
-  if (!checkRateLimit(clientKey, 90) || !checkRateLimit('global_get', 800)) {
-    return jsonOut({ error: 'تم تجاوز الحد الأقصى لمعدل الطلبات في الدقيقة (Rate Limit Exceeded). يرجى الانتظار قليلاً.' }, 429);
-  }
-
   try {
     // ✅ PUBLIC endpoint — no auth required (customer public tracking portal)
     if (action === 'trackReceipt') {
+      if (!checkRateLimit('public_track_get', 60) || !checkRateLimit('global_get', 800)) {
+        return jsonOut({ error: 'تم تجاوز الحد الأقصى لمعدل الطلبات في الدقيقة (Rate Limit Exceeded). يرجى الانتظار قليلاً.' }, 429);
+      }
       const qToken = e.parameter.t || e.parameter.token || e.parameter.receiptNumber || e.parameter.r || '';
       return handleTrackReceipt(qToken);
+    }
+
+    if (!checkRateLimit('global_get', 800)) {
+      return jsonOut({ error: 'تم تجاوز الحد الأقصى لمعدل الطلبات في الدقيقة (Rate Limit Exceeded). يرجى الانتظار قليلاً.' }, 429);
     }
 
     // 🔒 All remaining GET endpoints require a valid Server-Issued Session Token
     const session = getSession(e.parameter.sessionToken);
     if (!session) {
+      if (!checkRateLimit('unauth_get', 60)) {
+        return jsonOut({ error: 'تم تجاوز الحد الأقصى لمعدل الطلبات في الدقيقة (Rate Limit Exceeded). يرجى الانتظار قليلاً.' }, 429);
+      }
       return jsonOut({ error: 'جلسة العمل غير صالحة أو منتهية، يرجى تسجيل الدخول مجدداً (Session Expired)', sessionExpired: true }, 401);
+    }
+
+    // Rate-limit authenticated users by verified server identity (not untrusted caller token strings)
+    const clientKey = 'get_' + hashKey(session.name || 'user');
+    if (!checkRateLimit(clientKey, 90)) {
+      return jsonOut({ error: 'تم تجاوز الحد الأقصى لمعدل الطلبات في الدقيقة (Rate Limit Exceeded). يرجى الانتظار قليلاً.' }, 429);
     }
 
     const readResult = executeReadAction(action, session, e.parameter);
@@ -839,10 +1114,27 @@ function doPost(e) {
     return jsonOut({ error: 'محتوى الطلب غير صالح (Invalid JSON)' }, 400);
   }
 
-  // Anti-DoS Rate Limit Check on Writes with derived key + global write limit
-  const clientKey = 'post_' + hashKey(body.sessionToken || 'anon_post');
-  if (!checkRateLimit(clientKey, 90) || !checkRateLimit('global_post', 500)) {
+  const action = body.action;
+
+  // Global write/POST traffic cap
+  if (!checkRateLimit('global_post', 500)) {
     return jsonOut({ error: 'تم تجاوز الحد الأقصى لعمليات الحفظ المتزامنة (Rate Limit Exceeded). يرجى الانتظار لحظات.' }, 429);
+  }
+
+  // Public: Track receipt via POST (fixed bucket, never trusts caller sessionToken)
+  if (action === 'trackReceipt') {
+    if (!checkRateLimit('public_track_post', 60)) {
+      return jsonOut({ error: 'تم تجاوز الحد الأقصى لمعدل الطلبات في الدقيقة (Rate Limit Exceeded). يرجى الانتظار لحظات.' }, 429);
+    }
+    const qToken = body.t || body.token || body.receiptNumber || body.r || '';
+    return handleTrackReceipt(qToken);
+  }
+
+  if (action === 'ping') {
+    if (!checkRateLimit('public_ping_post', 60)) {
+      return jsonOut({ error: 'تم تجاوز الحد الأقصى لمعدل الطلبات في الدقيقة (Rate Limit Exceeded).' }, 429);
+    }
+    return jsonOut({ ok: true, timestamp: new Date().toISOString() });
   }
 
   const lock = LockService.getScriptLock();
@@ -854,13 +1146,6 @@ function doPost(e) {
   }
 
   try {
-    const action = body.action;
-
-    // Public: Track receipt via POST as well
-    if (action === 'trackReceipt') {
-      const qToken = body.t || body.token || body.receiptNumber || body.r || '';
-      return handleTrackReceipt(qToken);
-    }
 
     // 🔓 1. LOGIN (Public: Credentials exchange for Server-Issued Session Token)
     if (action === 'login') {
@@ -937,23 +1222,26 @@ function doPost(e) {
 
     // 🔓 2. LOGOUT (Invalidate session token)
     if (action === 'logout') {
+      if (!checkRateLimit('logout_post', 60)) {
+        return jsonOut({ error: 'تم تجاوز الحد الأقصى لمعدل الطلبات في الدقيقة (Rate Limit Exceeded).' }, 429);
+      }
       destroySession(body.sessionToken);
       return jsonOut({ ok: true });
-    }
-
-    // 🔓 Public endpoints — no session token required
-    if (action === 'ping') {
-      return jsonOut({ ok: true, timestamp: new Date().toISOString() });
-    }
-    if (action === 'trackReceipt') {
-      const qToken = body.t || body.token || body.receiptNumber || body.r || '';
-      return handleTrackReceipt(qToken);
     }
 
     // 🔒 3. All write operations REQUIRE valid Server-Issued Session Token
     const session = getSession(body.sessionToken);
     if (!session) {
+      if (!checkRateLimit('unauth_post', 60)) {
+        return jsonOut({ error: 'تم تجاوز الحد الأقصى لمعدل الطلبات في الدقيقة (Rate Limit Exceeded).' }, 429);
+      }
       return jsonOut({ error: 'جلسة العمل غير صالحة أو منتهية، يرجى تسجيل الدخول مجدداً (Session Expired)', sessionExpired: true }, 401);
+    }
+
+    // Rate-limit authenticated requests per verified user identity (not untrusted caller tokens)
+    const postClientKey = 'post_' + hashKey(session.name || 'user');
+    if (!checkRateLimit(postClientKey, 90)) {
+      return jsonOut({ error: 'تم تجاوز الحد الأقصى لعمليات الحفظ المتزامنة (Rate Limit Exceeded). يرجى الانتظار لحظات.' }, 429);
     }
 
     // Support read actions over POST (prevents sessionToken in URL query strings)
@@ -972,6 +1260,9 @@ function doPost(e) {
 
     // 🔒 Verify Supervisor / Admin PIN or Password for sensitive approvals
     if (action === 'verifySupervisorPin') {
+      if (!checkRateLimit('sup_pin_' + hashKey(actorUser), 10)) {
+        return jsonOut({ ok: false, valid: false, error: 'تم تجاوز عدد محاولات إدخال رمز المشرف. أعد المحاولة بعد دقيقة.' }, 429);
+      }
       const pin = String(body.pin || body.password || '').trim();
       if (!pin) return jsonOut({ error: 'رمز المشرف مطلوب', valid: false }, 400);
 
@@ -983,8 +1274,20 @@ function doPost(e) {
       });
 
       if (adminUser) {
+        const supervisorAuthToken = (Utilities.getUuid() + Utilities.getUuid()).replace(/[^a-zA-Z0-9]/g, '').slice(0, 32);
+        try {
+          const cache = CacheService.getScriptCache();
+          if (cache) {
+            cache.put('sup_auth_' + supervisorAuthToken, JSON.stringify({
+              actor: actorUser,
+              action: String(body.targetAction || 'saveInvoice'),
+              targetId: String(body.targetId || ''),
+              adminName: adminUser.Name
+            }), 120);
+          }
+        } catch (cacheErr) {}
         logAudit('', actorUser, 'تصريح فوري ناجح بكلمة مرور المشرف: ' + adminUser.Name);
-        return jsonOut({ ok: true, valid: true, adminName: adminUser.Name });
+        return jsonOut({ ok: true, valid: true, adminName: adminUser.Name, supervisorAuthToken: supervisorAuthToken });
       } else {
         logAudit('', actorUser, 'محاولة تصريح فاشلة بكلمة مرور المشرف');
         return jsonOut({ ok: false, valid: false, error: 'كلمة مرور المشرف غير صحيحة' }, 401);
@@ -999,32 +1302,115 @@ function doPost(e) {
     }
 
     if (action === 'uploadPhoto') {
-      const b64Data = body.base64 || body.image || '';
-      const recNum = body.receiptNumber || 'rec';
-      const fileName = body.name || ('photo_' + recNum + '_' + Date.now() + '.jpg');
-      if (!b64Data) return jsonOut({ error: 'بيانات الصورة مفقودة' }, 400);
+      const rawInput = body.base64 !== undefined ? body.base64 : body.image;
+      if (typeof rawInput !== 'string' || !rawInput.trim()) {
+        return jsonOut({ error: 'بيانات الصورة مفقودة' }, 400);
+      }
+
+      const trimmedInput = rawInput.trim();
+      let declaredMime = '';
+      let pureB64 = trimmedInput;
+      if (/^data:/i.test(trimmedInput)) {
+        const uriMatch = trimmedInput.match(/^data:([^;,\s]+);base64,([\s\S]+)$/i);
+        if (!uriMatch) {
+          return jsonOut({ error: 'تنسيق بيانات الصورة غير صالح (يجب أن يكون Base64)' }, 400);
+        }
+        declaredMime = String(uriMatch[1] || '').toLowerCase();
+        if (declaredMime === 'image/jpg') declaredMime = 'image/jpeg';
+        if (declaredMime !== 'image/jpeg' && declaredMime !== 'image/png' && declaredMime !== 'image/webp') {
+          return jsonOut({ error: 'نوع الصورة غير مسموح به. الأنواع المسموحة: JPEG, PNG, WEBP' }, 400);
+        }
+        pureB64 = uriMatch[2];
+      }
+
+      pureB64 = pureB64.replace(/\s+/g, '');
+      if (!pureB64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(pureB64)) {
+        return jsonOut({ error: 'ترميز Base64 غير صالح' }, 400);
+      }
+
+      const maxB64Len = Math.ceil(MAX_PHOTO_UPLOAD_BYTES / 3) * 4;
+      if (pureB64.length > maxB64Len) {
+        return jsonOut({ error: 'حجم الصورة يتجاوز الحد الأقصى المسموح (5 ميجابايت)' }, 413);
+      }
+
+      let decoded;
+      try {
+        decoded = Utilities.base64Decode(pureB64);
+      } catch (decErr) {
+        return jsonOut({ error: 'فشل فك تشفير بيانات الصورة: ' + decErr.message }, 400);
+      }
+
+      if (!decoded || !decoded.length) {
+        return jsonOut({ error: 'بيانات الصورة فارغة أو غير صالحة' }, 400);
+      }
+      if (decoded.length > MAX_PHOTO_UPLOAD_BYTES) {
+        return jsonOut({ error: 'حجم الصورة يتجاوز الحد الأقصى المسموح (5 ميجابايت)' }, 413);
+      }
+
+      const detectedMime = detectAllowedImageMime(decoded);
+      if (!detectedMime) {
+        return jsonOut({ error: 'محتوى الملف لا يطابق صورة صالحة (JPEG أو PNG أو WEBP)' }, 400);
+      }
+      if (declaredMime && declaredMime !== detectedMime) {
+        return jsonOut({ error: 'عدم تطابق نوع الصورة المعلن مع محتوى الملف الفعلي' }, 400);
+      }
+
+      const safeRecNum = sanitizeReceiptNumberForFileName(body.receiptNumber);
+      const safeFileName = sanitizePhotoFileName(body.name, safeRecNum, detectedMime);
 
       try {
-        const folderName = 'microERP_Device_Photos';
         let folder;
-        const folders = DriveApp.getFoldersByName(folderName);
+        const folders = DriveApp.getFoldersByName(DEVICE_PHOTOS_FOLDER);
         if (folders.hasNext()) {
           folder = folders.next();
         } else {
-          folder = DriveApp.createFolder(folderName);
+          folder = DriveApp.createFolder(DEVICE_PHOTOS_FOLDER);
         }
 
-        const pureB64 = b64Data.replace(/^data:image\/\w+;base64,/, '');
-        const decoded = Utilities.base64Decode(pureB64);
-        const blob = Utilities.newBlob(decoded, 'image/jpeg', fileName);
+        const blob = Utilities.newBlob(decoded, detectedMime, safeFileName);
         const file = folder.createFile(blob);
-        file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+
+        // Enforce private/restricted ACL instead of public ANYONE_WITH_LINK sharing
+        if (typeof file.setSharing === 'function' && DriveApp.Access && DriveApp.Permission) {
+          file.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
+        }
+
+        // Persist tracked app metadata on Drive file for lifecycle ownership verification
+        const photoMetadata = {
+          app: 'microERP',
+          folder: DEVICE_PHOTOS_FOLDER,
+          receiptNumber: safeRecNum,
+          fileName: safeFileName,
+          mimeType: detectedMime,
+          sizeBytes: decoded.length,
+          uploadedBy: actorUser,
+          uploadedAt: new Date().toISOString()
+        };
+        if (typeof file.setDescription === 'function') {
+          file.setDescription(JSON.stringify(photoMetadata));
+        }
 
         const fileId = file.getId();
         const viewUrl = 'https://drive.google.com/uc?export=view&id=' + fileId;
-        const downloadUrl = file.getDownloadUrl();
+        const downloadUrl = typeof file.getDownloadUrl === 'function' ? file.getDownloadUrl() : '';
 
-        return jsonOut({ ok: true, fileId: fileId, url: viewUrl, downloadUrl: downloadUrl });
+        logAudit(safeRecNum, actorUser, 'رفع صورة جهاز مقيدة الصلاحية: ' + safeFileName, 'PhotoUpload', JSON.stringify({
+          fileId: fileId,
+          mimeType: detectedMime,
+          sizeBytes: decoded.length,
+          sharing: 'PRIVATE'
+        }));
+
+        return jsonOut({
+          ok: true,
+          fileId: fileId,
+          url: viewUrl,
+          downloadUrl: downloadUrl,
+          fileName: safeFileName,
+          mimeType: detectedMime,
+          sizeBytes: decoded.length,
+          sharing: 'PRIVATE'
+        });
       } catch (err) {
         return jsonOut({ error: 'فشل رفع الصورة إلى Google Drive: ' + err.message }, 500);
       }
@@ -1139,10 +1525,18 @@ function doPost(e) {
         postAutoJournal(je.Description || 'إثبات مصاريف/قطع إيصال صيانة', refType, refId, lines, actorUser);
       }
 
+      if (clientRef) {
+        recordIdempotencySuccess(clientRef, 'saveReceipt', actorUser, 'Receipt #' + finalRecNum);
+      }
+
       return jsonOut({ ok: true, renumbered: renumberedRec, newReceiptNumber: finalRecNum });
     }
     if (action === 'deleteReceipt') {
       if (!verifyAdminRole(body, session)) return jsonOut({ error: 'الحذف متاح للمدير فقط' }, 403);
+      const targetReceiptId = String(body.id !== undefined && body.id !== null ? body.id : (body.ID || '')).trim();
+      if (!targetReceiptId) return jsonOut({ error: 'معرف الإيصال مطلوب' }, 400);
+
+      const receiptRowObj = findReceiptRowById(targetReceiptId);
 
       // Restore parts if provided
       if (Array.isArray(body.partsToRestore) && body.partsToRestore.length > 0) {
@@ -1173,7 +1567,7 @@ function doPost(e) {
         if (rIdCol >= 0) {
           const values = shPay.getDataRange().getValues();
           for (let i = values.length - 1; i >= 1; i--) {
-            if (String(values[i][rIdCol]) === String(body.id)) {
+            if (String(values[i][rIdCol]) === targetReceiptId) {
               shPay.deleteRow(i + 1);
             }
           }
@@ -1184,14 +1578,22 @@ function doPost(e) {
       if (body.reversalEntry) {
         const je = body.reversalEntry;
         const refType = String(je.ReferenceType || 'Receipt_Reversal');
-        const refId = String(je.ReferenceID || (body.id + '_rev'));
+        const refId = String(je.ReferenceID || (targetReceiptId + '_rev'));
         const lines = je.LinesJSON || je.Lines || [];
         postAutoJournal(je.Description || 'عكس قيد إيصال صيانة محذوف', refType, refId, lines, actorUser);
       }
 
-      deleteRow(SHEET_RECEIPTS, body.id, 'ID');
-      logAudit(body.id, body.user, 'حذف إيصال وعكس القيود والمخزون');
-      return jsonOut({ ok: true });
+      deleteRow(SHEET_RECEIPTS, targetReceiptId, 'ID');
+      const cleanedPhotoFileIds = receiptRowObj ? cleanupReceiptDrivePhotos(receiptRowObj, actorUser) : [];
+      logAudit(targetReceiptId, actorUser, 'حذف إيصال وعكس القيود والمخزون', 'Receipt', JSON.stringify({
+        cleanedPhotoCount: cleanedPhotoFileIds.length,
+        cleanedPhotoFileIds: cleanedPhotoFileIds
+      }));
+      return jsonOut({
+        ok: true,
+        cleanedPhotoCount: cleanedPhotoFileIds.length,
+        cleanedPhotoFileIds: cleanedPhotoFileIds
+      });
     }
     if (action === 'saveCustomer') {
       // Use Name (or OldName for renames) as lookup key instead of Phone
@@ -1293,6 +1695,9 @@ function doPost(e) {
         const refId = String(je.ReferenceID || pId || body.receiptId || '');
         const lines = je.LinesJSON || je.Lines || [];
         postAutoJournal(je.Description || ('تحصيل دفعة إيصال ' + body.receiptId), refType, refId, lines, actorUser);
+      }
+      if (clientRef) {
+        recordIdempotencySuccess(clientRef, 'savePayment', actorUser, 'Receipt ' + (body.receiptId || body.ReceiptID || ''));
       }
       logAudit(body.receiptId, body.user, 'تسجيل دفعة: ' + body.amount + ' ج.م (' + (body.paymentMethod || 'نقدي') + ')');
       return jsonOut({ ok: true, payment });
@@ -1503,44 +1908,242 @@ function doPost(e) {
       if (clientRef && checkIdempotency(clientRef, 'saveSale', actorUser, 'Sale total ' + (body.total || 0))) {
         return jsonOut({ ok: true, duplicateSuppressed: true, clientRef: clientRef });
       }
+
+      // Server-side numeric bounds validation
+      const saleTotal = safeNumber(body.total, NaN);
+      const salePaid = body.amountPaid != null ? safeNumber(body.amountPaid, NaN) : saleTotal;
+      const saleTax = body.taxAmount != null ? safeNumber(body.taxAmount, NaN) : 0;
+      const saleDiscount = body.discount != null ? safeNumber(body.discount, NaN) : (body.discountAmount != null ? safeNumber(body.discountAmount, NaN) : 0);
+      const saleChangeDue = body.changeDue != null
+        ? safeNumber(body.changeDue, NaN)
+        : (salePaid > saleTotal ? round2(salePaid - saleTotal) : 0);
+      if (
+        !Number.isFinite(saleTotal) || saleTotal < 0 ||
+        !Number.isFinite(salePaid) || salePaid < 0 ||
+        !Number.isFinite(saleTax) || saleTax < 0 ||
+        !Number.isFinite(saleDiscount) || saleDiscount < 0 ||
+        !Number.isFinite(saleChangeDue) || saleChangeDue < 0
+      ) {
+        return jsonOut({ error: 'إجمالي البيع والمبلغ المدفوع والضريبة والخصم يجب أن تكون قيماً غير سالبة' }, 400);
+      }
+
+      let itemsToValidate = Array.isArray(body.items) ? body.items : null;
+      let parsedItemsFromJson = null;
+      if (typeof body.itemsJson === 'string' && body.itemsJson.trim()) {
+        try {
+          const parsedItems = JSON.parse(body.itemsJson);
+          if (Array.isArray(parsedItems)) parsedItemsFromJson = parsedItems;
+        } catch (e) {
+          return jsonOut({ error: 'تنسيق أصناف البيع (itemsJson) غير صالح' }, 400);
+        }
+      }
+      if (!itemsToValidate) {
+        itemsToValidate = parsedItemsFromJson;
+      } else if (parsedItemsFromJson) {
+        if (itemsToValidate.length !== parsedItemsFromJson.length) {
+          return jsonOut({ error: 'عدم تطابق بين قائمة الأصناف وملخص الأصناف' }, 400);
+        }
+        for (let idx = 0; idx < itemsToValidate.length; idx++) {
+          const a = itemsToValidate[idx] || {};
+          const b = parsedItemsFromJson[idx] || {};
+          if (
+            String(a.itemId || a.id || '') !== String(b.itemId || b.id || '') ||
+            Math.abs(safeNumber(a.qty, 0) - safeNumber(b.qty, 0)) > 0.0001 ||
+            Math.abs(safeNumber(a.price, 0) - safeNumber(b.price, 0)) > 0.005
+          ) {
+            return jsonOut({ error: 'عدم تطابق في تفاصيل الأصناف المرسلة' }, 400);
+          }
+        }
+      }
+      if (!Array.isArray(itemsToValidate) || itemsToValidate.length === 0) {
+        return jsonOut({ error: 'يجب تضمين صنف واحد على الأقل لإتمام البيع' }, 400);
+      }
+      validateArraySize(itemsToValidate, 50, 'أصناف البيع');
+      for (const item of itemsToValidate) {
+        const q = safeNumber(item && item.qty, NaN);
+        const p = safeNumber(item && item.price, NaN);
+        if (!Number.isFinite(q) || q <= 0 || !Number.isFinite(p) || p < 0) {
+          return jsonOut({ error: 'كمية الصنف يجب أن تكون أكبر من صفر والسعر غير سالب' }, 400);
+        }
+      }
+
+      const saleId = body.id || ('sale_' + new Date().getTime());
+
+      const posPolicy = getServerPosSettings();
+      const allowNegative = posPolicy.allowNegativeStock;
+      const isCallerAdmin = verifyAdminRole(body, session);
+      const policyReasons = [];
+      let requiresSupervisor = false;
+
+      // Load inventory once to validate stock availability and below-cost policy BEFORE mutating
+      let invSheet = null;
+      let invHeaders = [];
+      let invValues = [];
+      let invIdCol = -1;
+      let invQtyCol = -1;
+      let invCostCol = -1;
+      if (Array.isArray(itemsToValidate) && itemsToValidate.length > 0) {
+        invSheet = getSheet(SHEET_INVENTORY);
+        invHeaders = invSheet.getRange(1, 1, 1, invSheet.getLastColumn()).getValues()[0];
+        invIdCol = invHeaders.indexOf('ID');
+        invQtyCol = invHeaders.indexOf('Quantity');
+        invCostCol = invHeaders.indexOf('PurchasePrice');
+        invValues = invSheet.getDataRange().getValues();
+
+        const requestedQtyById = {};
+        for (const item of itemsToValidate) {
+          if (!item.itemId || String(item.itemId).startsWith('srv_')) continue;
+          const itemIdStr = String(item.itemId);
+          const deductQty = safeNumber(item.qty, 0);
+          const itemPrice = safeNumber(item.price, 0);
+          requestedQtyById[itemIdStr] = (requestedQtyById[itemIdStr] || 0) + deductQty;
+
+          for (let i = 1; i < invValues.length; i++) {
+            if (String(invValues[i][invIdCol]) === itemIdStr) {
+              const currentQty = safeNumber(invValues[i][invQtyCol], 0);
+              if (!allowNegative && requestedQtyById[itemIdStr] > currentQty + 0.0001) {
+                return jsonOut({ error: 'الكمية المطلوبة تتجاوز الرصيد المتوفر في المخزن' }, 400);
+              }
+              if (posPolicy.preventBelowCost && invCostCol >= 0) {
+                const buyCost = safeNumber(invValues[i][invCostCol], 0);
+                if (buyCost > 0 && itemPrice < buyCost - 0.005) {
+                  requiresSupervisor = true;
+                  if (!policyReasons.includes('below_cost')) policyReasons.push('below_cost');
+                }
+              }
+              break;
+            }
+          }
+        }
+
+        // Discount cap check: always enforce the greater of declared discount and implied total markdown
+        const itemsSubtotal = itemsToValidate.reduce((s, it) => s + safeNumber(it.qty, 0) * safeNumber(it.price, 0), 0);
+        const impliedDiscount = itemsSubtotal > 0 ? Math.max(0, round2(itemsSubtotal + saleTax - saleTotal)) : 0;
+        const effectiveDiscount = Math.max(saleDiscount, impliedDiscount);
+        if (itemsSubtotal > 0 && effectiveDiscount > 0) {
+          const overPct = effectiveDiscount > itemsSubtotal * (posPolicy.maxDiscountPercent / 100) + 0.005;
+          const overAmt = posPolicy.maxDiscountAmount > 0 && effectiveDiscount > posPolicy.maxDiscountAmount + 0.005;
+          if (overPct || overAmt) {
+            requiresSupervisor = true;
+            policyReasons.push('discount_cap');
+          }
+        }
+      }
+
+      // Employee credit limit check
+      let parsedSplits = [];
+      if (Array.isArray(body.splits)) parsedSplits = body.splits;
+      else if (typeof body.splitsJson === 'string' && body.splitsJson.trim()) {
+        try {
+          const sp = JSON.parse(body.splitsJson);
+          if (Array.isArray(sp)) parsedSplits = sp;
+        } catch (e) {}
+      }
+      const payMethodLower = String(body.paymentMethod || '').toLowerCase();
+      const splitEmpAmt = parsedSplits.reduce((s, sp) => {
+        const mId = String((sp && sp.methodId) || '').toLowerCase();
+        const mNm = String((sp && sp.methodName) || '').toLowerCase();
+        if (mId === 'employee_credit' || mId === 'employee' || mId.includes('موظف') || mNm.includes('موظف')) {
+          return s + Math.max(0, safeNumber(sp.amount, 0));
+        }
+        return s;
+      }, 0);
+      const isEmployeeCreditSale = payMethodLower.includes('موظف') || payMethodLower === 'employee_credit' || splitEmpAmt > 0;
+      if (isEmployeeCreditSale) {
+        const empNameClean = String(body.customerName || '').trim().toLowerCase();
+        const allUsers = getAllRows(SHEET_USERS);
+        const empUser = allUsers.find(u => String(u.Name || '').trim().toLowerCase() === empNameClean);
+        if (!empUser) {
+          return jsonOut({ error: 'مبيعات آجل الموظفين تتطلب اختيار موظف مسجل بالنظام' }, 400);
+        }
+        const empCreditAmt = splitEmpAmt > 0 ? splitEmpAmt : Math.max(0, round2(saleTotal - Math.min(saleTotal, salePaid)));
+        const empLimit = safeNumber(empUser.PurchasesCreditLimit, 0);
+
+        let totalEmpPurchases = 0;
+        const allSales = getAllRows(SHEET_SALES);
+        for (const s of allSales) {
+          if (String(s.CustomerName || '').trim().toLowerCase() !== empNameClean) continue;
+          let spAmt = 0;
+          let isEmpRow = false;
+          if (s.SplitsJSON) {
+            try {
+              const sSplits = typeof s.SplitsJSON === 'string' ? JSON.parse(s.SplitsJSON) : s.SplitsJSON;
+              if (Array.isArray(sSplits)) {
+                for (const sp of sSplits) {
+                  const m = String((sp && sp.methodId) || '').toLowerCase();
+                  if (m === 'employee_credit' || m === 'employee' || m.includes('موظف')) {
+                    isEmpRow = true;
+                    spAmt += safeNumber(sp.amount, 0);
+                  }
+                }
+              }
+            } catch (e) {}
+          }
+          const pm = String(s.PaymentMethod || '').toLowerCase();
+          if (pm.includes('موظف') || pm === 'employee_credit') {
+            isEmpRow = true;
+            if (spAmt === 0) spAmt = safeNumber(s.Total, 0);
+          }
+          if (isEmpRow && spAmt > 0) totalEmpPurchases += spAmt;
+        }
+
+        let totalEmpRepay = 0;
+        try {
+          const allRep = getAllRows(SHEET_EMPLOYEE_ADVANCE_REPAYMENTS);
+          for (const r of allRep) {
+            if (String(r.EmployeeName || '').trim().toLowerCase() === empNameClean &&
+                (r.Type === 'purchase_repayment' || r.Type === 'purchase_repayment_cash' || r.Type === 'payroll_purchase_deduction')) {
+              totalEmpRepay += safeNumber(r.Amount, 0);
+            }
+          }
+        } catch (e) {}
+
+        const currentEmpBal = Math.max(0, round2(totalEmpPurchases - totalEmpRepay));
+        if (empLimit <= 0 || round2(currentEmpBal + empCreditAmt) > empLimit + 0.005) {
+          requiresSupervisor = true;
+          policyReasons.push('employee_credit_limit');
+        }
+      }
+
+      let supervisorApprovedBy = '';
+      if (requiresSupervisor && !isCallerAdmin) {
+        const supCheck = verifyAndConsumeSupervisorToken(body.supervisorAuthToken || '', actorUser, 'saveSale', String(saleId), true);
+        if (!supCheck.valid) {
+          return jsonOut({ error: 'تتطلب هذه العملية تصريح المشرف/المدير (' + policyReasons.join(', ') + ')' }, 403);
+        }
+        supervisorApprovedBy = supCheck.adminName;
+      }
+
       const sale = {
-        ID: body.id || ('sale_' + new Date().getTime()),
+        ID: saleId,
         Date: body.date || new Date().toISOString().slice(0, 10),
         Time: body.time || body.Time || '',
         ShiftID: body.shiftId || body.ShiftID || '',
         ItemsSummary: body.itemsSummary,
-        ItemsJSON: body.itemsJson || '',
+        ItemsJSON: body.itemsJson || JSON.stringify(itemsToValidate),
         SplitsJSON: body.splitsJson || (body.splits ? JSON.stringify(body.splits) : ''),
-        Total: Number(body.total || 0),
-        TaxAmount: Number(body.taxAmount || 0),
+        Total: saleTotal,
+        TaxAmount: saleTax,
         PaymentMethod: body.paymentMethod || 'نقدي',
-        AmountPaid: body.amountPaid != null ? Number(body.amountPaid) : Number(body.total || 0),
-        ChangeDue: Number(body.changeDue != null ? body.changeDue : (Number(body.amountPaid || 0) > Number(body.total || 0) ? Number(body.amountPaid || 0) - Number(body.total || 0) : 0)),
+        AmountPaid: salePaid,
+        ChangeDue: saleChangeDue,
         CustomerName: body.customerName || '',
         CustomerPhone: body.customerPhone || '',
-        By: body.user || 'نظام'
+        By: actorUser || 'نظام'
       };
       appendRow(SHEET_SALES, sale);
 
       // Atomic inventory deduction for items in cart
-      if (Array.isArray(body.items)) validateArraySize(body.items, 50, 'أصناف البيع');
-      if (Array.isArray(body.items) && body.items.length > 0) {
-        const allowNegative = !!body.allowNegativeStock;
-        const shInv = getSheet(SHEET_INVENTORY);
-        const headers = shInv.getRange(1, 1, 1, shInv.getLastColumn()).getValues()[0];
-        const idCol = headers.indexOf('ID');
-        const qtyCol = headers.indexOf('Quantity');
-        const values = shInv.getDataRange().getValues();
-
-        for (const item of body.items) {
+      if (Array.isArray(itemsToValidate) && itemsToValidate.length > 0 && invSheet) {
+        for (const item of itemsToValidate) {
           if (!item.itemId || String(item.itemId).startsWith('srv_')) continue;
-          for (let i = 1; i < values.length; i++) {
-            if (String(values[i][idCol]) === String(item.itemId)) {
-              const currentQty = Number(values[i][qtyCol] || 0);
-              const deductQty = Number(item.qty || 0);
+          for (let i = 1; i < invValues.length; i++) {
+            if (String(invValues[i][invIdCol]) === String(item.itemId)) {
+              const currentQty = safeNumber(invValues[i][invQtyCol], 0);
+              const deductQty = safeNumber(item.qty, 0);
               const newQty = allowNegative ? (currentQty - deductQty) : Math.max(0, currentQty - deductQty);
-              values[i][qtyCol] = newQty;
-              shInv.getRange(i + 1, qtyCol + 1).setValue(newQty);
+              invValues[i][invQtyCol] = newQty;
+              invSheet.getRange(i + 1, invQtyCol + 1).setValue(newQty);
               break;
             }
           }
@@ -1578,7 +2181,11 @@ function doPost(e) {
         postAutoJournal(je.Description || ('مبيعات نقدية/آجلة - فاتورة ' + sale.ID), refType, refId, lines, actorUser);
       }
 
-      logAudit(sale.ID, actorUser, 'تسجيل عملية بيع جديدة', 'Sale', { total: sale.Total, paid: sale.AmountPaid, paymentMethod: sale.PaymentMethod, customer: sale.CustomerName });
+      if (clientRef) {
+        recordIdempotencySuccess(clientRef, 'saveSale', actorUser, 'Sale ' + sale.ID);
+      }
+
+      logAudit(sale.ID, actorUser, 'تسجيل عملية بيع جديدة', 'Sale', { total: sale.Total, paid: sale.AmountPaid, paymentMethod: sale.PaymentMethod, customer: sale.CustomerName, supervisorApprovedBy: supervisorApprovedBy || undefined });
       return jsonOut({ ok: true, sale });
     }
     if (action === 'settleSaleDebt') {
@@ -1589,13 +2196,12 @@ function doPost(e) {
       if (amount <= 0) return jsonOut({ error: 'المبلغ يجب أن يكون أكبر من صفر' }, 400);
 
       // Idempotency check via clientRef
-      if (body.clientRef) {
-        const idempKey = 'idemp_settleSaleDebt_' + hashKey(String(body.clientRef));
+      const settleIdempKey = body.clientRef ? ('idemp_settleSaleDebt_' + hashKey(String(body.clientRef))) : '';
+      if (settleIdempKey) {
         const cache = CacheService.getScriptCache();
-        if (cache.get(idempKey)) {
+        if (cache && cache.get(settleIdempKey)) {
           return jsonOut({ error: 'طلب سداد مكرر (clientRef مستخدم من قبل)' }, 400);
         }
-        cache.put(idempKey, '1', 600);
       }
 
       const sh = getSheet(SHEET_SALES);
@@ -1647,6 +2253,13 @@ function doPost(e) {
             postAutoJournal('سداد دين فاتورة مبيعات #' + saleId, 'Sale', saleId, lines, body.user || 'نظام');
           } catch(e) {}
 
+          if (settleIdempKey) {
+            try {
+              const cache = CacheService.getScriptCache();
+              if (cache) cache.put(settleIdempKey, '1', 600);
+            } catch (e) {}
+          }
+
           logAudit(saleId, body.user || 'كاشير', 'سداد دين بيع', 'Sale', { before: curPaid, amount: amount, after: newPaid });
           return jsonOut({ ok: true, newPaid });
         }
@@ -1661,24 +2274,30 @@ function doPost(e) {
       const saleId = String(body.saleId || '');
       if (!saleId) return jsonOut({ error: 'معرف فاتورة البيع مطلوب' }, 400);
 
-      const refundAmount = Number(body.refundAmount || 0);
-      if (refundAmount <= 0) return jsonOut({ error: 'مبلغ المرتجع يجب أن يكون أكبر من صفر' }, 400);
+      const refundAmount = safeNumber(body.refundAmount, NaN);
+      if (!Number.isFinite(refundAmount) || refundAmount <= 0) {
+        return jsonOut({ error: 'مبلغ المرتجع يجب أن يكون أكبر من صفر' }, 400);
+      }
 
-      // Verify original sale exists and get total
+      // Verify original sale exists and get total, ItemsJSON, and Date
       const shSales = getSheet(SHEET_SALES);
       const salesHeaders = shSales.getRange(1, 1, 1, shSales.getLastColumn()).getValues()[0];
       const saleIdCol = salesHeaders.indexOf('ID');
       const saleTotalCol = salesHeaders.indexOf('Total');
+      const saleItemsCol = salesHeaders.indexOf('ItemsJSON');
+      const saleDateCol = salesHeaders.indexOf('Date');
       let isRetCol = salesHeaders.indexOf('IsReturned');
       let isPartCol = salesHeaders.indexOf('IsPartiallyReturned');
       let retDetCol = salesHeaders.indexOf('ReturnDetails');
       const salesValues = shSales.getDataRange().getValues();
 
       let targetSaleRow = -1;
+      let targetSaleIdx = -1;
       let saleTotal = 0;
       for (let i = 1; i < salesValues.length; i++) {
         if (String(salesValues[i][saleIdCol]) === saleId) {
           targetSaleRow = i + 1;
+          targetSaleIdx = i;
           saleTotal = safeNumber(salesValues[i][saleTotalCol], 0);
           break;
         }
@@ -1687,48 +2306,136 @@ function doPost(e) {
         return jsonOut({ error: 'فاتورة البيع الأصلية غير موجودة' }, 404);
       }
 
+      // Parse original sale ItemsJSON
+      let origItems = [];
+      if (saleItemsCol >= 0 && salesValues[targetSaleIdx][saleItemsCol]) {
+        try {
+          const parsedOrig = JSON.parse(String(salesValues[targetSaleIdx][saleItemsCol]));
+          if (Array.isArray(parsedOrig)) origItems = parsedOrig;
+        } catch (e) {}
+      }
+
       // Check idempotency via clientRef and past returns
       const shReturns = getSheet(SHEET_RETURNS);
       const retHeaders = shReturns.getRange(1, 1, 1, Math.max(1, shReturns.getLastColumn())).getValues()[0];
       const retSaleIdCol = retHeaders.indexOf('SaleID');
       const retRefundCol = retHeaders.indexOf('RefundAmount');
       const retClientRefCol = retHeaders.indexOf('ClientRef');
+      const retItemsJsonCol = retHeaders.indexOf('ItemsJSON');
       const retValues = shReturns.getLastRow() > 1 ? shReturns.getDataRange().getValues() : [];
 
       let priorRefunds = 0;
+      const priorReturnedQtyById = {};
       for (let r = 1; r < retValues.length; r++) {
         const row = retValues[r];
-        if (body.clientRef && retClientRefCol >= 0 && String(row[retClientRefCol]) === String(body.clientRef)) {
+        if (clientRef && retClientRefCol >= 0 && String(row[retClientRefCol]) === String(clientRef)) {
           return jsonOut({ error: 'طلب مرتجع مكرر (clientRef مستخدم من قبل)' }, 400);
         }
         if (retSaleIdCol >= 0 && String(row[retSaleIdCol]) === saleId) {
           priorRefunds += safeNumber(row[retRefundCol], 0);
+          if (retItemsJsonCol >= 0 && row[retItemsJsonCol]) {
+            try {
+              const prevList = JSON.parse(String(row[retItemsJsonCol]));
+              if (Array.isArray(prevList)) {
+                for (const pIt of prevList) {
+                  if (pIt && pIt.itemId) {
+                    const k = String(pIt.itemId);
+                    priorReturnedQtyById[k] = (priorReturnedQtyById[k] || 0) + safeNumber(pIt.qty, 0);
+                  }
+                }
+              }
+            } catch (e) {}
+          }
         }
       }
 
-      if (body.clientRef) {
-        const idempKey = 'idemp_saveReturn_' + hashKey(String(body.clientRef));
-        const cache = CacheService.getScriptCache();
-        if (cache.get(idempKey)) {
-          return jsonOut({ error: 'طلب مرتجع مكرر (clientRef مستخدم من قبل)' }, 400);
-        }
-        cache.put(idempKey, '1', 600);
+      // Fallback prior returned quantities from Sales.ReturnDetails if Returns sheet lacks ItemsJSON
+      if (Object.keys(priorReturnedQtyById).length === 0 && retDetCol >= 0 && salesValues[targetSaleIdx][retDetCol]) {
+        try {
+          const det = JSON.parse(String(salesValues[targetSaleIdx][retDetCol]));
+          const detArr = Array.isArray(det) ? det : [det];
+          for (const d of detArr) {
+            if (d && Array.isArray(d.returnedItems)) {
+              for (const pIt of d.returnedItems) {
+                if (pIt && pIt.itemId) {
+                  const k = String(pIt.itemId);
+                  priorReturnedQtyById[k] = (priorReturnedQtyById[k] || 0) + safeNumber(pIt.qty, 0);
+                }
+              }
+            }
+          }
+        } catch (e) {}
       }
 
       if (priorRefunds + refundAmount > saleTotal + 0.005) {
         return jsonOut({ error: 'إجمالي المرتجعات يتجاوز إجمالي الفاتورة الأصلية' }, 400);
       }
 
+      // Validate returned items BEFORE appending or restocking
+      const returnedItems = Array.isArray(body.items) ? body.items :
+        (body.returnDetails && Array.isArray(body.returnDetails.returnedItems) ? body.returnDetails.returnedItems : []);
+      if (returnedItems.length === 0) {
+        return jsonOut({ error: 'يجب تحديد صنف واحد على الأقل في طلب المرتجع' }, 400);
+      }
+      validateArraySize(returnedItems, 50, 'أصناف المرتجع');
+
+      const requestedReturnQtyByKey = {};
+      for (const it of returnedItems) {
+        const returnQty = safeNumber(it && it.qty, NaN);
+        if (!Number.isFinite(returnQty) || returnQty <= 0) {
+          return jsonOut({ error: 'كمية المرتجع يجب أن تكون أكبر من صفر' }, 400);
+        }
+        const itemIdStr = String((it && (it.itemId || it.id)) || '').trim();
+        const itemNameStr = String((it && it.name) || '').trim().toLowerCase();
+        if (!itemIdStr && !itemNameStr) {
+          return jsonOut({ error: 'كل صنف مرتجع يجب أن يحتوي على معرف الصنف أو اسمه' }, 400);
+        }
+        const matchKey = itemIdStr || ('name:' + itemNameStr);
+        requestedReturnQtyByKey[matchKey] = (requestedReturnQtyByKey[matchKey] || 0) + returnQty;
+
+        const soldQty = origItems
+          .filter(o => {
+            if (!o) return false;
+            const oId = String(o.itemId || o.id || '').trim();
+            if (itemIdStr) return oId === itemIdStr;
+            return !oId && String(o.name || '').trim().toLowerCase() === itemNameStr;
+          })
+          .reduce((s, o) => s + safeNumber(o.qty, 0), 0);
+        if (soldQty <= 0) {
+          return jsonOut({ error: 'الصنف المطلوب إرجاعه غير موجود ضمن أصناف الفاتورة الأصلية' }, 400);
+        }
+        const alreadyRet = itemIdStr ? (priorReturnedQtyById[itemIdStr] || 0) : 0;
+        if (alreadyRet + requestedReturnQtyByKey[matchKey] > soldQty + 0.0001) {
+          return jsonOut({ error: 'كمية المرتجع تتجاوز الكمية المباعة المتبقية في الفاتورة الأصلية' }, 400);
+        }
+      }
+
+      // 14-day return window enforcement (requires server-verified single-use supervisor token bound to saleId)
+      if (saleDateCol >= 0 && salesValues[targetSaleIdx][saleDateCol] && !verifyAdminRole(body, session)) {
+        const rawSaleDate = salesValues[targetSaleIdx][saleDateCol];
+        const saleTimeMs = rawSaleDate instanceof Date ? rawSaleDate.getTime() : Date.parse(String(rawSaleDate).slice(0, 10));
+        if (!isNaN(saleTimeMs)) {
+          const diffDays = Math.floor((Date.now() - saleTimeMs) / (1000 * 60 * 60 * 24));
+          if (diffDays > 14) {
+            const supRetCheck = verifyAndConsumeSupervisorToken(body.supervisorAuthToken || '', actorUser, 'saveReturn', String(saleId), true);
+            if (!supRetCheck.valid) {
+              return jsonOut({ error: 'تجاوز المرتجع مدة 14 يوماً المسموحة ويتطلب تصريح المشرف' }, 403);
+            }
+          }
+        }
+      }
+
       const ret = {
         ID: 'ret_' + new Date().getTime(),
         SaleID: saleId,
-        ClientRef: body.clientRef || '',
+        ClientRef: clientRef,
         CreditNoteNumber: body.creditNoteNumber || '',
         Date: body.date || new Date().toISOString().slice(0, 10),
         ItemsSummary: body.itemsSummary || '',
+        ItemsJSON: JSON.stringify(returnedItems),
         RefundAmount: refundAmount,
         RefundMethod: body.refundMethod || 'نقدي',
-        By: body.user || 'كاشير'
+        By: actorUser || 'كاشير'
       };
       appendRow(SHEET_RETURNS, ret);
 
@@ -1754,10 +2461,6 @@ function doPost(e) {
       } catch(e) {}
 
       // Server-side inventory restock
-      const returnedItems = Array.isArray(body.items) ? body.items :
-        (body.returnDetails && Array.isArray(body.returnDetails.returnedItems) ? body.returnDetails.returnedItems : []);
-      if (returnedItems.length > 0) validateArraySize(returnedItems, 50, 'أصناف المرتجع');
-
       let restockedCOGS = 0;
       if (returnedItems.length > 0) {
         const shInv = getSheet(SHEET_INVENTORY);
@@ -1769,7 +2472,8 @@ function doPost(e) {
 
         for (const it of returnedItems) {
           if (!it || !it.itemId || String(it.itemId).startsWith('srv_') || it.restocked === false) continue;
-          const returnQty = safeNumber(it.qty, 1);
+          const returnQty = safeNumber(it.qty, 0);
+          if (returnQty <= 0) continue;
           for (let rowIdx = 1; rowIdx < invValues.length; rowIdx++) {
             if (String(invValues[rowIdx][invIdCol]) === String(it.itemId)) {
               const curQty = safeNumber(invValues[rowIdx][invQtyCol], 0);
@@ -1808,7 +2512,11 @@ function doPost(e) {
         postAutoJournal('مرتجع مبيعات POS فاتورة #' + saleId.slice(-8), 'POS_Return', saleId, retJournalLines, body.user || 'كاشير');
       } catch(e) {}
 
-      logAudit(saleId, body.user || 'كاشير', 'مرتجع بيع', 'Sale', { refundAmount: refundAmount, items: body.itemsSummary });
+      if (clientRef) {
+        recordIdempotencySuccess(clientRef, 'saveReturn', actorUser, 'Return for sale ' + saleId);
+      }
+
+      logAudit(saleId, actorUser || 'كاشير', 'مرتجع بيع', 'Sale', { refundAmount: refundAmount, items: body.itemsSummary });
 
       return jsonOut({ ok: true, ret });
     }
@@ -1887,6 +2595,10 @@ function doPost(e) {
         const refId = String(je.ReferenceID || p.ID || '');
         const lines = je.LinesJSON || je.Lines || [];
         postAutoJournal(je.Description || ('فاتورة مشتريات - توريد ' + p.ID), refType, refId, lines, actorUser);
+      }
+
+      if (clientRef) {
+        recordIdempotencySuccess(clientRef, 'savePurchase', actorUser, 'Purchase ' + p.ID);
       }
 
       logAudit(p.ID, actorUser, 'تسجيل فاتورة توريد/مشتريات', 'Purchase', { supplier: p.Supplier, total: p.Total, paid: p.AmountPaid });
@@ -2008,6 +2720,10 @@ function doPost(e) {
           { AccountCode: '1104', AccountName: 'مخزون البضائع ومستلزمات الصيانة', Debit: 0, Credit: pret.Total, Notes: 'إخراج بضاعة مرتجعة إلى مورد' }
         ];
         postAutoJournal('مرتجع مشتريات #' + pret.ReturnNumber, 'Purchase_Return', pret.ID, lines, actorUser);
+      }
+
+      if (clientRef) {
+        recordIdempotencySuccess(clientRef, 'savePurchaseReturn', actorUser, 'PurchaseReturn ' + pret.ID);
       }
 
       logAudit(pret.ID, actorUser, 'تسجيل مرتجع مشتريات', 'PurchaseReturn', { supplier: pret.SupplierName, total: pret.Total, method: pret.RefundMethod });
@@ -2199,6 +2915,9 @@ function doPost(e) {
         const lines = je.LinesJSON || je.Lines || [];
         postAutoJournal(je.Description || ('صرف مصروف: ' + (exp.Category || exp.Title || '')), refType, refId, lines, actorUser);
       }
+      if (clientRef) {
+        recordIdempotencySuccess(clientRef, 'saveExpense', actorUser, 'Expense ' + exp.ID);
+      }
       logAudit(exp.ID, actorUser, 'تسجيل مصروف: ' + (exp.Category || exp.Title || ''), 'Expense', { amount: exp.Amount, paymentMethod: exp.PaymentMethod, category: exp.Category, accountCode: exp.AccountCode });
       return jsonOut({ ok: true, expense: exp });
     }
@@ -2285,47 +3004,129 @@ function doPost(e) {
       if (clientRef && checkIdempotency(clientRef, 'saveInvoice', actorUser, 'Invoice #' + (body.data && (body.data.InvoiceNumber || body.data.ID)))) {
         return jsonOut({ ok: true, duplicateSuppressed: true, clientRef: clientRef });
       }
-      const invId = (body.data && body.data.ID) || ('inv_' + new Date().getTime());
+      if (!body.data || typeof body.data !== 'object') {
+        return jsonOut({ error: 'بيانات الفاتورة مطلوبة' }, 400);
+      }
 
-      // Check paid invoice lock on server [F10]
-      try {
-        const shInv = getSheet(SHEET_INVOICES);
-        const invHeaders = shInv.getRange(1, 1, 1, Math.max(1, shInv.getLastColumn())).getValues()[0];
-        const idCol = invHeaders.indexOf('ID');
-        const paidCol = invHeaders.indexOf('AmountPaid');
-        const totCol = invHeaders.indexOf('Total');
-        const itemsCol = invHeaders.indexOf('ItemsJSON');
-        const invRows = shInv.getLastRow() > 1 ? shInv.getDataRange().getValues() : [];
+      // Server-side non-negative numeric validation for invoice amounts and line items
+      const invSubtotal = body.data.Subtotal != null ? safeNumber(body.data.Subtotal, NaN) : 0;
+      const invTaxPercent = body.data.TaxPercent != null ? safeNumber(body.data.TaxPercent, NaN) : 0;
+      const invTaxAmount = body.data.TaxAmount != null ? safeNumber(body.data.TaxAmount, NaN) : 0;
+      const invDiscount = body.data.Discount != null ? safeNumber(body.data.Discount, NaN) : 0;
+      const invTotal = body.data.Total != null ? safeNumber(body.data.Total, NaN) : 0;
+      const invPaid = body.data.AmountPaid != null ? safeNumber(body.data.AmountPaid, NaN) : 0;
+      const invRemaining = body.data.Remaining != null ? safeNumber(body.data.Remaining, NaN) : 0;
+      if (
+        !Number.isFinite(invSubtotal) || invSubtotal < 0 ||
+        !Number.isFinite(invTaxPercent) || invTaxPercent < 0 ||
+        !Number.isFinite(invTaxAmount) || invTaxAmount < 0 ||
+        !Number.isFinite(invDiscount) || invDiscount < 0 ||
+        !Number.isFinite(invTotal) || invTotal < 0 ||
+        !Number.isFinite(invPaid) || invPaid < 0 ||
+        !Number.isFinite(invRemaining) || invRemaining < 0
+      ) {
+        return jsonOut({ error: 'قيم الفاتورة (المجموع الفرعي، الضريبة، الخصم، الإجمالي، المدفوع، المتبقي) يجب أن تكون أرقاماً غير سالبة' }, 400);
+      }
 
-        if (idCol >= 0) {
-          for (let r = 1; r < invRows.length; r++) {
-            if (String(invRows[r][idCol]) === String(invId)) {
-              const priorPaid = safeNumber(invRows[r][paidCol], 0);
-              if (priorPaid > 0) {
-                const priorTotal = safeNumber(invRows[r][totCol], 0);
-                const newTotal = Number(body.data.Total || 0);
-                const priorItems = String(invRows[r][itemsCol] || '');
-                const newItems = typeof body.data.ItemsJSON === 'string' ? body.data.ItemsJSON : JSON.stringify(body.data.Items || []);
-                const isChanged = Math.abs(priorTotal - newTotal) > 0.005 || (priorItems && priorItems !== newItems);
-
-                const isAuthorized = verifyAdminRole(body, session) || !!body.supervisorAuth;
-                if (isChanged && !isAuthorized) {
-                  return jsonOut({ error: 'لا يمكن تعديل بنود أو إجمالي فاتورة مسددة دون تصريح إداري' }, 403);
-                }
-                if (isChanged && isAuthorized) {
-                  logAudit(invId, actorUser, 'تعديل فاتورة مسددة بتصريح إداري', 'Invoice', {
-                    beforeTotal: priorTotal,
-                    newTotal: newTotal,
-                    amountPaid: priorPaid,
-                    authorizedBy: body.supervisorAuth || actorUser
-                  });
-                }
-              }
-              break;
-            }
+      let invItemsArr = [];
+      if (Array.isArray(body.data.Items)) {
+        invItemsArr = body.data.Items;
+      } else if (typeof body.data.ItemsJSON === 'string' && body.data.ItemsJSON.trim()) {
+        try {
+          const parsedInvItems = JSON.parse(body.data.ItemsJSON);
+          if (Array.isArray(parsedInvItems)) invItemsArr = parsedInvItems;
+        } catch (e) {}
+      }
+      if (invItemsArr.length > 0) {
+        validateArraySize(invItemsArr, 100, 'بنود الفاتورة');
+        for (const it of invItemsArr) {
+          const q = safeNumber(it && (it.Qty != null ? it.Qty : (it.qty != null ? it.qty : 1)), NaN);
+          const p = safeNumber(it && (it.Price != null ? it.Price : (it.price != null ? it.price : 0)), NaN);
+          if (!Number.isFinite(q) || q <= 0 || !Number.isFinite(p) || p < 0) {
+            return jsonOut({ error: 'كمية البند يجب أن تكون أكبر من صفر والسعر غير سالب' }, 400);
           }
         }
-      } catch(e) {}
+      }
+
+      const invId = body.data.ID || ('inv_' + new Date().getTime());
+
+      // Check paid invoice lock on server (fail-closed, single-use server-issued step-up token) [F10]
+      const shInv = getSheet(SHEET_INVOICES);
+      const invHeaders = shInv.getRange(1, 1, 1, Math.max(1, shInv.getLastColumn())).getValues()[0].map(h => String(h || '').trim());
+      const idCol = invHeaders.indexOf('ID');
+      const paidCol = invHeaders.indexOf('AmountPaid');
+      const totCol = invHeaders.indexOf('Total');
+      const itemsCol = invHeaders.indexOf('ItemsJSON');
+      const discCol = invHeaders.indexOf('Discount');
+      const taxCol = invHeaders.indexOf('TaxAmount');
+      const remCol = invHeaders.indexOf('Remaining');
+      const statusCol = invHeaders.indexOf('Status');
+      const custCol = invHeaders.indexOf('CustomerName');
+      const invRows = shInv.getLastRow() > 1 ? shInv.getDataRange().getValues() : [];
+
+      if (idCol >= 0) {
+        for (let r = 1; r < invRows.length; r++) {
+          if (String(invRows[r][idCol]) === String(invId)) {
+            const priorPaid = paidCol >= 0 ? safeNumber(invRows[r][paidCol], 0) : 0;
+            if (priorPaid > 0) {
+              const priorTotal = totCol >= 0 ? safeNumber(invRows[r][totCol], 0) : 0;
+              const priorDisc = discCol >= 0 ? safeNumber(invRows[r][discCol], 0) : 0;
+              const priorTax = taxCol >= 0 ? safeNumber(invRows[r][taxCol], 0) : 0;
+              const priorRem = remCol >= 0 ? safeNumber(invRows[r][remCol], 0) : 0;
+              const priorStatus = statusCol >= 0 ? String(invRows[r][statusCol] || '').trim() : '';
+              const newStatus = String(body.data.Status || 'مدفوعة').trim();
+              const priorCust = custCol >= 0 ? String(invRows[r][custCol] || '').trim() : '';
+              const newCust = String(body.data.CustomerName || '').trim();
+              const priorItems = itemsCol >= 0 ? String(invRows[r][itemsCol] || '') : '';
+              const newItems = typeof body.data.ItemsJSON === 'string' ? body.data.ItemsJSON : JSON.stringify(body.data.Items || []);
+
+              const structChanged = Math.abs(priorTotal - invTotal) > 0.005 ||
+                Math.abs(priorDisc - invDiscount) > 0.005 ||
+                Math.abs(priorTax - invTaxAmount) > 0.005 ||
+                (priorCust && priorCust !== newCust) ||
+                (priorItems && priorItems !== newItems);
+              const paidReduced = invPaid < priorPaid - 0.005;
+              const paidOverTotal = invPaid > priorTotal + 0.005;
+              const expectedRem = Math.max(0, round2(priorTotal - invPaid));
+              const remainingMismatch = Math.abs(invRemaining - expectedRem) > 0.01;
+              const isCollectOnly = !structChanged && !paidReduced && !paidOverTotal && !remainingMismatch && (priorRem > 0.005 || Math.abs(invPaid - priorPaid) <= 0.005);
+              const statusTampered = !isCollectOnly || (priorStatus === 'مدفوعة بالكامل' && priorRem <= 0.005 && priorStatus !== newStatus);
+
+              const requiresStepUp = structChanged || paidReduced || paidOverTotal || remainingMismatch || (!isCollectOnly && statusTampered);
+
+              if (requiresStepUp) {
+                let isAuthorized = verifyAdminRole(body, session);
+                let stepUpAdmin = isAuthorized ? actorUser : '';
+                if (!isAuthorized) {
+                  const stepUpTok = body.supervisorAuthToken || (body.data && body.data.supervisorAuthToken) || '';
+                  const supRes = verifyAndConsumeSupervisorToken(stepUpTok, actorUser, 'saveInvoice', String(invId), true);
+                  if (supRes.valid) {
+                    isAuthorized = true;
+                    stepUpAdmin = supRes.adminName;
+                  }
+                }
+                if (!isAuthorized) {
+                  return jsonOut({ error: 'لا يمكن تعديل بنود أو إجمالي فاتورة مسددة دون تصريح إداري' }, 403);
+                }
+                logAudit(invId, actorUser, 'تعديل فاتورة مسددة بتصريح إداري', 'Invoice', {
+                  beforeTotal: priorTotal,
+                  newTotal: invTotal,
+                  amountPaid: priorPaid,
+                  newAmountPaid: invPaid,
+                  authorizedBy: stepUpAdmin
+                });
+              } else if (invPaid > priorPaid + 0.005) {
+                logAudit(invId, actorUser, 'تحصيل دفعة إضافية على فاتورة مسددة جزئياً', 'Invoice', {
+                  beforePaid: priorPaid,
+                  newPaid: invPaid,
+                  remaining: invRemaining
+                });
+              }
+            }
+            break;
+          }
+        }
+      }
 
       // U3: Deduplication check on InvoiceNumber under LockService
       const rawInvNum = String((body.data && body.data.InvoiceNumber) || '').trim();
@@ -2333,17 +3134,16 @@ function doPost(e) {
       let renumberedInv = false;
 
       if (rawInvNum) {
-        const shInv = getSheet(SHEET_INVOICES);
         if (shInv && shInv.getLastRow() > 1) {
           const iVals = shInv.getDataRange().getValues();
           const iHeaders = iVals[0].map(h => String(h || '').trim());
-          const idCol = iHeaders.indexOf('ID');
-          const numCol = iHeaders.indexOf('InvoiceNumber');
-          if (numCol >= 0) {
+          const idColChk = iHeaders.indexOf('ID');
+          const numColChk = iHeaders.indexOf('InvoiceNumber');
+          if (numColChk >= 0) {
             let duplicateFound = false;
             for (let i = 1; i < iVals.length; i++) {
-              const existingNum = String(iVals[i][numCol] || '').trim();
-              const existingId = idCol >= 0 ? String(iVals[i][idCol] || '').trim() : '';
+              const existingNum = String(iVals[i][numColChk] || '').trim();
+              const existingId = idColChk >= 0 ? String(iVals[i][idColChk] || '').trim() : '';
               if (existingNum.toLowerCase() === rawInvNum.toLowerCase() && existingId !== String(invId)) {
                 duplicateFound = true;
                 break;
@@ -2383,20 +3183,20 @@ function doPost(e) {
         CustomerAddress: body.data.CustomerAddress || '',
         ItemsSummary: body.data.ItemsSummary || '',
         ItemsJSON: typeof body.data.ItemsJSON === 'string' ? body.data.ItemsJSON : JSON.stringify(body.data.Items || []),
-        Subtotal: Number(body.data.Subtotal || 0),
-        TaxPercent: Number(body.data.TaxPercent || 0),
-        TaxAmount: Number(body.data.TaxAmount || 0),
+        Subtotal: invSubtotal,
+        TaxPercent: invTaxPercent,
+        TaxAmount: invTaxAmount,
         IsTaxInclusive: Boolean(body.data.IsTaxInclusive),
-        Discount: Number(body.data.Discount || 0),
-        Total: Number(body.data.Total || 0),
-        AmountPaid: Number(body.data.AmountPaid || 0),
-        Remaining: Number(body.data.Remaining || 0),
+        Discount: invDiscount,
+        Total: invTotal,
+        AmountPaid: invPaid,
+        Remaining: invRemaining,
         Status: body.data.Status || 'مدفوعة',
         PaymentMethod: body.data.PaymentMethod || 'نقدي',
         ReferenceType: body.data.ReferenceType || '',
         ReferenceID: body.data.ReferenceID || '',
         Notes: body.data.Notes || '',
-        By: body.user || 'نظام'
+        By: actorUser || 'نظام'
       };
       upsertRow(SHEET_INVOICES, inv, 'ID');
 
@@ -2406,6 +3206,10 @@ function doPost(e) {
         const refId = String(je.ReferenceID || inv.ID || '');
         const lines = je.LinesJSON || je.Lines || [];
         postAutoJournal(je.Description || ('فاتورة مبيعات ' + inv.InvoiceNumber), refType, refId, lines, actorUser);
+      }
+
+      if (clientRef) {
+        recordIdempotencySuccess(clientRef, 'saveInvoice', actorUser, 'Invoice ' + inv.InvoiceNumber);
       }
 
       logAudit(inv.ID, actorUser, 'حفظ/تعديل فاتورة ضريبية', 'Invoice', { invoiceNumber: inv.InvoiceNumber, customer: inv.CustomerName, total: inv.Total, paid: inv.AmountPaid, remaining: inv.Remaining });
@@ -2445,11 +3249,18 @@ function doPost(e) {
     }
     if (action === 'saveUser') {
       if (!verifyAdminRole(body, session)) return jsonOut({ error: 'إدارة المستخدمين متاحة للمدير فقط' }, 403);
+      if (!body.data || typeof body.data !== 'object') return jsonOut({ error: 'بيانات المستخدم مطلوبة' }, 400);
       const rawPass = String(body.data.Password || '').trim();
       const userName = String(body.data.Name || '').trim();
       if (!userName) return jsonOut({ error: 'اسم المستخدم مطلوب' }, 400);
 
-      const existing = getAllRows(SHEET_USERS).find(u => (u.ID && String(u.ID) === String(body.data.ID)) || (u.Name && u.Name.toLowerCase() === userName.toLowerCase()));
+      const existing = getAllRows(SHEET_USERS).find(u => (u.ID && body.data.ID && String(u.ID) === String(body.data.ID)) || (u.Name && u.Name.trim().toLowerCase() === userName.toLowerCase()));
+
+      const rawSalary = body.data.Salary != null ? safeNumber(body.data.Salary, NaN) : (existing ? safeNumber(existing.Salary, 0) : 0);
+      const rawCreditLimit = body.data.PurchasesCreditLimit != null ? safeNumber(body.data.PurchasesCreditLimit, NaN) : (existing ? safeNumber(existing.PurchasesCreditLimit, 0) : 0);
+      if (!Number.isFinite(rawSalary) || rawSalary < 0 || !Number.isFinite(rawCreditLimit) || rawCreditLimit < 0) {
+        return jsonOut({ error: 'الراتب وسقف المشتريات يجب أن يكونا قيمتين غير سالبتين' }, 400);
+      }
 
       let salt = '';
       let hashedPassword = '';
@@ -2469,10 +3280,16 @@ function doPost(e) {
         Role: body.data.Role || 'cashier',
         Sections: Array.isArray(body.data.Sections) ? body.data.Sections.join(',') : (body.data.Sections || ''),
         Superuser: parseBool(body.data.Superuser),
-        Notes: body.data.Notes || ''
+        Notes: body.data.Notes || '',
+        Salary: rawSalary,
+        PurchasesCreditLimit: rawCreditLimit
       };
 
-      upsertRow(SHEET_USERS, usr, 'Name');
+      upsertRow(SHEET_USERS, usr, (existing && existing.ID) ? 'ID' : 'Name');
+      if (existing && existing.Name && existing.Name.trim().toLowerCase() !== usr.Name.toLowerCase()) {
+        rotateUserAuthVersion(existing.Name, true);
+      }
+      rotateUserAuthVersion(usr.Name, false);
       logAudit(usr.Name, actorUser, 'تعديل/إضافة مستخدم: ' + usr.Name + ' (' + usr.Role + ')');
       const safeUsr = Object.assign({}, usr);
       delete safeUsr.Password;
@@ -2491,6 +3308,7 @@ function doPost(e) {
         } else {
           deleteRow(SHEET_USERS, String(match.Name), 'Name');
         }
+        rotateUserAuthVersion(match.Name || target, true);
         logAudit(target, actorUser, 'حذف مستخدم: ' + (match.Name || target));
         return jsonOut({ ok: true });
       }
@@ -2582,6 +3400,236 @@ function doPost(e) {
       deleteRow(SHEET_PROJECT_MILESTONES, id, 'ID');
       return jsonOut({ ok: true });
     }
+    if (action === 'saveEmployeeAdvance') {
+      const d = (body.data && typeof body.data === 'object') ? body.data : body;
+      const clientRef = body.clientRef || body.ClientRef || (d && (d.clientRef || d.ClientRef)) || '';
+      if (clientRef && checkIdempotency(clientRef, 'saveEmployeeAdvance', actorUser, 'Advance ' + (d.EmployeeName || ''))) {
+        return jsonOut({ ok: true, duplicateSuppressed: true, clientRef: clientRef });
+      }
+      const empName = String(d.EmployeeName || '').trim();
+      if (!empName) return jsonOut({ error: 'اسم الموظف مطلوب' }, 400);
+
+      const amt = safeNumber(d.Amount, NaN);
+      const remBal = d.RemainingBalance != null ? safeNumber(d.RemainingBalance, NaN) : amt;
+      const instAmt = d.InstallmentAmount != null ? safeNumber(d.InstallmentAmount, NaN) : amt;
+      const totalInst = d.TotalInstallments != null ? safeNumber(d.TotalInstallments, NaN) : 1;
+      const remInst = d.RemainingInstallments != null ? safeNumber(d.RemainingInstallments, NaN) : totalInst;
+      if (
+        !Number.isFinite(amt) || amt <= 0 ||
+        !Number.isFinite(remBal) || remBal < 0 || remBal > amt + 0.005 ||
+        !Number.isFinite(instAmt) || instAmt < 0 ||
+        !Number.isFinite(totalInst) || totalInst < 0 ||
+        !Number.isFinite(remInst) || remInst < 0
+      ) {
+        return jsonOut({ error: 'قيم السلفة والمتبقي والأقساط غير صالحة' }, 400);
+      }
+
+      const adv = {
+        ID: d.ID || ('adv_' + Date.now() + '_' + Math.floor(Math.random() * 1000)),
+        EmployeeID: d.EmployeeID || '',
+        EmployeeName: empName,
+        Amount: round2(amt),
+        Date: d.Date || new Date().toISOString().slice(0, 10),
+        Time: d.Time || '',
+        Reason: d.Reason || '',
+        RepaymentType: d.RepaymentType || 'monthly_salary',
+        InstallmentAmount: round2(instAmt),
+        TotalInstallments: totalInst,
+        RemainingInstallments: remInst,
+        RemainingBalance: round2(remBal),
+        PaymentMethod: d.PaymentMethod || 'نقدي (الخزينة الرئيسية)',
+        Status: d.Status || (remBal <= 0.005 ? 'paid' : 'active'),
+        ShiftID: d.ShiftID || '',
+        CreatedBy: actorUser || d.CreatedBy || 'نظام',
+        Notes: d.Notes || ''
+      };
+      upsertRow(SHEET_EMPLOYEE_ADVANCES, adv, 'ID');
+      if (body.journalEntry && (body.journalEntry.LinesJSON || body.journalEntry.Lines)) {
+        const je = body.journalEntry;
+        postAutoJournal(je.Description || ('صرف سلفة موظف: ' + adv.EmployeeName), String(je.ReferenceType || 'Employee_Advance'), String(je.ReferenceID || adv.ID), je.LinesJSON || je.Lines, actorUser);
+      } else {
+        const payLow = String(adv.PaymentMethod || '').toLowerCase();
+        const isBankAdv = payLow.includes('بنك') || payLow.includes('فيزا') || payLow.includes('انستاباي') || payLow.includes('محفظ');
+        postAutoJournal(
+          'صرف سلفة موظف: ' + adv.EmployeeName,
+          'Employee_Advance',
+          adv.ID,
+          [
+            { AccountCode: '1106', AccountName: 'سلف الموظفين', Debit: adv.Amount, Credit: 0, Notes: adv.Reason || 'سلفة موظف' },
+            { AccountCode: isBankAdv ? '1102' : '1101', AccountName: isBankAdv ? 'البنك والحسابات الإلكترونية' : 'الخزينة الرئيسية', Debit: 0, Credit: adv.Amount, Notes: adv.PaymentMethod }
+          ],
+          actorUser
+        );
+      }
+      if (clientRef) {
+        recordIdempotencySuccess(clientRef, 'saveEmployeeAdvance', actorUser, 'Advance ' + adv.ID);
+      }
+      logAudit(adv.ID, actorUser, 'حفظ/تحديث سلفة موظف: ' + adv.EmployeeName, 'EmployeeAdvance', { amount: adv.Amount, remaining: adv.RemainingBalance, status: adv.Status });
+      return jsonOut({ ok: true, advance: adv });
+    }
+    if (action === 'deleteEmployeeAdvance') {
+      if (!verifyAdminRole(body, session)) return jsonOut({ error: 'الحذف متاح للمدير فقط' }, 403);
+      const id = String(body.id || '');
+      if (!id) return jsonOut({ error: 'معرف السلفة مطلوب' }, 400);
+      deleteRow(SHEET_EMPLOYEE_ADVANCES, id, 'ID');
+      logAudit(id, actorUser, 'حذف سلفة موظف: ' + id, 'EmployeeAdvance');
+      return jsonOut({ ok: true });
+    }
+    if (action === 'saveEmployeeAdvanceRepayment') {
+      const d = (body.data && typeof body.data === 'object') ? body.data : body;
+      const clientRef = body.clientRef || body.ClientRef || (d && (d.clientRef || d.ClientRef)) || '';
+      if (clientRef && checkIdempotency(clientRef, 'saveEmployeeAdvanceRepayment', actorUser, 'Repayment ' + (d.EmployeeName || ''))) {
+        return jsonOut({ ok: true, duplicateSuppressed: true, clientRef: clientRef });
+      }
+      const empName = String(d.EmployeeName || '').trim();
+      if (!empName) return jsonOut({ error: 'اسم الموظف مطلوب' }, 400);
+
+      const amt = safeNumber(d.Amount, NaN);
+      if (!Number.isFinite(amt) || amt <= 0) {
+        return jsonOut({ error: 'مبلغ السداد يجب أن يكون أكبر من صفر' }, 400);
+      }
+
+      const rep = {
+        ID: d.ID || ('adv_pay_' + Date.now() + '_' + Math.floor(Math.random() * 1000)),
+        AdvanceID: d.AdvanceID || '',
+        EmployeeName: empName,
+        Amount: round2(amt),
+        Date: d.Date || new Date().toISOString().slice(0, 10),
+        Time: d.Time || '',
+        Type: d.Type || 'cash',
+        PaymentMethod: d.PaymentMethod || 'نقدي (الخزينة الرئيسية)',
+        Notes: d.Notes || '',
+        ShiftID: d.ShiftID || '',
+        CreatedBy: actorUser || d.CreatedBy || 'نظام'
+      };
+      upsertRow(SHEET_EMPLOYEE_ADVANCE_REPAYMENTS, rep, 'ID');
+      if (rep.Type === 'cash' || rep.Type === 'purchase_repayment_cash') {
+        if (body.journalEntry && (body.journalEntry.LinesJSON || body.journalEntry.Lines)) {
+          const je = body.journalEntry;
+          postAutoJournal(je.Description || ('تحصيل سداد سلفة: ' + rep.EmployeeName), String(je.ReferenceType || 'Advance_Repayment'), String(je.ReferenceID || rep.ID), je.LinesJSON || je.Lines, actorUser);
+        } else {
+          const payLow = String(rep.PaymentMethod || '').toLowerCase();
+          const isBankRep = payLow.includes('بنك') || payLow.includes('فيزا') || payLow.includes('انستاباي') || payLow.includes('محفظ');
+          const crCode = rep.Type === 'purchase_repayment_cash' ? '1107' : '1106';
+          const crName = rep.Type === 'purchase_repayment_cash' ? 'مشتريات الموظفين بالآجل' : 'سلف الموظفين';
+          postAutoJournal(
+            'تحصيل سداد من الموظف: ' + rep.EmployeeName,
+            'Advance_Repayment',
+            rep.ID,
+            [
+              { AccountCode: isBankRep ? '1102' : '1101', AccountName: isBankRep ? 'البنك والحسابات الإلكترونية' : 'الخزينة الرئيسية', Debit: rep.Amount, Credit: 0, Notes: rep.PaymentMethod },
+              { AccountCode: crCode, AccountName: crName, Debit: 0, Credit: rep.Amount, Notes: rep.Notes || 'تحصيل نقدي' }
+            ],
+            actorUser
+          );
+        }
+      }
+      if (clientRef) {
+        recordIdempotencySuccess(clientRef, 'saveEmployeeAdvanceRepayment', actorUser, 'Repayment ' + rep.ID);
+      }
+      logAudit(rep.ID, actorUser, 'تسجيل سداد سلفة/مشتريات موظف: ' + rep.EmployeeName, 'EmployeeAdvanceRepayment', { amount: rep.Amount, type: rep.Type });
+      return jsonOut({ ok: true, repayment: rep });
+    }
+    if (action === 'savePayrollRun') {
+      const d = (body.data && typeof body.data === 'object') ? body.data : body;
+      const clientRef = body.clientRef || body.ClientRef || (d && (d.clientRef || d.ClientRef)) || '';
+      if (clientRef && checkIdempotency(clientRef, 'savePayrollRun', actorUser, 'Payroll ' + (d.Month || ''))) {
+        return jsonOut({ ok: true, duplicateSuppressed: true, clientRef: clientRef });
+      }
+      const month = String(d.Month || '').trim();
+      if (!month) return jsonOut({ error: 'شهر المسير مطلوب' }, 400);
+
+      const totalGross = d.TotalGross != null ? safeNumber(d.TotalGross, NaN) : 0;
+      const totalPenalties = d.TotalPenalties != null ? safeNumber(d.TotalPenalties, NaN) : 0;
+      const totalAdvDed = d.TotalAdvancesDeducted != null ? safeNumber(d.TotalAdvancesDeducted, NaN) : 0;
+      const totalPurDed = d.TotalPurchasesDeducted != null ? safeNumber(d.TotalPurchasesDeducted, NaN) : 0;
+      const totalNetPaid = d.TotalNetPaid != null ? safeNumber(d.TotalNetPaid, NaN) : 0;
+      const empCount = d.EmployeesCount != null ? safeNumber(d.EmployeesCount, NaN) : 0;
+      if (
+        !Number.isFinite(totalGross) || totalGross < 0 ||
+        !Number.isFinite(totalPenalties) || totalPenalties < 0 ||
+        !Number.isFinite(totalAdvDed) || totalAdvDed < 0 ||
+        !Number.isFinite(totalPurDed) || totalPurDed < 0 ||
+        !Number.isFinite(totalNetPaid) || totalNetPaid < 0 ||
+        !Number.isFinite(empCount) || empCount < 0
+      ) {
+        return jsonOut({ error: 'القيم السالبة غير مسموح بها في مسير الرواتب' }, 400);
+      }
+
+      let empArr = null;
+      if (Array.isArray(d.EmployeesJSON)) {
+        empArr = d.EmployeesJSON;
+      } else if (typeof d.EmployeesJSON === 'string' && d.EmployeesJSON.trim()) {
+        try {
+          empArr = JSON.parse(d.EmployeesJSON);
+        } catch (parseErr) {
+          return jsonOut({ error: 'تنسيق بيانات الموظفين غير صالح' }, 400);
+        }
+      }
+      if (Array.isArray(empArr)) {
+        validateArraySize(empArr, 200, 'موظفي المسير');
+        for (const eRow of empArr) {
+          const fields = ['baseSalary', 'bonus', 'penalties', 'advanceDeduction', 'purchaseDeduction', 'grossSalary', 'netSalary'];
+          for (const f of fields) {
+            if (eRow && eRow[f] != null) {
+              const v = safeNumber(eRow[f], NaN);
+              if (!Number.isFinite(v) || v < 0) {
+                return jsonOut({ error: 'القيم السالبة غير مسموح بها في تفاصيل رواتب الموظفين' }, 400);
+              }
+            }
+          }
+        }
+      }
+
+      const normMonth = (val) => {
+        const s = String(val || '').trim();
+        const ym = s.match(/^(\d{4}-\d{2})/);
+        return ym ? ym[1] : s;
+      };
+      const targetMonthNorm = normMonth(month);
+      const runId = d.ID || ('payrun_' + month.replace(/[^a-zA-Z0-9_-]/g, '_') + '_' + Date.now());
+      const existingRuns = getAllRows(SHEET_PAYROLL_RUNS);
+      if (existingRuns.some(r => normMonth(r.Month) === targetMonthNorm && String(r.ID || '') !== String(runId))) {
+        return jsonOut({ error: 'تم اعتماد مسير رواتب لهذا الشهر مسبقاً (' + month + ')' }, 409);
+      }
+
+      const run = {
+        ID: runId,
+        Month: month,
+        Date: d.Date || new Date().toISOString().slice(0, 10),
+        TotalGross: round2(totalGross),
+        TotalPenalties: round2(totalPenalties),
+        TotalAdvancesDeducted: round2(totalAdvDed),
+        TotalPurchasesDeducted: round2(totalPurDed),
+        TotalNetPaid: round2(totalNetPaid),
+        EmployeesCount: empCount,
+        PaymentMethod: d.PaymentMethod || 'نقدي (الخزينة الرئيسية)',
+        Notes: d.Notes || '',
+        EmployeesJSON: typeof d.EmployeesJSON === 'string' ? d.EmployeesJSON : JSON.stringify(empArr || []),
+        ProcessedBy: actorUser || d.ProcessedBy || 'نظام'
+      };
+      upsertRow(SHEET_PAYROLL_RUNS, run, 'ID');
+      if (body.journalEntry && (body.journalEntry.LinesJSON || body.journalEntry.Lines)) {
+        const je = body.journalEntry;
+        postAutoJournal(je.Description || ('مسير رواتب شهر ' + month), String(je.ReferenceType || 'Payroll_Run'), String(je.ReferenceID || run.ID), je.LinesJSON || je.Lines, actorUser);
+      } else if (round2(totalGross) > 0) {
+        const payLow = String(run.PaymentMethod || '').toLowerCase();
+        const isBankPay = payLow.includes('بنك') || payLow.includes('فيزا') || payLow.includes('انستاباي') || payLow.includes('محفظ');
+        const pLines = [
+          { AccountCode: '5203', AccountName: 'رواتب وأجور ومكافآت الموظفين', Debit: run.TotalGross, Credit: 0, Notes: 'إجمالي استحقاق مسير رواتب ' + month }
+        ];
+        if (run.TotalAdvancesDeducted > 0) pLines.push({ AccountCode: '1106', AccountName: 'سلف الموظفين', Debit: 0, Credit: run.TotalAdvancesDeducted, Notes: 'استقطاع سلف مسير ' + month });
+        if (run.TotalPurchasesDeducted > 0) pLines.push({ AccountCode: '1107', AccountName: 'مشتريات الموظفين بالآجل', Debit: 0, Credit: run.TotalPurchasesDeducted, Notes: 'استقطاع مشتريات مسير ' + month });
+        if (run.TotalPenalties > 0) pLines.push({ AccountCode: '4201', AccountName: 'جزاءات وخصومات إدارية', Debit: 0, Credit: run.TotalPenalties, Notes: 'خصومات وجزاءات مسير ' + month });
+        if (run.TotalNetPaid > 0) pLines.push({ AccountCode: isBankPay ? '1102' : '1101', AccountName: isBankPay ? 'البنك والحسابات الإلكترونية' : 'الخزينة الرئيسية', Debit: 0, Credit: run.TotalNetPaid, Notes: run.PaymentMethod });
+        postAutoJournal('مسير رواتب شهر ' + month, 'Payroll_Run', run.ID, pLines, actorUser);
+      }
+      if (clientRef) {
+        recordIdempotencySuccess(clientRef, 'savePayrollRun', actorUser, 'Payroll ' + month);
+      }
+      logAudit(run.ID, actorUser, 'اعتماد مسير رواتب شهر: ' + month, 'PayrollRun', { month: month, totalGross: run.TotalGross, totalNetPaid: run.TotalNetPaid });
+      return jsonOut({ ok: true, payrollRun: run });
+    }
     if (action === 'exportBackup') {
       const backup = createSystemBackupPayload(actorUser);
       return jsonOut({ ok: true, backup });
@@ -2615,9 +3663,14 @@ function getSheet(name) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   let sh = ss.getSheetByName(name);
   if (!sh) {
-    if (name === SHEET_WAREHOUSE_TRANSFERS) {
+    if (
+      name === SHEET_WAREHOUSE_TRANSFERS ||
+      name === SHEET_EMPLOYEE_ADVANCES ||
+      name === SHEET_EMPLOYEE_ADVANCE_REPAYMENTS ||
+      name === SHEET_PAYROLL_RUNS
+    ) {
       sh = ss.insertSheet(name);
-      sh.appendRow(['ID', 'Date', 'ItemID', 'ItemName', 'Barcode', 'FromWarehouse', 'ToWarehouse', 'Qty', 'User', 'Notes', 'Timestamp']);
+      sh.appendRow(ALLOWED_HEADERS[name]);
       return sh;
     }
     throw new Error('ورقة العمل غير موجودة: ' + name);
@@ -2651,40 +3704,6 @@ function getAllRows(sheetName) {
 }
 
 function ensureHeaders(sh, obj) {
-  // Whitelist of allowed column names per sheet to prevent schema pollution attacks
-  const ALLOWED_HEADERS = {
-    'Receipts': ['ID','ReceiptNumber','TrackToken','Date','Time','ReceivedAt','CustomerTitle','CustomerName','CustomerPhone','CustomerEmail','Category','Brand','Model','Accessories','Password','Faults','FaultNotes','Technician','Cost','Deposit','Refunded','RefundMethod','RefundReason','PartsCost','PartsUsed','PartsJSON','InspectionFee','EstimateTime','Warranty','WarrantyMonths','WarrantyEnd','CustomerApprovalJSON','ServiceItems','Devices','Photos','OtherAccountDesc','OtherAccountAmount','DeliveryDate','Status','Paid','Bonus','CreatedBy','UpdatedBy','UpdatedAt','PreviousReceiptID','PreviousReceiptNumber','RootReceiptID','ReIntakeReason','ServiceCycle','NextReceiptID','NextReceiptNumber'],
-    'Customers': ['Name','Phone','Email','Address','TaxNumber','Debt','Notes'],
-    'Technicians': ['Name'],
-    'Settings': ['Key','Value'],
-    'Payments': ['ID','ReceiptID','ClientRef','Date','Time','ShiftID','Amount','Note','By','PaymentMethod'],
-    'Inventory': ['ID','Name','Category','SubCategory','SKU','Barcode','ShelfLocation','Quantity','MinStock','Unit','PurchasePrice','SellPrice','WholesalePrice','WarrantyMonths','CompatibleModels','ImageURL'],
-    'Sales': ['ID','Date','Time','ShiftID','ItemsSummary','ItemsJSON','SplitsJSON','Total','TaxAmount','PaymentMethod','AmountPaid','ChangeDue','CustomerName','CustomerPhone','By','IsReturned','IsPartiallyReturned','ReturnDetails'],
-    'Returns': ['ID','SaleID','ClientRef','CreditNoteNumber','Date','ItemsSummary','RefundAmount','RefundMethod','By'],
-    'Quotations': ['ID','Date','ClientName','ClientPhone','ItemsSummary','LaborCost','Total','Status','By'],
-    'Services': ['Name','DefaultPrice','Notes'],
-    'Purchases': ['ID','Date','Supplier','SupplierID','ItemsSummary','Total','TaxAmount','AmountPaid','PaymentMethod','WarrantyMonths','By'],
-    'PurchaseReturns': ['ID','ReturnNumber','PurchaseID','SupplierID','SupplierName','Date','ItemsSummary','ItemsJSON','Total','TaxAmount','RefundMethod','By','Notes'],
-    'Suppliers': ['ID','Name','Phone','Notes','Debt'],
-    'Serials': ['ID','ItemID','ItemName','Serial','PurchaseID','SupplierID','WarrantyMonths','WarrantyEnd','Status','SoldRef','SoldDate','ProjectID','Notes'],
-    'BundleItems': ['ID','BundleItemID','ComponentItemID','ComponentName','Quantity','Notes'],
-    'StocktakeSessions': ['ID','SessionNumber','Date','Title','Status','TotalDiscrepancyCost','NetDifferenceQty','CreatedBy','CommittedBy','Notes'],
-    'StocktakeLines': ['ID','SessionID','ItemID','ItemName','ExpectedQty','CountedQty','DifferenceQty','UnitCost','TotalDifferenceCost','Notes'],
-    'SupplierPayments': ['ID','SupplierID','PurchaseID','Date','Amount','Note','By'],
-    'Expenses': ['ID','Date','Time','ShiftID','Category','Title','Amount','Type','PaymentMethod','Supplier','Reference','AccountCode','Notes','By'],
-    'Accounts': ['Code','Name','Type','ParentCode','Nature','Description','Balance'],
-    'JournalEntries': ['ID','EntryNumber','Date','Description','ReferenceType','ReferenceID','LinesJSON','TotalDebit','TotalCredit','By'],
-    'Invoices': ['ID','InvoiceNumber','Type','Date','DueDate','CustomerName','CustomerPhone','CustomerTaxNumber','CustomerAddress','ItemsSummary','ItemsJSON','Subtotal','TaxPercent','TaxAmount','IsTaxInclusive','Discount','Total','AmountPaid','Remaining','Status','PaymentMethod','ReferenceType','ReferenceID','Notes','By'],
-    'Users': ['ID','Name','Password','Salt','Role','Sections','Superuser','Notes'],
-    'AuditLog': ['Timestamp','User','Action','ReceiptID','RefType','Details','RowHash'],
-    'Sites': ['ID','CustomerName','CustomerPhone','SiteName','Address','City','Coordinates','SiteContact','Notes','CreatedBy','CreatedAt'],
-    'Projects': ['ID','SiteID','Title','Type','Status','StartDate','TargetDate','DeliveredDate','ContractValue','PaymentTerms','Engineer','Notes','QuotationID','InvoiceID'],
-    'ProjectDevices': ['ID','ProjectID','Category','ItemID','Serial','Brand','Model','Channel','Location','LensType','Resolution','InstallDate','WarrantyMonths','WarrantyEnd','Status'],
-    'ServiceVisits': ['ID','ProjectID','SiteID','ScheduledDate','VisitType','Technician','Status','CheckInAt','CheckOutAt','Findings','ActionsTaken','PartsUsed','NextVisitDate','CustomerSignature','PhotosJSON'],
-    'MaintenanceContracts': ['ID','SiteID','ProjectID','StartDate','EndDate','VisitFrequency','AnnualValue','VisitsIncluded','VisitsUsed','Status','AutoRenew'],
-    'ProjectMilestones': ['ID','ProjectID','Title','Percent','Amount','DueCondition','InvoiceID','Status'],
-    'Idempotency': ['Key','Action','CreatedAt','User','Details']
-  };
   const lastCol = Math.max(1, sh.getLastColumn());
   let headers = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(h => String(h || '').trim());
   const sheetName = sh.getName();
@@ -2822,7 +3841,8 @@ function createSystemBackupPayload(actorUser) {
     'Accounts', 'JournalEntries', 'Invoices', 'Users', 'AuditLog',
     'Sites', 'Projects', 'ProjectDevices', 'ServiceVisits',
     'MaintenanceContracts', 'ProjectMilestones',
-    'PurchaseReturns', 'BundleItems', 'StocktakeSessions', 'StocktakeLines'
+    'PurchaseReturns', 'BundleItems', 'StocktakeSessions', 'StocktakeLines',
+    'EmployeeAdvances', 'EmployeeAdvanceRepayments', 'PayrollRuns'
   ];
 
   const backup = {
@@ -2848,7 +3868,9 @@ function createSystemBackupPayload(actorUser) {
             Role: u.Role,
             Sections: u.Sections || '',
             Superuser: parseBool(u.Superuser),
-            Notes: u.Notes || ''
+            Notes: u.Notes || '',
+            Salary: safeNumber(u.Salary, 0),
+            PurchasesCreditLimit: safeNumber(u.PurchasesCreditLimit, 0)
           }));
         }
         backup.sheets[name] = rows;
@@ -2871,7 +3893,7 @@ function createSystemBackupPayload(actorUser) {
 /**
  * Restores sheets from a structured JSON backup.
  * Takes a pre-restore Google Drive snapshot to guarantee disaster recovery.
- * Preserves existing user credentials so admins don't get locked out.
+ * Preserves live SHEET_USERS accounts, roles, Superuser flags, and credentials intact.
  */
 function restoreSystemBackup(backupData, actorUser) {
   if (!backupData || typeof backupData !== 'object') {
@@ -2894,14 +3916,13 @@ function restoreSystemBackup(backupData, actorUser) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const restoredSheets = [];
 
-  // Capture existing users with credentials to preserve them
-  let existingUsers = [];
-  try {
-    existingUsers = getAllRows(SHEET_USERS);
-  } catch (e) {}
-
   const sheetKeys = Object.keys(backupData.sheets);
   sheetKeys.forEach(sheetName => {
+    // Preserve live Users sheet (never clear/overwrite roles, Superuser flags, or credentials from backup JSON)
+    if (sheetName === SHEET_USERS) {
+      return;
+    }
+
     // Only restore sheets in our strict whitelist
     const whitelistHeaders = ALLOWED_HEADERS[sheetName];
     if (!whitelistHeaders) return;
@@ -2919,20 +3940,7 @@ function restoreSystemBackup(backupData, actorUser) {
     sh.getRange(1, 1, 1, headers.length).setValues([headers]);
 
     if (incomingRows.length > 0) {
-      let finalRows = incomingRows;
-      if (sheetName === SHEET_USERS) {
-        // Merge existing user credentials so admin / active users retain login access
-        finalRows = incomingRows.map(u => {
-          const match = existingUsers.find(ex => String(ex.Name || '').toLowerCase() === String(u.Name || '').toLowerCase());
-          return {
-            ...u,
-            Password: match ? match.Password : (u.Password || hashPasswordIterated('123456', generateSalt())),
-            Salt: match ? match.Salt : (u.Salt || generateSalt())
-          };
-        });
-      }
-
-      const matrix = finalRows.map(rowObj => {
+      const matrix = incomingRows.map(rowObj => {
         return headers.map(h => (rowObj[h] !== undefined ? sanitizeCellForSheet(rowObj[h]) : ''));
       });
 
@@ -3028,6 +4036,232 @@ function cleanOldBackups(folder, maxCopies) {
 }
 
 /* ============================================================
+   Photo Upload Validation & Drive Lifecycle Cleanup Helpers
+   ============================================================ */
+
+const MAX_PHOTO_UPLOAD_BYTES = 5 * 1024 * 1024;
+const DEVICE_PHOTOS_FOLDER = 'microERP_Device_Photos';
+
+/**
+ * Validates decoded bytes against magic headers for JPEG, PNG, and WEBP.
+ * Uses & 0xFF to normalize signed Apps Script Byte[] and unsigned byte arrays.
+ */
+function detectAllowedImageMime(bytes) {
+  if (!bytes || bytes.length < 4) return null;
+  const b0 = bytes[0] & 0xFF;
+  const b1 = bytes[1] & 0xFF;
+  const b2 = bytes[2] & 0xFF;
+  const b3 = bytes[3] & 0xFF;
+
+  // JPEG: FF D8 FF
+  if (b0 === 0xFF && b1 === 0xD8 && b2 === 0xFF) {
+    return 'image/jpeg';
+  }
+  // PNG: 89 50 4E 47
+  if (b0 === 0x89 && b1 === 0x50 && b2 === 0x4E && b3 === 0x47) {
+    return 'image/png';
+  }
+  // WEBP: RIFF....WEBP
+  if (
+    bytes.length >= 12 &&
+    b0 === 0x52 && b1 === 0x49 && b2 === 0x46 && b3 === 0x46 &&
+    (bytes[8] & 0xFF) === 0x57 && (bytes[9] & 0xFF) === 0x45 &&
+    (bytes[10] & 0xFF) === 0x42 && (bytes[11] & 0xFF) === 0x50
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+function sanitizeReceiptNumberForFileName(rawRecNum) {
+  const clean = String(rawRecNum || 'rec').replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 32);
+  return clean || 'rec';
+}
+
+function sanitizePhotoFileName(rawName, safeRecNum, mimeType) {
+  const extMap = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' };
+  const ext = extMap[mimeType] || '.jpg';
+  const baseOnly = String(rawName || '').replace(/\0/g, '').split(/[\\/]/).pop() || '';
+  const withoutExt = baseOnly.replace(/\.[^.]+$/, '');
+  let cleanBase = withoutExt.replace(/[^a-zA-Z0-9_-]+/g, '_').replace(/^[_-]+|[_-]+$/g, '').slice(0, 64);
+  if (!cleanBase) {
+    cleanBase = 'photo_' + sanitizeReceiptNumberForFileName(safeRecNum) + '_' + Date.now();
+  }
+  return cleanBase + ext;
+}
+
+function findReceiptRowById(receiptId) {
+  const targetId = String(receiptId || '').trim();
+  if (!targetId) return null;
+  const sh = getSheet(SHEET_RECEIPTS);
+  if (!sh || sh.getLastRow() < 2) return null;
+  const values = sh.getDataRange().getValues();
+  const headers = values[0].map(h => String(h || '').trim());
+  const idCol = headers.indexOf('ID');
+  if (idCol < 0) return null;
+  for (let i = 1; i < values.length; i++) {
+    if (String(values[i][idCol] || '').trim() === targetId) {
+      const obj = {};
+      headers.forEach((h, idx) => { obj[h] = values[i][idx]; });
+      return obj;
+    }
+  }
+  return null;
+}
+
+function extractDriveFileIdsFromPhotoValue(val, outSet) {
+  if (!outSet) outSet = new Set();
+  if (val == null || val === '') return outSet;
+
+  if (typeof val === 'string') {
+    const trimmed = val.trim();
+    if (!trimmed) return outSet;
+    if (trimmed.charAt(0) === '[' || trimmed.charAt(0) === '{') {
+      try {
+        const parsed = JSON.parse(trimmed);
+        return extractDriveFileIdsFromPhotoValue(parsed, outSet);
+      } catch (e) {}
+    }
+    const urlPatterns = [
+      /https?:\/\/drive\.google\.com\/(?:uc|open|thumbnail)\?(?:[^"'\s#]*&)?id=([a-zA-Z0-9_-]{3,128})/gi,
+      /https?:\/\/drive\.google\.com\/file\/d\/([a-zA-Z0-9_-]{3,128})/gi,
+      /https?:\/\/lh3\.googleusercontent\.com\/d\/([a-zA-Z0-9_-]{3,128})/gi
+    ];
+    for (let p = 0; p < urlPatterns.length; p++) {
+      const re = urlPatterns[p];
+      let match;
+      while ((match = re.exec(trimmed)) !== null) {
+        if (match[1]) outSet.add(match[1]);
+      }
+    }
+    return outSet;
+  }
+
+  if (Array.isArray(val)) {
+    for (let i = 0; i < val.length; i++) {
+      extractDriveFileIdsFromPhotoValue(val[i], outSet);
+    }
+    return outSet;
+  }
+
+  if (typeof val === 'object') {
+    const directId = val.fileId || val.driveFileId;
+    if (typeof directId === 'string' && /^[a-zA-Z0-9_-]{3,128}$/.test(directId.trim())) {
+      outSet.add(directId.trim());
+    }
+    const candidateKeys = ['url', 'downloadUrl', 'src', 'photo', 'Photo', 'photos', 'Photos', 'photosJSON', 'PhotosJSON'];
+    for (let k = 0; k < candidateKeys.length; k++) {
+      const key = candidateKeys[k];
+      if (val[key] !== undefined) {
+        extractDriveFileIdsFromPhotoValue(val[key], outSet);
+      }
+    }
+  }
+  return outSet;
+}
+
+function isAppOwnedDevicePhotoFile(file, appFolderIds) {
+  if (!file) return false;
+  try {
+    if (typeof file.getParents === 'function') {
+      const parents = file.getParents();
+      while (parents && parents.hasNext()) {
+        const parent = parents.next();
+        const parentName = typeof parent.getName === 'function' ? parent.getName() : '';
+        const parentId = typeof parent.getId === 'function' ? parent.getId() : '';
+        if (parentName === DEVICE_PHOTOS_FOLDER || (appFolderIds && parentId && appFolderIds.has(parentId))) {
+          return true;
+        }
+      }
+    }
+  } catch (pErr) {}
+
+  try {
+    if (typeof file.getDescription === 'function') {
+      const desc = String(file.getDescription() || '').trim();
+      if (desc) {
+        try {
+          const meta = JSON.parse(desc);
+          if (meta && (meta.app === 'microERP' || meta.folder === DEVICE_PHOTOS_FOLDER)) {
+            return true;
+          }
+        } catch (jsonErr) {
+          if (desc.indexOf(DEVICE_PHOTOS_FOLDER) !== -1) return true;
+        }
+      }
+    }
+  } catch (dErr) {}
+
+  return false;
+}
+
+function cleanupReceiptDrivePhotos(receiptRowObj, actorUser) {
+  const cleanedIds = [];
+  if (!receiptRowObj || typeof DriveApp === 'undefined') return cleanedIds;
+
+  const candidateIds = new Set();
+  const photoFields = ['Photo', 'photo', 'Photos', 'photos', 'PhotosJSON', 'photosJSON'];
+  for (let i = 0; i < photoFields.length; i++) {
+    if (receiptRowObj[photoFields[i]] !== undefined) {
+      extractDriveFileIdsFromPhotoValue(receiptRowObj[photoFields[i]], candidateIds);
+    }
+  }
+
+  const devicesVal = receiptRowObj.Devices !== undefined ? receiptRowObj.Devices : receiptRowObj.devices;
+  if (devicesVal !== undefined && devicesVal !== '') {
+    let parsedDevices = devicesVal;
+    if (typeof devicesVal === 'string') {
+      try {
+        parsedDevices = JSON.parse(devicesVal);
+      } catch (e) {
+        parsedDevices = null;
+      }
+    }
+    if (Array.isArray(parsedDevices)) {
+      for (let d = 0; d < parsedDevices.length; d++) {
+        const dev = parsedDevices[d];
+        if (!dev || typeof dev !== 'object') continue;
+        extractDriveFileIdsFromPhotoValue(dev.photos !== undefined ? dev.photos : (dev.Photos !== undefined ? dev.Photos : (dev.photo || dev.PhotosJSON)), candidateIds);
+      }
+    } else if (typeof devicesVal === 'string') {
+      extractDriveFileIdsFromPhotoValue(devicesVal, candidateIds);
+    }
+  }
+
+  if (candidateIds.size === 0) return cleanedIds;
+
+  const appFolderIds = new Set();
+  try {
+    if (typeof DriveApp.getFoldersByName === 'function') {
+      const folders = DriveApp.getFoldersByName(DEVICE_PHOTOS_FOLDER);
+      while (folders && folders.hasNext()) {
+        const f = folders.next();
+        if (f && typeof f.getId === 'function') appFolderIds.add(f.getId());
+      }
+    }
+  } catch (folderErr) {}
+
+  candidateIds.forEach(function (fileId) {
+    try {
+      const file = DriveApp.getFileById(fileId);
+      if (!isAppOwnedDevicePhotoFile(file, appFolderIds)) return;
+
+      if (typeof file.setSharing === 'function' && DriveApp.Access && DriveApp.Permission) {
+        file.setSharing(DriveApp.Access.PRIVATE, DriveApp.Permission.NONE);
+      }
+      if (typeof file.setTrashed === 'function') {
+        file.setTrashed(true);
+      }
+      cleanedIds.push(fileId);
+    } catch (fileErr) {
+      console.warn('cleanupReceiptDrivePhotos warning for ' + fileId + ' (' + (actorUser || '') + '):', fileErr);
+    }
+  });
+
+  return cleanedIds;
+}
+
+/* ============================================================
    U5: Idempotency Verification & Auto-Pruning Engine
    ============================================================ */
 
@@ -3077,7 +4311,7 @@ function recordIdempotencySuccess(key, action, user, details) {
   if (!key) return;
   const cleanKey = String(key).trim();
   if (!cleanKey) return;
-  const cacheKey = 'idemp_' + cleanKey;
+  const cacheKey = 'idem_' + cleanKey.slice(0, 50);
 
   try {
     const cache = CacheService.getScriptCache();

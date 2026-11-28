@@ -80,7 +80,7 @@ async function init(){
   }
 
   // Always trigger sequential receipts reconciliation to guarantee latest receipts (e.g. 98-105+) are present
-  if (navigator.onLine && typeof syncMissingReceiptsFromCloud === 'function') {
+  if (state.user && navigator.onLine && typeof syncMissingReceiptsFromCloud === 'function') {
     syncMissingReceiptsFromCloud().then(added => {
       if (added > 0) {
         recoverAndSyncAllCustomerPhones(false, true);
@@ -100,7 +100,7 @@ async function init(){
       if(pendingItems.length > 0){
         await syncOfflineQueue();
       }
-      if(typeof syncMissingReceiptsFromCloud === 'function'){
+      if(state.user && navigator.onLine && typeof syncMissingReceiptsFromCloud === 'function'){
         syncMissingReceiptsFromCloud().catch(()=>{});
       }
       // Pull fresh data from cloud
@@ -737,10 +737,10 @@ function renderExecutiveCommandCenter(app){
         </button>
         <div class="hub-brand" id="hubrandHome">
           <div class="hub-brand-logo">
-            ${logoUrl ? `<img src="${logoUrl}" style="width:100%;height:100%;object-fit:contain;border-radius:var(--radius-sm);">` : getSvgIcon('logo', 20)}
+            ${logoUrl ? `<img src="${escapeHtml(logoUrl)}" style="width:100%;height:100%;object-fit:contain;border-radius:var(--radius-sm);">` : getSvgIcon('logo', 20)}
           </div>
           <div>
-            <div style="line-height:1.2;font-weight:800;">${state.settings.shopName || 'MicroTech ERP'}</div>
+            <div style="line-height:1.2;font-weight:800;">${escapeHtml(state.settings.shopName || 'MicroTech ERP')}</div>
             <div style="font-size:10.5px;font-weight:600;color:var(--ink-secondary);letter-spacing:0.5px;">نظام إدارة المؤسسة الموحد</div>
           </div>
         </div>
@@ -769,8 +769,8 @@ function renderExecutiveCommandCenter(app){
           <div class="hub-icon-circle" id="hubhemeBtn" title="تبديل المظهر">
             ${state.theme === 'dark' ? getSvgIcon('sun', 16) : getSvgIcon('moon', 16)}
           </div>
-          <div class="hub-user-avatar" id="hubserBtn" title="${state.user.name} (${state.user.role === 'admin' ? 'مدير' : 'موظف'})">
-            ${(state.user.name || 'U').slice(0, 2).toUpperCase()}
+          <div class="hub-user-avatar" id="hubserBtn" title="${escapeHtml(state.user.name)} (${state.user.role === 'admin' ? 'مدير' : 'موظف'})">
+            ${escapeHtml((state.user.name || 'U').slice(0, 2).toUpperCase())}
           </div>
           <div class="hub-icon-circle" id="hubLogoutBtn" title="تسجيل الخروج" style="color:#ef4444;">
             ${getSvgIcon('logout', 16)}
@@ -806,7 +806,7 @@ function renderExecutiveCommandCenter(app){
           <!-- Greeting Hero Row -->
           <div class="hub-hero">
             <div>
-              <h1 class="hub-hero-title">مرحباً بعودتك، ${state.user.name}</h1>
+              <h1 class="hub-hero-title">مرحباً بعودتك، ${escapeHtml(state.user.name)}</h1>
             </div>
             <div class="hub-hero-controls">
               <div class="hub-date-badge">
@@ -1011,7 +1011,7 @@ function renderExecutiveCommandCenter(app){
                   </div>
                 </div>
                 <div class="hub-avatar-group" title="فريق العمل">
-                  <div class="hub-mini-avatar" style="background:var(--primary);">${(state.user.name||'U').slice(0,2).toUpperCase()}</div>
+                  <div class="hub-mini-avatar" style="background:var(--primary);">${escapeHtml((state.user.name||'U').slice(0,2).toUpperCase())}</div>
                   <div class="hub-mini-avatar" style="background:#0284c7;">مح</div>
                   <div class="hub-mini-avatar" style="background:#8b5cf6;">سع</div>
                   <div class="hub-mini-avatar" style="background:#64748b;font-size:10px;">+${(state.users||[]).length}</div>
@@ -1057,29 +1057,29 @@ function renderExecutiveCommandCenter(app){
                             ${op.icon}
                           </div>
                           <div>
-                            <div style="font-weight:700;color:var(--ink);font-size:13px;">${op.title}</div>
-                            <div style="font-size:11px;color:var(--ink-secondary);margin-top:1px;">${op.sub}</div>
+                            <div style="font-weight:700;color:var(--ink);font-size:13px;">${escapeHtml(op.title)}</div>
+                            <div style="font-size:11px;color:var(--ink-secondary);margin-top:1px;">${escapeHtml(op.sub)}</div>
                           </div>
                         </div>
                       </td>
                       <td>
                         <span style="display:inline-block;padding:3px 8px;border-radius:var(--radius-xs);font-size:11px;font-weight:700;background:rgba(5,150,105,0.08);color:${op.sectionColor};">
-                          ${op.section}
+                          ${escapeHtml(op.section)}
                         </span>
                       </td>
                       <td style="color:var(--ink-secondary);font-size:12px;font-weight:600;">
-                        ${op.date}
+                        ${escapeHtml(op.date)}
                       </td>
                       <td>
-                        <span class="${op.statusClass}">
-                          ${op.status}
+                        <span class="${escapeHtml(op.statusClass)}">
+                          ${escapeHtml(op.status)}
                         </span>
                       </td>
                       <td style="text-align:left;font-family:var(--font-mono);font-weight:800;font-size:13px;color:${op.amount < 0 ? 'var(--red-text)' : 'var(--green-text)'};">
                         ${op.amount > 0 ? '+' : ''}${op.amount.toLocaleString()} ج.م
                       </td>
                       <td style="text-align:center;">
-                        <button class="btn btn-ghost btn-sm hub-op-view-btn" data-optype="${op.type}" data-opidx="${idx}" style="padding:4px 10px;border-radius:var(--radius-sm);font-size:11.5px;font-weight:700;display:inline-flex;align-items:center;gap:4px;">
+                        <button class="btn btn-ghost btn-sm hub-op-view-btn" data-optype="${escapeHtml(op.type)}" data-opidx="${idx}" style="padding:4px 10px;border-radius:var(--radius-sm);font-size:11.5px;font-weight:700;display:inline-flex;align-items:center;gap:4px;">
                           <span>عرض</span>
                           ${getSvgIcon('eye', 12)}
                         </button>
@@ -1346,11 +1346,11 @@ function brandHtml(subtitle){
   const logoUrl = state.settings.logoUrl;
   return `<div class="brand">
     <div class="brand-logo-wrap">
-      ${logoUrl ? `<img src="${logoUrl}" style="width:100%;height:100%;object-fit:contain;border-radius:var(--radius-sm);">` : getSvgIcon('logo', 20)}
+      ${logoUrl ? `<img src="${escapeHtml(logoUrl)}" style="width:100%;height:100%;object-fit:contain;border-radius:var(--radius-sm);">` : getSvgIcon('logo', 20)}
     </div>
     <div class="brand-text" style="flex:1;min-width:0;">
-      <h1 style="font-size:1.05rem;font-weight:800;color:var(--ink);margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${state.settings.shopName || 'ميكروERP'}</h1>
-      <span style="font-size:0.75rem;font-weight:600;color:var(--ink-secondary);">${subtitle || 'مركز الصيانة المعتمد'}</span>
+      <h1 style="font-size:1.05rem;font-weight:800;color:var(--ink);margin:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(state.settings.shopName || 'ميكروERP')}</h1>
+      <span style="font-size:0.75rem;font-weight:600;color:var(--ink-secondary);">${escapeHtml(subtitle || 'مركز الصيانة المعتمد')}</span>
     </div>
     <button type="button" class="sidebar-collapse-btn" id="sidebarCollapseBtn" title="طي القائمة الجانبية (Ctrl+B)">
       ${getSvgIcon('arrowRight', 14)}
@@ -1369,9 +1369,9 @@ function sectionSwitcherHtml(){
 function sidebarFootHtml(){
   return `<div class="sidebar-foot">
     <div class="user-card">
-      <div class="user-avatar">${(state.user.name||'U')[0]}</div>
+      <div class="user-avatar">${escapeHtml((state.user.name||'U')[0])}</div>
       <div class="user-info">
-        <div class="user-name">${state.user.name}</div>
+        <div class="user-name">${escapeHtml(state.user.name)}</div>
         <div class="role-badge">${state.user.role === 'admin' ? 'مدير عام' : 'مستخدم'}</div>
       </div>
     </div>
@@ -1488,7 +1488,30 @@ function logout(){
     sessionStorage.removeItem('microerp_session');
     localStorage.removeItem('microerp_session_token');
     sessionStorage.removeItem('microerp_session_token');
+    localStorage.removeItem('microerp_auth_vault');
+    sessionStorage.removeItem('microtech_gemini_api_key');
+    localStorage.removeItem('microtech_gemini_api_key');
+    const cacheKeys = new Set(
+      Object.keys(localStorage).filter(k => k.startsWith('microerp_cache_'))
+    );
+    if (typeof localStorage.length === 'number' && typeof localStorage.key === 'function') {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith('microerp_cache_')) cacheKeys.add(k);
+      }
+    }
+    cacheKeys.forEach(k => localStorage.removeItem(k));
   }catch(e){}
+  if (typeof clearApiMemoryCaches === 'function') {
+    clearApiMemoryCaches();
+  }
+  state.settings = {};
+  state.receipts = [];
+  state.customers = [];
+  state.invoices = [];
+  state.sales = [];
+  state.auditLogs = [];
+  state.users = [];
   state.user = null;
   state.sessionToken = null;
   state.currentSection = null;
@@ -1903,7 +1926,7 @@ function renderMaintenanceAnalytics(main){
             const pct = Math.round((count/r.length)*100);
             return `<div style="margin-bottom:12px;">
               <div style="display:flex;justify-content:space-between;font-size:12.5px;font-weight:700;margin-bottom:4px;">
-                <span>${cat}</span><span class="mono">${count} جهاز (${pct}%)</span>
+                <span>${escapeHtml(cat)}</span><span class="mono">${count} جهاز (${pct}%)</span>
               </div>
               <div style="background:var(--paper3);border-radius:4px;height:8px;overflow:hidden;">
                 <div style="background:var(--primary);width:${pct}%;height:100%;border-radius:4px;"></div>
@@ -1922,7 +1945,7 @@ function renderMaintenanceAnalytics(main){
               ${Object.entries(techCounts).map(([tech,stat])=>{
                 const rate = stat.total ? Math.round((stat.done/stat.total)*100) : 0;
                 return `<tr>
-                  <td><b>${tech}</b></td>
+                  <td><b>${escapeHtml(tech)}</b></td>
                   <td class="mono">${stat.total}</td>
                   <td class="mono font-bold" style="color:var(--green);">${stat.done}</td>
                   <td class="mono">${rate}%</td>

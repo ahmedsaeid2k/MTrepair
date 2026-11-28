@@ -376,6 +376,77 @@ window.viewCustomerReceiptsInArchive = function(custName){
   renderMain();
 };
 
+function findElementsByDataset(selector, datasetKey, expectedVal){
+  const target = String(expectedVal == null ? '' : expectedVal);
+  return Array.from(document.querySelectorAll(selector)).filter(el => el.dataset[datasetKey] === target);
+}
+
+function bindUnifiedSelectionBarActions(bar){
+  if(!bar) return;
+  bar.onclick = (e) => {
+    const btn = e.target && e.target.closest && e.target.closest('[data-bar-action]');
+    if(!btn) return;
+    const act = btn.dataset.barAction;
+    const d = btn.dataset;
+    const handlers = {
+      'quo-detail': () => openQuotationDetailModalById(d.quoId || ''),
+      'quo-print': () => openQuotationPrintDirect(d.quoId || ''),
+      'quo-agreement': () => openQuotationAgreementPrintDirect(d.quoId || ''),
+      'quo-invoice': () => convertQuotationToInvoiceDirect(d.quoId || ''),
+      'quo-wa': () => openQuotationWhatsappDirect(d.quoId || ''),
+      'sup-pay': () => openPaySupplierDirect(d.supName || ''),
+      'sup-statement': () => openSupplierStatementDirect(d.supName || ''),
+      'sup-history': () => openSupplierHistoryDirect(d.supName || ''),
+      'sup-wa': () => openSupplierWhatsappDirect(d.supPhone || '', d.supName || ''),
+      'pur-barcode': () => openInvoiceBarcodePrintModal('purchase', d.purchaseId || ''),
+      'inv-print': () => openInvoicePrintDirect(d.invId || '', d.docType || 'invoice'),
+      'inv-barcode': () => openInvoiceBarcodeDirect(d.invId || ''),
+      'inv-modal': () => openInvoiceModalDirect(d.invId || ''),
+      'inv-wa': () => openInvoiceWhatsappDirect(d.invId || ''),
+      'inv-del': () => deleteInvoiceDirect(d.invId || ''),
+      'sale-receipt': () => openPosReceiptDirect(d.saleId || ''),
+      'sale-invoice': () => convertSaleToInvoiceDirect(d.saleId || ''),
+      'sale-return': () => openPosReturnDirect(d.saleId || ''),
+      'sale-wa': () => openSaleWhatsappDirect(d.saleId || ''),
+      'invitem-edit': () => openInventoryItemModalDirect(d.itemId || '', d.isClone === 'true'),
+      'invitem-transfer': () => openWarehouseTransferModalDirect(d.itemId || ''),
+      'invitem-sticker': () => printInventoryStickerDirect(d.itemId || ''),
+      'invitem-del': () => deleteInventoryItemDirect(d.itemId || ''),
+      'multi-receipts-invoice': () => convertMultipleReceiptsToInvoice(state.selectedReceiptIds),
+      'deselect-and-render-archive': () => {
+        deselectCurrentSelection();
+        if(typeof renderArchive === 'function') renderArchive();
+      },
+      'rcpt-sheet': () => openReceiptActionSheet(d.receiptId || '', d.receiptNum || ''),
+      'rcpt-status': () => openQuickStatusModalDirect(d.receiptId || '', d.receiptNum || ''),
+      'rcpt-deliver': () => openDeliverDeviceModalDirect(d.receiptId || '', d.receiptNum || ''),
+      'rcpt-cost': () => openCostEstimateModalDirect(d.receiptId || '', d.receiptNum || ''),
+      'rcpt-wa': () => openWhatsappDirect(d.receiptId || '', d.receiptNum || ''),
+      'rcpt-print': () => openReceiptPrintDirect(d.receiptId || '', d.receiptNum || '', 'receipt'),
+      'rcpt-sticker': () => openStickerPrintDirect(d.receiptId || '', d.receiptNum || '', e),
+      'rcpt-detail': () => openReceiptDetailModal(d.receiptId || '', d.receiptNum || ''),
+      'rcpt-reintake': () => openReIntakeModalDirect(d.receiptId || '', d.receiptNum || ''),
+      'rcpt-invoice': () => convertReceiptToInvoiceDirect(d.receiptId || '', d.receiptNum || ''),
+      'rcpt-delete': () => deleteReceiptDirect(d.receiptId || '', d.receiptNum || ''),
+      'cust-sheet': () => openCustomerActionSheet(d.custName || '', d.custPhone || '', d.custTitle || '', d.custEmail || ''),
+      'cust-statement': () => openCustomerStatementModal(d.custName || '', d.custPhone || ''),
+      'cust-edit': () => openEditCustomerModal({
+        title: d.custTitle || '',
+        name: d.custName || '',
+        phone: d.custPhone || '',
+        email: d.custEmail || ''
+      }),
+      'cust-new-receipt': () => startNewReceiptForCustomer(d.custName || '', d.custPhone || '', d.custTitle || ''),
+      'cust-new-invoice': () => startNewInvoiceForCustomer(d.custName || '', d.custPhone || '', d.custTitle || ''),
+      'cust-archive': () => viewCustomerReceiptsInArchive(d.custName || ''),
+      'cust-consolidated-invoice': () => openCustomerConsolidatedInvoiceModal(d.custName || ''),
+      'cust-add-phone': () => openQuickAddPhoneModal(d.custName || '', d.custTitle || ''),
+      'deselect': () => deselectCurrentSelection()
+    };
+    if(handlers[act]) handlers[act]();
+  };
+}
+
 window.renderUnifiedSelectionBar = function(){
   const topSlot = document.getElementById('unifiedSelectionTopSlot');
   if(!topSlot){
@@ -392,6 +463,7 @@ window.renderUnifiedSelectionBar = function(){
   } else if(bar.parentElement !== topSlot){
     topSlot.appendChild(bar);
   }
+  bindUnifiedSelectionBarActions(bar);
 
   const isQuoSection = (state.currentSection === 'cameras' && state.camTab === 'quotes') || (state.currentSection === 'quotations');
   const isSupSection = (state.currentSection === 'inventory' && state.invHubTab === 'suppliers') || (state.tab === 'suppliers');
@@ -433,24 +505,24 @@ window.renderUnifiedSelectionBar = function(){
         </div>
 
         <div class="unified-bar-actions">
-          <button class="unified-bar-btn btn-primary" onclick="openQuotationDetailModalById('${q.ID}')" title="عرض التفاصيل وتسجيل دفعات">
+          <button class="unified-bar-btn btn-primary" data-bar-action="quo-detail" data-quo-id="${escapeHtml(String(q.ID || ''))}" title="عرض التفاصيل وتسجيل دفعات">
             ${getSvgIcon("eye", 13)} استعراض ودفعات
           </button>
-          <button class="unified-bar-btn btn-ghost" style="background:var(--paper2);border:1px solid var(--line);" onclick="openQuotationPrintDirect('${q.ID}')" title="طباعة عرض السعر الرسمي">
+          <button class="unified-bar-btn btn-ghost" style="background:var(--paper2);border:1px solid var(--line);" data-bar-action="quo-print" data-quo-id="${escapeHtml(String(q.ID || ''))}" title="طباعة عرض السعر الرسمي">
             ${getSvgIcon("printer", 13)} طباعة العرض
           </button>
-          <button class="unified-bar-btn btn-ghost" style="color:var(--green-text);border:1px solid var(--green);" onclick="openQuotationAgreementPrintDirect('${q.ID}')" title="طباعة عقد الشروط والاتفاق">
+          <button class="unified-bar-btn btn-ghost" style="color:var(--green-text);border:1px solid var(--green);" data-bar-action="quo-agreement" data-quo-id="${escapeHtml(String(q.ID || ''))}" title="طباعة عقد الشروط والاتفاق">
             ${getSvgIcon("fileText", 13)} طباعة العقد
           </button>
-          <button class="unified-bar-btn btn-ghost" style="color:var(--purple);border:1px solid #c4b5fd;background:#f5f3ff;" onclick="convertQuotationToInvoiceDirect('${q.ID}')" title="تحويل وإصدار فاتورة رسمية">
+          <button class="unified-bar-btn btn-ghost" style="color:var(--purple);border:1px solid #c4b5fd;background:#f5f3ff;" data-bar-action="quo-invoice" data-quo-id="${escapeHtml(String(q.ID || ''))}" title="تحويل وإصدار فاتورة رسمية">
             ${getSvgIcon("invoices", 13)} تحويل لفاتورة
           </button>
           ${q.ClientPhone ? `
-            <button class="unified-bar-btn btn-whatsapp" onclick="openQuotationWhatsappDirect('${q.ID}')" title="مشاركة عرض السعر عبر واتساب">
+            <button class="unified-bar-btn btn-whatsapp" data-bar-action="quo-wa" data-quo-id="${escapeHtml(String(q.ID || ''))}" title="مشاركة عرض السعر عبر واتساب">
               ${WA_ICON} واتساب
             </button>
           ` : ''}
-          <button class="unified-bar-btn-close" onclick="deselectCurrentSelection()" title="إلغاء التحديد">
+          <button class="unified-bar-btn-close" data-bar-action="deselect" title="إلغاء التحديد">
             &times;
           </button>
         </div>
@@ -482,23 +554,23 @@ window.renderUnifiedSelectionBar = function(){
       </div>
 
       <div class="unified-bar-actions">
-        <button class="unified-bar-btn btn-green" onclick="openPaySupplierDirect('${escapeHtml(sName)}')" title="تسجيل سند صرف وسداد دفعة للمورد">
+        <button class="unified-bar-btn btn-green" data-bar-action="sup-pay" data-sup-name="${escapeHtml(sName)}" title="تسجيل سند صرف وسداد دفعة للمورد">
           ${getSvgIcon("creditCard", 13)} سداد دفعة (سند صرف)
         </button>
-        <button class="unified-bar-btn" style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;font-weight:700;" onclick="openSupplierStatementDirect('${escapeHtml(sName)}')" title="كشف حساب تفصيلي للمورد">
+        <button class="unified-bar-btn" style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;font-weight:700;" data-bar-action="sup-statement" data-sup-name="${escapeHtml(sName)}" title="كشف حساب تفصيلي للمورد">
           ${getSvgIcon("chart", 13)} كشف حساب تفصيلي
         </button>
         ${pCount ? `
-          <button class="unified-bar-btn btn-ghost" style="background:var(--paper2);border:1px solid var(--line);" onclick="openSupplierHistoryDirect('${escapeHtml(sName)}')" title="عرض سجل سندات الصرف">
+          <button class="unified-bar-btn btn-ghost" style="background:var(--paper2);border:1px solid var(--line);" data-bar-action="sup-history" data-sup-name="${escapeHtml(sName)}" title="عرض سجل سندات الصرف">
             ${getSvgIcon("fileText", 13)} سجل السندات (${pCount})
           </button>
         ` : ''}
         ${sPhone ? `
-          <button class="unified-bar-btn btn-whatsapp" onclick="openSupplierWhatsappDirect('${escapeHtml(sPhone)}', '${escapeHtml(sName)}')" title="مراسلة المورد عبر واتساب">
+          <button class="unified-bar-btn btn-whatsapp" data-bar-action="sup-wa" data-sup-phone="${escapeHtml(sPhone)}" data-sup-name="${escapeHtml(sName)}" title="مراسلة المورد عبر واتساب">
             ${WA_ICON} واتساب
           </button>
         ` : ''}
-        <button class="unified-bar-btn-close" onclick="deselectCurrentSelection()" title="إلغاء التحديد">
+        <button class="unified-bar-btn-close" data-bar-action="deselect" title="إلغاء التحديد">
           &times;
         </button>
       </div>
@@ -536,13 +608,13 @@ window.renderUnifiedSelectionBar = function(){
         </div>
 
         <div class="unified-bar-actions">
-          <button class="unified-bar-btn btn-amber" onclick="openInvoiceBarcodePrintModal('purchase', '${escapeHtml(String(p.ID || ''))}')" title="طباعة ملصقات الباركود لأصناف هذه الفاتورة">
+          <button class="unified-bar-btn btn-amber" data-bar-action="pur-barcode" data-purchase-id="${escapeHtml(String(p.ID || ''))}" title="طباعة ملصقات الباركود لأصناف هذه الفاتورة">
             ${getSvgIcon("tag", 13)} طباعة الباركود
           </button>
-          <button class="unified-bar-btn btn-green" onclick="openPaySupplierDirect('${escapeHtml(p.Supplier || '')}')" title="تسجيل سند صرف للمورد">
+          <button class="unified-bar-btn btn-green" data-bar-action="sup-pay" data-sup-name="${escapeHtml(p.Supplier || '')}" title="تسجيل سند صرف للمورد">
             ${getSvgIcon("creditCard", 13)} سداد للمورد
           </button>
-          <button class="unified-bar-btn-close" onclick="deselectCurrentSelection()" title="إلغاء التحديد">
+          <button class="unified-bar-btn-close" data-bar-action="deselect" title="إلغاء التحديد">
             &times;
           </button>
         </div>
@@ -585,25 +657,25 @@ window.renderUnifiedSelectionBar = function(){
         </div>
 
         <div class="unified-bar-actions">
-          <button class="unified-bar-btn btn-primary" onclick="openInvoicePrintDirect('${inv.ID}', 'invoice')" title="طباعة فاتورة ضريبية رسمية A4/A5">
+          <button class="unified-bar-btn btn-primary" data-bar-action="inv-print" data-inv-id="${escapeHtml(String(inv.ID || ''))}" data-doc-type="invoice" title="طباعة فاتورة ضريبية رسمية A4/A5">
             ${getSvgIcon("printer", 13)} طباعة فاتورة
           </button>
-          <button class="unified-bar-btn btn-ghost" style="background:var(--paper2);border:1px solid var(--line);" onclick="openInvoicePrintDirect('${inv.ID}', 'quote')" title="طباعة بيان سعر وعرض أسعار رسمي">
+          <button class="unified-bar-btn btn-ghost" style="background:var(--paper2);border:1px solid var(--line);" data-bar-action="inv-print" data-inv-id="${escapeHtml(String(inv.ID || ''))}" data-doc-type="quote" title="طباعة بيان سعر وعرض أسعار رسمي">
             ${getSvgIcon("fileText", 13)} بيان أسعار
           </button>
-          <button class="unified-bar-btn btn-amber" onclick="openInvoiceBarcodeDirect('${inv.ID}')" title="طباعة ملصقات باركود لكافة أصناف الفاتورة">
+          <button class="unified-bar-btn btn-amber" data-bar-action="inv-barcode" data-inv-id="${escapeHtml(String(inv.ID || ''))}" title="طباعة ملصقات باركود لكافة أصناف الفاتورة">
             ${getSvgIcon("tag", 13)} باركود الأصناف
           </button>
-          <button class="unified-bar-btn btn-ghost" style="background:var(--paper2);border:1px solid var(--line);" onclick="openInvoiceModalDirect('${inv.ID}')" title="عرض تفاصيل الفاتورة أو التعديل">
+          <button class="unified-bar-btn btn-ghost" style="background:var(--paper2);border:1px solid var(--line);" data-bar-action="inv-modal" data-inv-id="${escapeHtml(String(inv.ID || ''))}" title="عرض تفاصيل الفاتورة أو التعديل">
             ${getSvgIcon("edit", 13)} تفاصيل وتعديل
           </button>
-          <button class="unified-bar-btn btn-whatsapp" onclick="openInvoiceWhatsappDirect('${inv.ID}')" title="إرسال الفاتورة عبر واتساب للعميل">
+          <button class="unified-bar-btn btn-whatsapp" data-bar-action="inv-wa" data-inv-id="${escapeHtml(String(inv.ID || ''))}" title="إرسال الفاتورة عبر واتساب للعميل">
             ${WA_ICON} واتساب
           </button>
-          <button class="unified-bar-btn btn-red" onclick="deleteInvoiceDirect('${inv.ID}')" title="${(state.user && state.user.role === 'admin') ? 'حذف الفاتورة' : 'طلب تصريح حذف'}">
+          <button class="unified-bar-btn btn-red" data-bar-action="inv-del" data-inv-id="${escapeHtml(String(inv.ID || ''))}" title="${(state.user && state.user.role === 'admin') ? 'حذف الفاتورة' : 'طلب تصريح حذف'}">
             ${(state.user && state.user.role === 'admin') ? 'حذف' : 'طلب حذف'}
           </button>
-          <button class="unified-bar-btn-close" onclick="deselectCurrentSelection()" title="إلغاء التحديد">
+          <button class="unified-bar-btn-close" data-bar-action="deselect" title="إلغاء التحديد">
             &times;
           </button>
         </div>
@@ -637,27 +709,27 @@ window.renderUnifiedSelectionBar = function(){
         </div>
 
         <div class="unified-bar-actions">
-          <button class="unified-bar-btn btn-green" onclick="openPosReceiptDirect('${s.ID}')" title="طباعة إيصال بيع كاشير سريع">
+          <button class="unified-bar-btn btn-green" data-bar-action="sale-receipt" data-sale-id="${escapeHtml(String(s.ID || ''))}" title="طباعة إيصال بيع كاشير سريع">
             ${getSvgIcon("printer", 13)} طباعة إيصال
           </button>
-          <button class="unified-bar-btn btn-blue" onclick="convertSaleToInvoiceDirect('${s.ID}')" title="تحويل وإصدار فاتورة ضريبية رسمية">
+          <button class="unified-bar-btn btn-blue" data-bar-action="sale-invoice" data-sale-id="${escapeHtml(String(s.ID || ''))}" title="تحويل وإصدار فاتورة ضريبية رسمية">
             ${getSvgIcon("invoices", 13)} فاتورة ضريبية
           </button>
           ${!s.IsReturned ? `
-            <button class="unified-bar-btn btn-amber" onclick="openPosReturnDirect('${s.ID}')" title="استرجاع الفاتورة (خلال 14 يوم)">
+            <button class="unified-bar-btn btn-amber" data-bar-action="sale-return" data-sale-id="${escapeHtml(String(s.ID || ''))}" title="استرجاع الفاتورة (خلال 14 يوم)">
               ↩️ إرجاع مبيعات
             </button>
           ` : `
-            <button class="unified-bar-btn btn-purple" onclick="openPosReturnDirect('${s.ID}')" title="طباعة إشعار وسند الارتجاع">
+            <button class="unified-bar-btn btn-purple" data-bar-action="sale-return" data-sale-id="${escapeHtml(String(s.ID || ''))}" title="طباعة إشعار وسند الارتجاع">
               ${getSvgIcon("refresh", 13)} إذن ارتجاع
             </button>
           `}
           ${s.CustomerPhone ? `
-            <button class="unified-bar-btn btn-whatsapp" onclick="openSaleWhatsappDirect('${s.ID}')" title="مشاركة الفاتورة عبر واتساب">
+            <button class="unified-bar-btn btn-whatsapp" data-bar-action="sale-wa" data-sale-id="${escapeHtml(String(s.ID || ''))}" title="مشاركة الفاتورة عبر واتساب">
               ${WA_ICON} واتساب
             </button>
           ` : ''}
-          <button class="unified-bar-btn-close" onclick="deselectCurrentSelection()" title="إلغاء التحديد">
+          <button class="unified-bar-btn-close" data-bar-action="deselect" title="إلغاء التحديد">
             &times;
           </button>
         </div>
@@ -696,22 +768,22 @@ window.renderUnifiedSelectionBar = function(){
         </div>
 
         <div class="unified-bar-actions">
-          <button class="unified-bar-btn btn-primary" onclick="openInventoryItemModalDirect('${item.ID}', false)" title="تعديل بيانات وسعر وموقع الصنف">
+          <button class="unified-bar-btn btn-primary" data-bar-action="invitem-edit" data-item-id="${escapeHtml(String(item.ID || ''))}" data-is-clone="false" title="تعديل بيانات وسعر وموقع الصنف">
             ${getSvgIcon("edit", 13)} تعديل الصنف
           </button>
-          <button class="unified-bar-btn btn-ghost" style="background:var(--paper2);border:1px solid var(--line);" onclick="openWarehouseTransferModalDirect('${item.ID}')" title="تحويل رصيد لمخزن أو فرع آخر">
+          <button class="unified-bar-btn btn-ghost" style="background:var(--paper2);border:1px solid var(--line);" data-bar-action="invitem-transfer" data-item-id="${escapeHtml(String(item.ID || ''))}" title="تحويل رصيد لمخزن أو فرع آخر">
             ${getSvgIcon("refresh", 13)} تحويل لمخزن
           </button>
-          <button class="unified-bar-btn btn-amber" onclick="printInventoryStickerDirect('${item.ID}')" title="طباعة ملصق الباركود الحراري">
+          <button class="unified-bar-btn btn-amber" data-bar-action="invitem-sticker" data-item-id="${escapeHtml(String(item.ID || ''))}" title="طباعة ملصق الباركود الحراري">
             ${getSvgIcon("tag", 13)} طباعة ملصق
           </button>
-          <button class="unified-bar-btn btn-ghost" style="background:#f0fdf4;color:#15803d;border:1px solid #bbf7d0;" onclick="openInventoryItemModalDirect('${item.ID}', true)" title="تكرار الصنف كنسخة جديدة">
+          <button class="unified-bar-btn btn-ghost" style="background:#f0fdf4;color:#15803d;border:1px solid #bbf7d0;" data-bar-action="invitem-edit" data-item-id="${escapeHtml(String(item.ID || ''))}" data-is-clone="true" title="تكرار الصنف كنسخة جديدة">
             ${getSvgIcon("copy", 13)} نسخ وتكرار
           </button>
-          <button class="unified-bar-btn btn-red" onclick="deleteInventoryItemDirect('${item.ID}')" title="${(state.user && state.user.role==='admin') ? 'حذف الصنف' : 'طلب تصريح حذف'}">
+          <button class="unified-bar-btn btn-red" data-bar-action="invitem-del" data-item-id="${escapeHtml(String(item.ID || ''))}" title="${(state.user && state.user.role==='admin') ? 'حذف الصنف' : 'طلب تصريح حذف'}">
             ${(state.user && state.user.role==='admin') ? 'حذف' : 'طلب حذف'}
           </button>
-          <button class="unified-bar-btn-close" onclick="deselectCurrentSelection()" title="إلغاء التحديد">
+          <button class="unified-bar-btn-close" data-bar-action="deselect" title="إلغاء التحديد">
             &times;
           </button>
         </div>
@@ -762,13 +834,13 @@ window.renderUnifiedSelectionBar = function(){
       </div>
 
       <div class="unified-bar-actions">
-        <button class="unified-bar-btn btn-primary" style="background:linear-gradient(135deg, #4f46e5, #4338ca);color:#fff;font-weight:800;box-shadow:0 2px 6px rgba(79,70,229,0.3);" onclick="convertMultipleReceiptsToInvoice(state.selectedReceiptIds)" title="إنشاء فاتورة ضريبية مجمعة تجمع كافة الأجهزة والصيانات للإيصالات المحددة">
+        <button class="unified-bar-btn btn-primary" style="background:linear-gradient(135deg, #4f46e5, #4338ca);color:#fff;font-weight:800;box-shadow:0 2px 6px rgba(79,70,229,0.3);" data-bar-action="multi-receipts-invoice" title="إنشاء فاتورة ضريبية مجمعة تجمع كافة الأجهزة والصيانات للإيصالات المحددة">
           ${getSvgIcon("invoices", 13)} إصدار فاتورة مجمعة (${count})
         </button>
-        <button class="unified-bar-btn btn-ghost" style="background:var(--paper2);border:1px solid var(--line);" onclick="deselectCurrentSelection(); if(typeof renderArchive==='function') renderArchive();" title="إلغاء التحديد">
+        <button class="unified-bar-btn btn-ghost" style="background:var(--paper2);border:1px solid var(--line);" data-bar-action="deselect-and-render-archive" title="إلغاء التحديد">
           إلغاء التحديد
         </button>
-        <button class="unified-bar-btn-close" onclick="deselectCurrentSelection(); if(typeof renderArchive==='function') renderArchive();" title="إلغاء التحديد" aria-label="إلغاء التحديد">
+        <button class="unified-bar-btn-close" data-bar-action="deselect-and-render-archive" title="إلغاء التحديد" aria-label="إلغاء التحديد">
           &times;
         </button>
       </div>
@@ -806,42 +878,42 @@ window.renderUnifiedSelectionBar = function(){
         </div>
 
         <div class="unified-bar-actions">
-          <button class="unified-bar-btn btn-primary" onclick="openReceiptActionSheet('${safeTargetId}', '${rNum}')" title="فتح لوحة إجراءات وخيارات الإيصال الموحدة">
+          <button class="unified-bar-btn btn-primary" data-bar-action="rcpt-sheet" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}" title="فتح لوحة إجراءات وخيارات الإيصال الموحدة">
             ${getSvgIcon('settings', 13)} خيارات الإيصال
           </button>
-          <button class="unified-bar-btn btn-status-quick" style="background:var(--green-bg);color:var(--green-text);border-color:rgba(5,150,105,0.25);" onclick="openQuickStatusModalDirect('${safeTargetId}', '${rNum}')" title="تغيير سريع لحالة الجهاز">
+          <button class="unified-bar-btn btn-status-quick" style="background:var(--green-bg);color:var(--green-text);border-color:rgba(5,150,105,0.25);" data-bar-action="rcpt-status" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}" title="تغيير سريع لحالة الجهاز">
             ${getSvgIcon('maintenance', 13)} الحالة
           </button>
           ${(Array.isArray(r.devices) && r.devices.length > 1) ? `
-            <button class="unified-bar-btn" style="background:#e0f2fe;color:#0369a1;border-color:rgba(14,165,233,0.35);font-weight:700;" onclick="openDeliverDeviceModalDirect('${safeTargetId}', '${rNum}')" title="تسليم جهاز من أجهزة هذا الإيصال">
+            <button class="unified-bar-btn" style="background:#e0f2fe;color:#0369a1;border-color:rgba(14,165,233,0.35);font-weight:700;" data-bar-action="rcpt-deliver" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}" title="تسليم جهاز من أجهزة هذا الإيصال">
               ${getSvgIcon('check', 13)} تسليم جهاز
             </button>
           ` : ''}
-          <button class="unified-bar-btn" style="background:#ecfdf5;color:#047857;border-color:rgba(16,185,129,0.35);font-weight:700;" onclick="openCostEstimateModalDirect('${safeTargetId}', '${rNum}')" title="عرض ومقايسة التكلفة عبر واتساب">
+          <button class="unified-bar-btn" style="background:#ecfdf5;color:#047857;border-color:rgba(16,185,129,0.35);font-weight:700;" data-bar-action="rcpt-cost" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}" title="عرض ومقايسة التكلفة عبر واتساب">
             ${getSvgIcon('finance', 13)} عرض التكلفة
           </button>
-          <button class="unified-bar-btn btn-whatsapp" onclick="openWhatsappDirect('${safeTargetId}', '${rNum}')" title="محادثة واتساب">
+          <button class="unified-bar-btn btn-whatsapp" data-bar-action="rcpt-wa" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}" title="محادثة واتساب">
             ${WA_ICON} واتساب
           </button>
-          <button class="unified-bar-btn btn-green" onclick="openReceiptPrintDirect('${safeTargetId}', '${rNum}', 'receipt')" title="طباعة إيصال استلام A5">
+          <button class="unified-bar-btn btn-green" data-bar-action="rcpt-print" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}" title="طباعة إيصال استلام A5">
             ${getSvgIcon('invoices', 13)} طباعة A5
           </button>
-          <button class="unified-bar-btn btn-amber" onclick="openStickerPrintDirect('${safeTargetId}', '${rNum}', event)" title="طباعة ملصق الباركود">
+          <button class="unified-bar-btn btn-amber" data-bar-action="rcpt-sticker" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}" title="طباعة ملصق الباركود">
             ${getSvgIcon('barcode', 13)} ملصق
           </button>
-          <button class="unified-bar-btn btn-ghost" style="background:var(--paper2);border:1px solid var(--line);" onclick="openReceiptDetailModal('${safeTargetId}', '${rNum}')" title="تعديل وعرض تفاصيل الإيصال">
+          <button class="unified-bar-btn btn-ghost" style="background:var(--paper2);border:1px solid var(--line);" data-bar-action="rcpt-detail" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}" title="تعديل وعرض تفاصيل الإيصال">
             ${getSvgIcon('settings', 13)} تعديل
           </button>
-          <button class="unified-bar-btn btn-amber" style="background:#fef3c7;color:#b45309;" onclick="openReIntakeModalDirect('${safeTargetId}', '${rNum}')" title="صيانة راجعة أو عطل جديد">
+          <button class="unified-bar-btn btn-amber" style="background:#fef3c7;color:#b45309;" data-bar-action="rcpt-reintake" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}" title="صيانة راجعة أو عطل جديد">
             ${getSvgIcon('maintenance', 13)} صيانة راجعة
           </button>
-          <button class="unified-bar-btn btn-blue" onclick="convertReceiptToInvoiceDirect('${safeTargetId}', '${rNum}')" title="تحويل لفاتورة ضريبية">
+          <button class="unified-bar-btn btn-blue" data-bar-action="rcpt-invoice" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}" title="تحويل لفاتورة ضريبية">
             ${getSvgIcon('invoices', 13)} فاتورة
           </button>
-          <button class="unified-bar-btn btn-red" onclick="deleteReceiptDirect('${safeTargetId}', '${rNum}')" title="${(state.user && state.user.role === 'admin') ? 'حذف الإيصال' : 'طلب تصريح حذف'}">
+          <button class="unified-bar-btn btn-red" data-bar-action="rcpt-delete" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}" title="${(state.user && state.user.role === 'admin') ? 'حذف الإيصال' : 'طلب تصريح حذف'}">
             ${(state.user && state.user.role === 'admin') ? `${getSvgIcon('alert', 13)} حذف` : `${getSvgIcon('lock', 13)} طلب حذف`}
           </button>
-          <button class="unified-bar-btn-close" onclick="deselectCurrentSelection()" title="إلغاء التحديد">
+          <button class="unified-bar-btn-close" data-bar-action="deselect" title="إلغاء التحديد">
             &times;
           </button>
         </div>
@@ -879,28 +951,28 @@ window.renderUnifiedSelectionBar = function(){
       </div>
 
       <div class="unified-bar-actions">
-        <button class="unified-bar-btn btn-primary" onclick="openCustomerActionSheet('${escapeJsString(custName)}', '${escapeJsString(cPhone)}', '${escapeJsString(cTitle)}', '${escapeJsString(cEmail)}');" title="فتح لوحة إجراءات وخيارات العميل الموحدة">
+        <button class="unified-bar-btn btn-primary" data-bar-action="cust-sheet" data-cust-name="${escapeHtml(custName)}" data-cust-phone="${escapeHtml(cPhone)}" data-cust-title="${escapeHtml(cTitle)}" data-cust-email="${escapeHtml(cEmail)}" title="فتح لوحة إجراءات وخيارات العميل الموحدة">
           خيارات العميل
         </button>
-        <button class="unified-bar-btn" style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;font-weight:700;" onclick="openCustomerStatementModal('${escapeJsString(custName)}', '${escapeJsString(cPhone)}');" title="كشف حساب تفصيلي للعميل والمبيعات والتحصيلات">
+        <button class="unified-bar-btn" style="background:#eff6ff;color:#1d4ed8;border:1px solid #bfdbfe;font-weight:700;" data-bar-action="cust-statement" data-cust-name="${escapeHtml(custName)}" data-cust-phone="${escapeHtml(cPhone)}" title="كشف حساب تفصيلي للعميل والمبيعات والتحصيلات">
           ${getSvgIcon("chart", 13)} كشف حساب
         </button>
-        <button class="unified-bar-btn btn-ghost" style="background:var(--paper2);border:1px solid var(--line);" onclick="openEditCustomerModal({ title: '${escapeJsString(cTitle)}', name: '${escapeJsString(custName)}', phone: '${escapeJsString(cPhone)}', email: '${escapeJsString(cEmail)}' });" title="تعديل بيانات العميل">
+        <button class="unified-bar-btn btn-ghost" style="background:var(--paper2);border:1px solid var(--line);" data-bar-action="cust-edit" data-cust-title="${escapeHtml(cTitle)}" data-cust-name="${escapeHtml(custName)}" data-cust-phone="${escapeHtml(cPhone)}" data-cust-email="${escapeHtml(cEmail)}" title="تعديل بيانات العميل">
           ${getSvgIcon("edit", 13)} تعديل
         </button>
-        <button class="unified-bar-btn btn-blue" onclick="startNewReceiptForCustomer('${escapeJsString(custName)}', '${escapeJsString(cPhone)}', '${escapeJsString(cTitle)}');" title="إنشاء إيصال صيانة جديد لهذا العميل">
+        <button class="unified-bar-btn btn-blue" data-bar-action="cust-new-receipt" data-cust-name="${escapeHtml(custName)}" data-cust-phone="${escapeHtml(cPhone)}" data-cust-title="${escapeHtml(cTitle)}" title="إنشاء إيصال صيانة جديد لهذا العميل">
           ${getSvgIcon("plus", 13)} إيصال صيانة
         </button>
-        <button class="unified-bar-btn btn-ghost" style="background:#faf5ff;color:#7c3aed;border:1px solid #ddd6fe;" onclick="startNewInvoiceForCustomer('${escapeJsString(custName)}', '${escapeJsString(cPhone)}', '${escapeJsString(cTitle)}');" title="إنشاء فاتورة جديدة">
+        <button class="unified-bar-btn btn-ghost" style="background:#faf5ff;color:#7c3aed;border:1px solid #ddd6fe;" data-bar-action="cust-new-invoice" data-cust-name="${escapeHtml(custName)}" data-cust-phone="${escapeHtml(cPhone)}" data-cust-title="${escapeHtml(cTitle)}" title="إنشاء فاتورة جديدة">
           ${getSvgIcon("invoices", 13)} فاتورة
         </button>
         ${clientReceipts.length > 0 ? `
-          <button class="unified-bar-btn btn-ghost" style="color:var(--primary);font-weight:800;border:1px solid var(--line);" onclick="viewCustomerReceiptsInArchive('${escapeJsString(custName)}');" title="استعراض أجهزة العميل بالأرشيف">
+          <button class="unified-bar-btn btn-ghost" style="color:var(--primary);font-weight:800;border:1px solid var(--line);" data-bar-action="cust-archive" data-cust-name="${escapeHtml(custName)}" title="استعراض أجهزة العميل بالأرشيف">
             ${getSvgIcon("folder", 13)} الأجهزة (${clientReceipts.length})
           </button>
         ` : ''}
         ${clientReceipts.length > 1 ? `
-          <button class="unified-bar-btn btn-ghost" style="background:#ede9fe;color:#6d28d9;border:1px solid #c4b5fd;font-weight:800;" onclick="openCustomerConsolidatedInvoiceModal('${escapeJsString(custName)}');" title="إصدار فاتورة مجمعة لكافة أجهزة هذا العميل">
+          <button class="unified-bar-btn btn-ghost" style="background:#ede9fe;color:#6d28d9;border:1px solid #c4b5fd;font-weight:800;" data-bar-action="cust-consolidated-invoice" data-cust-name="${escapeHtml(custName)}" title="إصدار فاتورة مجمعة لكافة أجهزة هذا العميل">
             ${getSvgIcon("fileText", 13)} فاتورة مجمعة
           </button>
         ` : ''}
@@ -908,15 +980,15 @@ window.renderUnifiedSelectionBar = function(){
           <a href="https://wa.me/${normalizePhoneForWa(cPhone)}" target="_blank" class="unified-bar-btn btn-whatsapp" style="text-decoration:none;" title="محادثة واتساب">
             ${WA_ICON} واتساب
           </a>
-          <a href="tel:${cPhone}" class="unified-bar-btn btn-ghost" style="text-decoration:none;border:1px solid var(--line);" title="اتصال هاتفي">
+          <a href="tel:${escapeHtml(cPhone)}" class="unified-bar-btn btn-ghost" style="text-decoration:none;border:1px solid var(--line);" title="اتصال هاتفي">
             ${getSvgIcon("phone", 13)} اتصال
           </a>
         ` : `
-          <button class="unified-bar-btn btn-amber" onclick="openQuickAddPhoneModal('${escapeHtml(custName)}', '');" title="إضافة رقم هاتف للعميل">
+          <button class="unified-bar-btn btn-amber" data-bar-action="cust-add-phone" data-cust-name="${escapeHtml(custName)}" data-cust-title="" title="إضافة رقم هاتف للعميل">
             إضافة هاتف
           </button>
         `}
-        <button class="unified-bar-btn-close" onclick="deselectCurrentSelection()" title="إلغاء التحديد">
+        <button class="unified-bar-btn-close" data-bar-action="deselect" title="إلغاء التحديد">
           &times;
         </button>
       </div>
@@ -1119,7 +1191,7 @@ window.selectReceipt = function(receiptId, receiptNum){
   document.querySelectorAll('.selected-card').forEach(el => el.classList.remove('selected-card'));
   document.querySelectorAll('.selected-badge-indicator').forEach(el => el.remove());
 
-  const matchingRows = document.querySelectorAll(`tr[data-receipt-id="${safeTargetId}"]`);
+  const matchingRows = findElementsByDataset('tr[data-receipt-id]', 'receiptId', safeTargetId);
   matchingRows.forEach(el => {
     el.classList.add('selected-row');
     const cb = el.querySelector('.receipt-select-cb');
@@ -1134,7 +1206,7 @@ window.selectReceipt = function(receiptId, receiptNum){
     }
   });
 
-  const matchingCards = document.querySelectorAll(`.smart-receipt-card[data-receipt-id="${safeTargetId}"]`);
+  const matchingCards = findElementsByDataset('.smart-receipt-card[data-receipt-id]', 'receiptId', safeTargetId);
   matchingCards.forEach(el => {
     el.classList.add('selected-card');
     const cb = el.querySelector('.receipt-select-cb');
@@ -1169,16 +1241,14 @@ window.toggleReceiptMultiSelection = function(receiptId, isChecked, evt){
   }
 
   // Update DOM highlights
-  const row = document.querySelector(`tr[data-receipt-id="${sId}"]`);
-  if(row){
+  findElementsByDataset('tr[data-receipt-id]', 'receiptId', sId).forEach(row => {
     if(isChecked) row.classList.add('selected-row');
     else row.classList.remove('selected-row');
-  }
-  const card = document.querySelector(`.smart-receipt-card[data-receipt-id="${sId}"]`);
-  if(card){
+  });
+  findElementsByDataset('.smart-receipt-card[data-receipt-id]', 'receiptId', sId).forEach(card => {
     if(isChecked) card.classList.add('selected-card');
     else card.classList.remove('selected-card');
-  }
+  });
 
   const allCb = document.getElementById('receiptSelectAllCb');
   if(allCb){
@@ -1200,15 +1270,15 @@ window.toggleSelectAllReceipts = function(isChecked){
   visibleCbs.forEach(cb => {
     cb.checked = isChecked;
     const sId = String(cb.value);
-    const row = document.querySelector(`tr[data-receipt-id="${sId}"]`);
-    const card = document.querySelector(`.smart-receipt-card[data-receipt-id="${sId}"]`);
+    const rows = findElementsByDataset('tr[data-receipt-id]', 'receiptId', sId);
+    const cards = findElementsByDataset('.smart-receipt-card[data-receipt-id]', 'receiptId', sId);
     if(isChecked){
       if(!state.selectedReceiptIds.includes(sId)) state.selectedReceiptIds.push(sId);
-      if(row) row.classList.add('selected-row');
-      if(card) card.classList.add('selected-card');
+      rows.forEach(row => row.classList.add('selected-row'));
+      cards.forEach(card => card.classList.add('selected-card'));
     } else {
-      if(row) row.classList.remove('selected-row');
-      if(card) card.classList.remove('selected-card');
+      rows.forEach(row => row.classList.remove('selected-row'));
+      cards.forEach(card => card.classList.remove('selected-card'));
     }
   });
 
@@ -1280,7 +1350,7 @@ window.selectInventoryItem = function(itemId){
   document.querySelectorAll('.selected-row').forEach(el => el.classList.remove('selected-row'));
   document.querySelectorAll('.selected-badge-indicator').forEach(el => el.remove());
 
-  const matchingRows = document.querySelectorAll(`tr[data-inv-id="${itemId}"]`);
+  const matchingRows = findElementsByDataset('tr[data-inv-id]', 'invId', itemId);
   matchingRows.forEach(el => {
     el.classList.add('selected-row');
     const firstCell = el.querySelector('td:first-child > div');
@@ -1328,7 +1398,7 @@ window.selectInvoice = function(invId){
   document.querySelectorAll('.selected-row').forEach(el => el.classList.remove('selected-row'));
   document.querySelectorAll('.selected-badge-indicator').forEach(el => el.remove());
 
-  const matchingRows = document.querySelectorAll(`tr[data-inv-id="${inv.ID}"]`);
+  const matchingRows = findElementsByDataset('tr[data-inv-id]', 'invId', inv.ID);
   matchingRows.forEach(el => {
     el.classList.add('selected-row');
     const firstCell = el.querySelector('td:first-child > div');
@@ -1430,7 +1500,7 @@ window.selectSale = function(saleId){
   document.querySelectorAll('.selected-row').forEach(el => el.classList.remove('selected-row'));
   document.querySelectorAll('.selected-badge-indicator').forEach(el => el.remove());
 
-  const matchingRows = document.querySelectorAll(`tr[data-sale-id="${s.ID}"]`);
+  const matchingRows = findElementsByDataset('tr[data-sale-id]', 'saleId', s.ID);
   matchingRows.forEach(el => {
     el.classList.add('selected-row');
     const firstCell = el.querySelector('td:first-child > div');
@@ -1532,7 +1602,7 @@ window.selectQuotation = function(qId){
   document.querySelectorAll('.selected-row').forEach(el => el.classList.remove('selected-row'));
   document.querySelectorAll('.selected-badge-indicator').forEach(el => el.remove());
 
-  const matchingRows = document.querySelectorAll(`tr[data-quo-id="${q.ID}"]`);
+  const matchingRows = findElementsByDataset('tr[data-quo-id]', 'quoId', q.ID);
   matchingRows.forEach(el => {
     el.classList.add('selected-row');
     const firstCell = el.querySelector('td:first-child > div');
@@ -1606,7 +1676,7 @@ window.selectSupplier = function(supName){
   document.querySelectorAll('.selected-row').forEach(el => el.classList.remove('selected-row'));
   document.querySelectorAll('.selected-badge-indicator').forEach(el => el.remove());
 
-  const matchingRows = document.querySelectorAll(`tr[data-sup-name="${escapeHtml(supName)}"]`);
+  const matchingRows = findElementsByDataset('tr[data-sup-name]', 'supName', supName);
   matchingRows.forEach(el => {
     el.classList.add('selected-row');
     const firstCell = el.querySelector('td:first-child > div');
@@ -1681,7 +1751,7 @@ window.selectPurchase = function(purId){
   document.querySelectorAll('.selected-row').forEach(el => el.classList.remove('selected-row'));
   document.querySelectorAll('.selected-badge-indicator').forEach(el => el.remove());
 
-  const matchingRows = document.querySelectorAll(`tr[data-purchase-id="${p.ID}"]`);
+  const matchingRows = findElementsByDataset('tr[data-purchase-id]', 'purchaseId', p.ID);
   matchingRows.forEach(el => {
     el.classList.add('selected-row');
     const firstCell = el.querySelector('td:first-child > div');
@@ -1785,7 +1855,7 @@ window.openReceiptActionSheet = function(receiptId, receiptNum){
             <span class="status-badge ${st.cls}" style="font-size:10.5px;">${escapeHtml(r.status)}</span>
           </div>
         </div>
-        <button class="btn btn-ghost btn-sm" onclick="document.getElementById('receiptActionSheetModal').remove()" style="font-size:14px;border-radius:50%;width:32px;height:32px;padding:0;display:flex;align-items:center;justify-content:center;">&times;</button>
+        <button class="btn btn-ghost btn-sm" data-sheet-action="close" style="font-size:14px;border-radius:50%;width:32px;height:32px;padding:0;display:flex;align-items:center;justify-content:center;">&times;</button>
       </div>
 
       <!-- Financial Mini-Summary -->
@@ -1807,29 +1877,29 @@ window.openReceiptActionSheet = function(receiptId, receiptNum){
       <!-- Actions Grid -->
       <div class="action-sheet-section-title">إجراءات وخدمات الصيانة</div>
       <div class="action-sheet-grid">
-        <div class="action-sheet-card-btn" style="border-color:rgba(124,58,237,0.35);background:rgba(124,58,237,0.04);" onclick="document.getElementById('receiptActionSheetModal').remove(); openAiDiagnosisModalDirect('${safeTargetId}', '${rNum}');">
+        <div class="action-sheet-card-btn" style="border-color:rgba(124,58,237,0.35);background:rgba(124,58,237,0.04);" data-sheet-action="ai-diagnosis" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}">
           <div class="act-icon" style="color:#7c3aed;">${getSvgIcon('chart', 20)}</div>
           <div class="act-label" style="color:#6d28d9;">تشخيص العطل (AI)</div>
           <div class="act-desc">تحليل ذكي ومساعد الفني</div>
         </div>
-        <div class="action-sheet-card-btn" onclick="document.getElementById('receiptActionSheetModal').remove(); openQuickStatusModalDirect('${safeTargetId}', '${rNum}');">
+        <div class="action-sheet-card-btn" data-sheet-action="quick-status" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}">
           <div class="act-icon">${getSvgIcon('refresh', 20)}</div>
           <div class="act-label">تغيير الحالة</div>
           <div class="act-desc">تحديث فوري لموقف الجهاز</div>
         </div>
         ${(Array.isArray(r.devices) && r.devices.length > 1) ? `
-          <div class="action-sheet-card-btn" style="border-color:rgba(14,165,233,0.35);background:rgba(14,165,233,0.06);" onclick="document.getElementById('receiptActionSheetModal').remove(); openDeliverDeviceModalDirect('${safeTargetId}', '${rNum}');">
+          <div class="action-sheet-card-btn" style="border-color:rgba(14,165,233,0.35);background:rgba(14,165,233,0.06);" data-sheet-action="deliver-device" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}">
             <div class="act-icon" style="color:#0284c7;">${getSvgIcon('check', 20)}</div>
             <div class="act-label" style="color:#0369a1;">تسليم جهاز محدد</div>
             <div class="act-desc">تسليم أحد أجهزة الإيصال للعميل</div>
           </div>
         ` : ''}
-        <div class="action-sheet-card-btn" onclick="document.getElementById('receiptActionSheetModal').remove(); openReceiptDetailModal('${safeTargetId}', '${rNum}');">
+        <div class="action-sheet-card-btn" data-sheet-action="receipt-detail" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}">
           <div class="act-icon">${getSvgIcon('edit', 20)}</div>
           <div class="act-label">تعديل الإيصال</div>
           <div class="act-desc">تعديل الأعطال والمبالغ</div>
         </div>
-        <div class="action-sheet-card-btn" onclick="document.getElementById('receiptActionSheetModal').remove(); openReIntakeModalDirect('${safeTargetId}', '${rNum}');">
+        <div class="action-sheet-card-btn" data-sheet-action="re-intake" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}">
           <div class="act-icon">${getSvgIcon('tool', 20)}</div>
           <div class="act-label">صيانة راجعة</div>
           <div class="act-desc">إعادة إدخال نفس الجهاز</div>
@@ -1838,22 +1908,22 @@ window.openReceiptActionSheet = function(receiptId, receiptNum){
 
       <div class="action-sheet-section-title">الطباعة والمستندات الرسمية</div>
       <div class="action-sheet-grid">
-        <div class="action-sheet-card-btn" onclick="document.getElementById('receiptActionSheetModal').remove(); openReceiptPrintDirect('${safeTargetId}', '${rNum}', 'receipt');">
+        <div class="action-sheet-card-btn" data-sheet-action="receipt-print" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}">
           <div class="act-icon">${getSvgIcon('printer', 20)}</div>
           <div class="act-label">طباعة A5</div>
           <div class="act-desc">إيصال استلام رسمي</div>
         </div>
-        <div class="action-sheet-card-btn" onclick="document.getElementById('receiptActionSheetModal').remove(); openStickerPrintDirect('${safeTargetId}', '${rNum}', event);">
+        <div class="action-sheet-card-btn" data-sheet-action="sticker-print" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}">
           <div class="act-icon">${getSvgIcon('tag', 20)}</div>
           <div class="act-label">ملصق الباركود</div>
           <div class="act-desc">طباعة لاصق للجهاز فوراً</div>
         </div>
-        <div class="action-sheet-card-btn" onclick="document.getElementById('receiptActionSheetModal').remove(); openStickerOptionsDirect('${safeTargetId}', '${rNum}');">
+        <div class="action-sheet-card-btn" data-sheet-action="sticker-options" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}">
           <div class="act-icon">${getSvgIcon('settings', 20)}</div>
           <div class="act-label">مقاس وضبط الملصق</div>
           <div class="act-desc">تغيير مقاس الرول (40×20 / 50×25)</div>
         </div>
-        <div class="action-sheet-card-btn" onclick="document.getElementById('receiptActionSheetModal').remove(); convertReceiptToInvoiceDirect('${safeTargetId}', '${rNum}');">
+        <div class="action-sheet-card-btn" data-sheet-action="convert-invoice" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}">
           <div class="act-icon">${getSvgIcon('invoices', 20)}</div>
           <div class="act-label">تحويل لفاتورة</div>
           <div class="act-desc">فاتورة ضريبية رسمية</div>
@@ -1862,35 +1932,35 @@ window.openReceiptActionSheet = function(receiptId, receiptNum){
 
       <div class="action-sheet-section-title">التواصل والعمليات</div>
       <div class="action-sheet-grid">
-        <div class="action-sheet-card-btn" style="border-color:rgba(16,185,129,0.35);background:rgba(16,185,129,0.04);" onclick="document.getElementById('receiptActionSheetModal').remove(); openCostEstimateModalDirect('${safeTargetId}', '${rNum}');">
+        <div class="action-sheet-card-btn" style="border-color:rgba(16,185,129,0.35);background:rgba(16,185,129,0.04);" data-sheet-action="cost-estimate" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}">
           <div class="act-icon" style="color:#059669;">${getSvgIcon('wallet', 20)}</div>
           <div class="act-label" style="color:#047857;">عرض ومقايسة التكلفة</div>
           <div class="act-desc">موافقة/رفض ورسوم الفحص</div>
         </div>
-        <div class="action-sheet-card-btn" onclick="document.getElementById('receiptActionSheetModal').remove(); openWhatsappDirect('${safeTargetId}', '${rNum}');">
+        <div class="action-sheet-card-btn" data-sheet-action="whatsapp" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}">
           <div class="act-icon" style="color:#22c55e;">${getSvgIcon('message', 20)}</div>
           <div class="act-label">محادثة واتساب</div>
           <div class="act-desc">إرسال التحديث للعميل</div>
         </div>
         ${cPhone && cPhone !== '0000000000' ? `
-          <a href="tel:${cPhone}" class="action-sheet-card-btn" style="text-decoration:none;" onclick="document.getElementById('receiptActionSheetModal').remove();">
+          <a href="tel:${escapeHtml(cPhone)}" class="action-sheet-card-btn" style="text-decoration:none;" data-sheet-action="close-only">
             <div class="act-icon" style="color:var(--blue);">${getSvgIcon('phone', 20)}</div>
             <div class="act-label">اتصال بالعميل</div>
             <div class="act-desc mono">${escapeHtml(cPhone)}</div>
           </a>
         ` : `
-          <div class="action-sheet-card-btn" onclick="document.getElementById('receiptActionSheetModal').remove(); openQuickAddPhoneModal('${escapeHtml(cName)}', '${escapeHtml(cTitle)}', '${safeTargetId}', '${rNum}');">
+          <div class="action-sheet-card-btn" data-sheet-action="quick-add-phone" data-cust-name="${escapeHtml(cName)}" data-cust-title="${escapeHtml(cTitle)}" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}">
             <div class="act-icon" style="color:var(--amber);">${getSvgIcon('alert', 20)}</div>
             <div class="act-label">تسجيل هاتف</div>
             <div class="act-desc">إضافة رقم للعميل</div>
           </div>
         `}
-        <div class="action-sheet-card-btn" style="border-color:rgba(239,68,68,0.35);background:rgba(239,68,68,0.04);" onclick="document.getElementById('receiptActionSheetModal').remove(); openReceiptRefundModalDirect('${safeTargetId}', '${rNum}');">
+        <div class="action-sheet-card-btn" style="border-color:rgba(239,68,68,0.35);background:rgba(239,68,68,0.04);" data-sheet-action="refund" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}">
           <div class="act-icon" style="color:var(--red);">${getSvgIcon('arrowLeft', 20)}</div>
           <div class="act-label" style="color:var(--red);">استرداد نقدي (مردودات)</div>
           <div class="act-desc">رد عربون أو مبالغ للعميل</div>
         </div>
-        <div class="action-sheet-card-btn" style="border-color:rgba(239,68,68,0.3);background:rgba(239,68,68,0.03);" onclick="document.getElementById('receiptActionSheetModal').remove(); deleteReceiptDirect('${safeTargetId}', '${rNum}');">
+        <div class="action-sheet-card-btn" style="border-color:rgba(239,68,68,0.3);background:rgba(239,68,68,0.03);" data-sheet-action="delete" data-receipt-id="${escapeHtml(safeTargetId)}" data-receipt-num="${escapeHtml(rNum)}">
           <div class="act-icon" style="color:var(--red);">${getSvgIcon('trash', 20)}</div>
           <div class="act-label" style="color:var(--red);">${(state.user && state.user.role === 'admin') ? 'حذف الإيصال' : 'طلب حذف'}</div>
           <div class="act-desc">${(state.user && state.user.role === 'admin') ? 'حذف نهائي' : 'طلب تصريح إداري'}</div>
@@ -1898,10 +1968,36 @@ window.openReceiptActionSheet = function(receiptId, receiptNum){
       </div>
 
       <div style="display:flex;justify-content:flex-end;margin-top:14px;border-top:1px solid var(--line);padding-top:12px;">
-        <button class="btn btn-ghost" onclick="document.getElementById('receiptActionSheetModal').remove()">إغلاق</button>
+        <button class="btn btn-ghost" data-sheet-action="close">إغلاق</button>
       </div>
     </div>
   `;
+  overlay.onclick = (e) => {
+    const actEl = e.target && e.target.closest && e.target.closest('[data-sheet-action]');
+    if(!actEl) return;
+    const act = actEl.dataset.sheetAction;
+    const d = actEl.dataset;
+    overlay.remove();
+    const handlers = {
+      'close': () => {},
+      'close-only': () => {},
+      'ai-diagnosis': () => openAiDiagnosisModalDirect(d.receiptId || '', d.receiptNum || ''),
+      'quick-status': () => openQuickStatusModalDirect(d.receiptId || '', d.receiptNum || ''),
+      'deliver-device': () => openDeliverDeviceModalDirect(d.receiptId || '', d.receiptNum || ''),
+      'receipt-detail': () => openReceiptDetailModal(d.receiptId || '', d.receiptNum || ''),
+      're-intake': () => openReIntakeModalDirect(d.receiptId || '', d.receiptNum || ''),
+      'receipt-print': () => openReceiptPrintDirect(d.receiptId || '', d.receiptNum || '', 'receipt'),
+      'sticker-print': () => openStickerPrintDirect(d.receiptId || '', d.receiptNum || '', e),
+      'sticker-options': () => openStickerOptionsDirect(d.receiptId || '', d.receiptNum || ''),
+      'convert-invoice': () => convertReceiptToInvoiceDirect(d.receiptId || '', d.receiptNum || ''),
+      'cost-estimate': () => openCostEstimateModalDirect(d.receiptId || '', d.receiptNum || ''),
+      'whatsapp': () => openWhatsappDirect(d.receiptId || '', d.receiptNum || ''),
+      'quick-add-phone': () => openQuickAddPhoneModal(d.custName || '', d.custTitle || '', d.receiptId || '', d.receiptNum || ''),
+      'refund': () => openReceiptRefundModalDirect(d.receiptId || '', d.receiptNum || ''),
+      'delete': () => deleteReceiptDirect(d.receiptId || '', d.receiptNum || '')
+    };
+    if(handlers[act]) handlers[act]();
+  };
   document.body.appendChild(overlay);
 };
 
@@ -1967,33 +2063,33 @@ window.openCustomerActionSheet = function(custName, custPhone, custTitle, custEm
             <span class="badge badge-blue">${clientReceipts.length} جهاز مسجل</span>
           </div>
         </div>
-        <button class="btn btn-ghost btn-sm" onclick="document.getElementById('customerActionSheetModal').remove()" style="font-size:14px;border-radius:50%;width:32px;height:32px;padding:0;display:flex;align-items:center;justify-content:center;">&times;</button>
+        <button class="btn btn-ghost btn-sm" data-cust-sheet-action="close" style="font-size:14px;border-radius:50%;width:32px;height:32px;padding:0;display:flex;align-items:center;justify-content:center;">&times;</button>
       </div>
 
       <div class="action-sheet-section-title">العمليات والمعاملات المباشرة</div>
       <div class="action-sheet-grid">
-        <div class="action-sheet-card-btn" onclick="document.getElementById('customerActionSheetModal').remove(); startNewReceiptForCustomer('${escapeHtml(custName)}', '${escapeHtml(custPhone||'')}', '${escapeHtml(custTitle||'')}');">
+        <div class="action-sheet-card-btn" data-cust-sheet-action="new-receipt" data-cust-name="${escapeHtml(custName)}" data-cust-phone="${escapeHtml(custPhone||'')}" data-cust-title="${escapeHtml(custTitle||'')}">
           <div class="act-icon">${getSvgIcon('plus', 20)}</div>
           <div class="act-label">إيصال صيانة جديد</div>
           <div class="act-desc">استلام جهاز للعميل</div>
         </div>
-        <div class="action-sheet-card-btn" onclick="document.getElementById('customerActionSheetModal').remove(); startNewInvoiceForCustomer('${escapeHtml(custName)}', '${escapeHtml(custPhone||'')}', '${escapeHtml(custTitle||'')}');">
+        <div class="action-sheet-card-btn" data-cust-sheet-action="new-invoice" data-cust-name="${escapeHtml(custName)}" data-cust-phone="${escapeHtml(custPhone||'')}" data-cust-title="${escapeHtml(custTitle||'')}">
           <div class="act-icon">${getSvgIcon('invoices', 20)}</div>
           <div class="act-label">فاتورة جديدة</div>
           <div class="act-desc">إصدار فاتورة بيع/خدمة</div>
         </div>
-        <div class="action-sheet-card-btn" style="background:#eff6ff;border-color:#bfdbfe;" onclick="document.getElementById('customerActionSheetModal').remove(); openCustomerStatementModal('${escapeHtml(custName)}', '${escapeHtml(custPhone||'')}');">
+        <div class="action-sheet-card-btn" style="background:#eff6ff;border-color:#bfdbfe;" data-cust-sheet-action="statement" data-cust-name="${escapeHtml(custName)}" data-cust-phone="${escapeHtml(custPhone||'')}">
           <div class="act-icon" style="color:#2563eb;">${getSvgIcon('chart', 20)}</div>
           <div class="act-label">كشف حساب تفصيلي</div>
           <div class="act-desc">سجل حركات ورصيد العميل</div>
         </div>
-        <div class="action-sheet-card-btn" onclick="document.getElementById('customerActionSheetModal').remove(); openEditCustomerModal({ title: '${escapeHtml(custTitle||'')}', name: '${escapeHtml(custName)}', phone: '${escapeHtml(custPhone||'')}', email: '${escapeHtml(custEmail||'')}' });">
+        <div class="action-sheet-card-btn" data-cust-sheet-action="edit" data-cust-title="${escapeHtml(custTitle||'')}" data-cust-name="${escapeHtml(custName)}" data-cust-phone="${escapeHtml(custPhone||'')}" data-cust-email="${escapeHtml(custEmail||'')}">
           <div class="act-icon">${getSvgIcon('edit', 20)}</div>
           <div class="act-label">تعديل البيانات</div>
           <div class="act-desc">تحديث الهاتف والاسم</div>
         </div>
         ${clientReceipts.length > 1 ? `
-          <div class="action-sheet-card-btn" style="background:#f5f3ff;border-color:#ddd6fe;" onclick="document.getElementById('customerActionSheetModal').remove(); openCustomerConsolidatedInvoiceModal('${escapeHtml(custName)}');">
+          <div class="action-sheet-card-btn" style="background:#f5f3ff;border-color:#ddd6fe;" data-cust-sheet-action="consolidated-invoice" data-cust-name="${escapeHtml(custName)}">
             <div class="act-icon" style="color:#7c3aed;">${getSvgIcon('fileText', 20)}</div>
             <div class="act-label">فاتورة مجمعة (${clientReceipts.length})</div>
             <div class="act-desc">فوترة لكافة أجهزة العميل</div>
@@ -2004,25 +2100,25 @@ window.openCustomerActionSheet = function(custName, custPhone, custTitle, custEm
       <div class="action-sheet-section-title">الاتصال والتواصل والأرشيف</div>
       <div class="action-sheet-grid">
         ${custPhone && custPhone !== '0000000000' ? `
-          <a href="https://wa.me/${normalizePhoneForWa(custPhone)}" target="_blank" class="action-sheet-card-btn" style="text-decoration:none;" onclick="document.getElementById('customerActionSheetModal').remove();">
+          <a href="https://wa.me/${normalizePhoneForWa(custPhone)}" target="_blank" class="action-sheet-card-btn" style="text-decoration:none;" data-cust-sheet-action="close-only">
             <div class="act-icon" style="color:#22c55e;">${getSvgIcon('message', 20)}</div>
             <div class="act-label">واتساب</div>
             <div class="act-desc">محادثة فورية</div>
           </a>
-          <a href="tel:${custPhone}" class="action-sheet-card-btn" style="text-decoration:none;" onclick="document.getElementById('customerActionSheetModal').remove();">
+          <a href="tel:${escapeHtml(custPhone)}" class="action-sheet-card-btn" style="text-decoration:none;" data-cust-sheet-action="close-only">
             <div class="act-icon" style="color:var(--blue);">${getSvgIcon('phone', 20)}</div>
             <div class="act-label">اتصال مباشر</div>
             <div class="act-desc mono">${escapeHtml(custPhone)}</div>
           </a>
         ` : `
-          <div class="action-sheet-card-btn" onclick="document.getElementById('customerActionSheetModal').remove(); openQuickAddPhoneModal('${escapeJsString(custName)}', '${escapeJsString(custTitle||'')}');">
+          <div class="action-sheet-card-btn" data-cust-sheet-action="quick-add-phone" data-cust-name="${escapeHtml(custName)}" data-cust-title="${escapeHtml(custTitle||'')}">
             <div class="act-icon" style="color:var(--amber);">${getSvgIcon('alert', 20)}</div>
             <div class="act-label">إضافة هاتف</div>
             <div class="act-desc">تسجيل رقم للتواصل</div>
           </div>
         `}
         ${clientReceipts.length > 0 ? `
-          <div class="action-sheet-card-btn" onclick="document.getElementById('customerActionSheetModal').remove(); viewCustomerReceiptsInArchive('${escapeJsString(custName)}');">
+          <div class="action-sheet-card-btn" data-cust-sheet-action="view-archive" data-cust-name="${escapeHtml(custName)}">
             <div class="act-icon" style="color:var(--primary);">${getSvgIcon('folder', 20)}</div>
             <div class="act-label">سجل أجهزة العميل</div>
             <div class="act-desc">${clientReceipts.length} جهاز في الأرشيف</div>
@@ -2031,10 +2127,34 @@ window.openCustomerActionSheet = function(custName, custPhone, custTitle, custEm
       </div>
 
       <div style="display:flex;justify-content:flex-end;margin-top:14px;border-top:1px solid var(--line);padding-top:12px;">
-        <button class="btn btn-ghost" onclick="document.getElementById('customerActionSheetModal').remove()">إغلاق</button>
+        <button class="btn btn-ghost" data-cust-sheet-action="close">إغلاق</button>
       </div>
     </div>
   `;
+  overlay.onclick = (e) => {
+    const actEl = e.target && e.target.closest && e.target.closest('[data-cust-sheet-action]');
+    if(!actEl) return;
+    const act = actEl.dataset.custSheetAction;
+    const d = actEl.dataset;
+    overlay.remove();
+    const handlers = {
+      'close': () => {},
+      'close-only': () => {},
+      'new-receipt': () => startNewReceiptForCustomer(d.custName || '', d.custPhone || '', d.custTitle || ''),
+      'new-invoice': () => startNewInvoiceForCustomer(d.custName || '', d.custPhone || '', d.custTitle || ''),
+      'statement': () => openCustomerStatementModal(d.custName || '', d.custPhone || ''),
+      'edit': () => openEditCustomerModal({
+        title: d.custTitle || '',
+        name: d.custName || '',
+        phone: d.custPhone || '',
+        email: d.custEmail || ''
+      }),
+      'consolidated-invoice': () => openCustomerConsolidatedInvoiceModal(d.custName || ''),
+      'quick-add-phone': () => openQuickAddPhoneModal(d.custName || '', d.custTitle || ''),
+      'view-archive': () => viewCustomerReceiptsInArchive(d.custName || '')
+    };
+    if(handlers[act]) handlers[act]();
+  };
   document.body.appendChild(overlay);
 };
 

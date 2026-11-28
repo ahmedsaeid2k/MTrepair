@@ -38,7 +38,7 @@ function renderSuppliers(main){
           const pCount = (state.expenses || []).filter(ex => (ex.Category === 'سداد موردين ومشتريات' || ex.Supplier) && ex.Supplier === sName).length;
           const sBal = typeof getSupplierLiveBalance === 'function' ? getSupplierLiveBalance(sName) : 0;
           return `
-            <tr class="selectable-row ${isSelected ? 'selected-row' : ''}" data-sup-name="${escapeHtml(sName)}" onclick="handleSupplierRowClick('${escapeHtml(sName)}', event)" ondblclick="openSupplierStatementModal('${escapeHtml(sName)}')" style="cursor:pointer;">
+            <tr class="selectable-row ${isSelected ? 'selected-row' : ''}" data-sup-name="${escapeHtml(sName)}" style="cursor:pointer;">
               <td>
                 <div style="display:flex;align-items:center;gap:6px;">
                   ${isSelected ? '<span class="badge badge-primary selected-badge-indicator" style="font-size:9.5px;padding:1px 5px;">محدد</span>' : ''}
@@ -50,8 +50,8 @@ function renderSuppliers(main){
                 ${(s.Phone||s.phone) ? `
                   <div style="display:inline-flex;align-items:center;gap:6px;">
                     <span class="mono font-bold" style="font-size:12.5px;">${escapeHtml(s.Phone||s.phone)}</span>
-                    <a href="tel:${escapeHtml(s.Phone||s.phone)}" class="btn btn-ghost btn-xs" style="padding:2px 6px;" title="اتصال هاتفي" onclick="event.stopPropagation();">${getSvgIcon('phone', 13)}</a>
-                    <a href="https://wa.me/${normalizePhoneForWa(s.Phone||s.phone)}" target="_blank" class="btn btn-ghost btn-xs" style="padding:2px 6px;color:#22c55e;" title="محادثة واتساب" onclick="event.stopPropagation();">${getSvgIcon('message', 13)}</a>
+                    <a href="tel:${escapeHtml(s.Phone||s.phone)}" class="btn btn-ghost btn-xs" style="padding:2px 6px;" title="اتصال هاتفي">${getSvgIcon('phone', 13)}</a>
+                    <a href="https://wa.me/${normalizePhoneForWa(s.Phone||s.phone)}" target="_blank" class="btn btn-ghost btn-xs" style="padding:2px 6px;color:#22c55e;" title="محادثة واتساب">${getSvgIcon('message', 13)}</a>
                   </div>
                 ` : '<span style="color:var(--ink-secondary);font-size:11px;">-</span>'}
               </td>
@@ -90,6 +90,19 @@ function renderSuppliers(main){
 
   const openPaySupBtn = document.getElementById('openPaySupBtn');
   if(openPaySupBtn) openPaySupBtn.onclick = () => openPaySupplierModal();
+
+  main.querySelectorAll('tr.selectable-row[data-sup-name]').forEach(tr => {
+    tr.onclick = (e) => {
+      handleSupplierRowClick(tr.dataset.supName || '', e);
+    };
+    tr.ondblclick = () => {
+      openSupplierStatementModal(tr.dataset.supName || '');
+    };
+  });
+  main.querySelectorAll('tr.selectable-row a').forEach(a => {
+    a.onclick = (e) => e.stopPropagation();
+    a.ondblclick = (e) => e.stopPropagation();
+  });
 
   if(typeof window.renderUnifiedSelectionBar === 'function'){
     window.renderUnifiedSelectionBar();
@@ -140,9 +153,9 @@ function openPaySupplierModal(preselectedName){
         </label>
         <div class="pos-pay-grid" id="supPayGrid">
           ${getActivePaymentMethods().map(pm => `
-            <div class="pos-pay-btn ${pm.id==='cash'?'selected':''}" data-suppaymethod="${pm.id}">
+            <div class="pos-pay-btn ${pm.id==='cash'?'selected':''}" data-suppaymethod="${escapeHtml(pm.id)}">
               <span>${getSvgIcon(pm.id==='card'?'creditCard':(pm.id==='instapay'?'refresh':(pm.id==='vodafone'?'phone':'dollar')), 14)}</span>
-              <span>${pm.name}</span>
+              <span>${escapeHtml(pm.name)}</span>
             </div>
           `).join('')}
         </div>
@@ -248,7 +261,7 @@ function openPaySupplierModal(preselectedName){
       setTimeout(async () => {
         const ok = await openConfirmModal({
           title: 'طباعة سند الصرف',
-          message: `تم تسجيل سداد ${amount.toLocaleString()} ج.م للمورد (${supName}) بنجاح.<br><br>هل ترغب في طباعة سند الصرف الآن؟`,
+          message: `تم تسجيل سداد ${amount.toLocaleString()} ج.م للمورد (${escapeHtml(supName)}) بنجاح.<br><br>هل ترغب في طباعة سند الصرف الآن؟`,
           confirmText: 'طباعة الآن',
           cancelText: 'تخطي'
         });
@@ -318,7 +331,7 @@ function openExpenseVoucherPrint(exp){
       <!-- Header -->
       <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f172a;padding-bottom:8px;margin-bottom:12px;">
         <div>
-          ${state.settings.logoUrl ? `<img src="${state.settings.logoUrl}" style="max-height:36px;max-width:120px;object-fit:contain;margin-bottom:4px;"><br>` : ''}
+          ${state.settings.logoUrl ? `<img src="${typeof safeImageUrl === 'function' ? safeImageUrl(state.settings.logoUrl) : escapeHtml(state.settings.logoUrl)}" style="max-height:36px;max-width:120px;object-fit:contain;margin-bottom:4px;"><br>` : ''}
           <h2 style="margin:0;font-size:18px;font-weight:900;">${escapeHtml(shopName)}</h2>
           <div style="font-size:11px;color:#475569;">${shopPhone ? 'هاتف: ' + escapeHtml(shopPhone) : ''} ${shopAddress ? '| ' + escapeHtml(shopAddress) : ''}</div>
         </div>
@@ -326,7 +339,7 @@ function openExpenseVoucherPrint(exp){
           <div style="background:#0f172a;color:#fff;font-size:13.5px;font-weight:900;padding:4px 14px;border-radius:6px;display:inline-block;">
             سند صرف نقدية / سداد مورد
           </div>
-          <div style="font-size:11px;color:#64748b;margin-top:4px;" class="mono">رقم السند: <b>${exp.ID}</b></div>
+          <div style="font-size:11px;color:#64748b;margin-top:4px;" class="mono">رقم السند: <b>${escapeHtml(String(exp.ID || ''))}</b></div>
           <div style="font-size:10.5px;color:#64748b;">التاريخ: <b>${cleanDate(exp.Date)}</b></div>
         </div>
       </div>
@@ -505,7 +518,7 @@ function renderPurchases(main){
               const rem = Math.max(0, tot - paid);
               const isSelected = String(state.selectedPurchaseId) === String(p.ID);
               return `
-                <tr class="selectable-row ${isSelected ? 'selected-row' : ''}" data-purchase-id="${p.ID}" onclick="handlePurchaseRowClick('${p.ID}', event)" ondblclick="openInvoiceBarcodePrintModal('purchase', '${escapeHtml(String(p.ID||''))}')" style="cursor:pointer;">
+                <tr class="selectable-row ${isSelected ? 'selected-row' : ''}" data-purchase-id="${escapeHtml(String(p.ID || ''))}" style="cursor:pointer;">
                   <td>
                     <div style="display:flex;align-items:center;gap:6px;">
                       ${isSelected ? '<span class="badge badge-primary selected-badge-indicator" style="font-size:9.5px;padding:1px 5px;">محددة</span>' : ''}
@@ -537,6 +550,15 @@ function renderPurchases(main){
   if(btnBatch) btnBatch.onclick = () => openInvoiceBarcodePrintModal('purchase');
   const btnNewPur = document.getElementById('btnNewPurchaseInvoice');
   if(btnNewPur) btnNewPur.onclick = () => openNewPurchaseModal();
+
+  main.querySelectorAll('tr.selectable-row[data-purchase-id]').forEach(tr => {
+    tr.onclick = (e) => {
+      handlePurchaseRowClick(tr.dataset.purchaseId || '', e);
+    };
+    tr.ondblclick = () => {
+      openInvoiceBarcodePrintModal('purchase', tr.dataset.purchaseId || '');
+    };
+  });
 
   if(typeof window.renderUnifiedSelectionBar === 'function'){
     window.renderUnifiedSelectionBar();

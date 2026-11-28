@@ -6,8 +6,7 @@ const {
   sha256Hex,
   hashPasswordWithSalt,
   verifyLocalPassword,
-  checkEmergencyAdminBootstrap,
-  VALID_APP_SECTIONS
+  checkEmergencyAdminBootstrap
 } = FinanceEngine;
 
 describe('Authentication & Vault Security Engine', () => {
@@ -51,33 +50,24 @@ describe('Authentication & Vault Security Engine', () => {
   });
 
   describe('Emergency Admin Bootstrap', () => {
-    it('allows admin login with default password "admin"', () => {
+    it('is permanently disabled and returns null for default "admin" password', () => {
       const res = checkEmergencyAdminBootstrap('admin', 'admin');
-      expect(res).not.toBeNull();
-      expect(res.name).toBe('admin');
-      expect(res.role).toBe('admin');
-      expect(res.superuser).toBe(true);
-      expect(res.sections).toEqual(VALID_APP_SECTIONS);
+      expect(res).toBeNull();
     });
 
-    it('allows admin login with alternate default password "123456"', () => {
+    it('is permanently disabled and returns null for alternate default "123456" password', () => {
       const res = checkEmergencyAdminBootstrap('admin', '123456');
-      expect(res).not.toBeNull();
-      expect(res.role).toBe('admin');
+      expect(res).toBeNull();
     });
 
-    it('case-insensitively handles admin username with whitespace', () => {
+    it('returns null regardless of case or whitespace on admin username', () => {
       const res = checkEmergencyAdminBootstrap('  ADMIN  ', 'admin');
-      expect(res).not.toBeNull();
-      expect(res.name).toBe('admin');
+      expect(res).toBeNull();
     });
 
-    it('rejects invalid admin passwords during bootstrap', () => {
+    it('returns null for invalid passwords and non-admin usernames', () => {
       expect(checkEmergencyAdminBootstrap('admin', 'wrong')).toBeNull();
       expect(checkEmergencyAdminBootstrap('admin', '')).toBeNull();
-    });
-
-    it('does not bootstrap non-admin usernames', () => {
       expect(checkEmergencyAdminBootstrap('cashier', 'admin')).toBeNull();
       expect(checkEmergencyAdminBootstrap('user', '123456')).toBeNull();
     });

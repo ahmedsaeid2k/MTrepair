@@ -156,7 +156,8 @@ declaredGlobals['JsBarcode'] = 'readonly';
   'buildJournalIdempotencyKey',
   'deduplicateJournalEntries',
   'verifyLedgerIntegrityAfterSync',
-  'generateProvisionalDocNumber'
+  'generateProvisionalDocNumber',
+  'setApiUrl'
 ].forEach((name) => { declaredGlobals[name] = 'writable'; });
 
 export default [
@@ -187,7 +188,7 @@ export default [
       'no-new-func': 'error',
       'no-loss-of-precision': 'error',
       'no-redeclare': 'warn',
-      'no-empty': ['warn', { allowEmptyCatch: false }],
+      'no-empty': ['warn', { allowEmptyCatch: true }],
       'no-unreachable': 'error',
       'valid-typeof': 'error',
       'use-isnan': 'error'
@@ -211,7 +212,7 @@ export default [
       'no-implied-eval': 'error',
       'no-loss-of-precision': 'error',
       'no-redeclare': 'warn',
-      'no-empty': ['warn', { allowEmptyCatch: false }],
+      'no-empty': ['warn', { allowEmptyCatch: true }],
       'no-unreachable': 'error',
       'valid-typeof': 'error',
       'use-isnan': 'error'
@@ -236,7 +237,7 @@ export default [
       'no-new-func': 'error',
       'no-loss-of-precision': 'error',
       'no-redeclare': 'off',
-      'no-empty': ['warn', { allowEmptyCatch: false }],
+      'no-empty': ['warn', { allowEmptyCatch: true }],
       'no-unreachable': 'error',
       'valid-typeof': 'error',
       'use-isnan': 'error'

@@ -166,11 +166,11 @@
   async function fetchUnresolvedConflicts() {
     try {
       if (typeof SyncEngineV3 !== 'undefined' && SyncEngineV3 && typeof SyncEngineV3.listConflicts === 'function') {
-        const list = await Promise.resolve(SyncEngineV3.listConflicts('unresolved'));
+        const list = await Promise.resolve(SyncEngineV3.listConflicts('open'));
         if (Array.isArray(list)) return list.filter(c => !c.status || c.status !== 'resolved');
       }
       if (typeof IDBStore !== 'undefined' && IDBStore && typeof IDBStore.listConflicts === 'function') {
-        const list = await IDBStore.listConflicts('unresolved');
+        const list = await IDBStore.listConflicts('open');
         if (Array.isArray(list)) return list.filter(c => !c.status || c.status !== 'resolved');
       }
     } catch (err) {
@@ -766,7 +766,12 @@
           try {
             const res = await probeServerConnection(targetUrl, { checkSchema: true });
             if (!res || !res.ok) throw new Error((res && res.error) || 'فشل التحقق من الرابط عبر Handshake');
-            localStorage.setItem('microerp_api_url', targetUrl);
+            if (typeof setApiUrl === 'function') {
+              setApiUrl(targetUrl, { verified: true });
+            } else {
+              localStorage.setItem('microerp_api_url', targetUrl);
+              localStorage.setItem('microerp_api_url_verified', JSON.stringify({ url: targetUrl, verifiedAt: new Date().toISOString() }));
+            }
             if (typeof refreshApiUrl === 'function') refreshApiUrl();
             if (shopNameFromCode && state.settings && !state.settings.shopName) {
               state.settings.shopName = shopNameFromCode;

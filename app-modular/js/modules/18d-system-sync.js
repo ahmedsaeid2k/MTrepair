@@ -479,10 +479,10 @@ function renderSyncSettings(main){
     try {
       let unresolved = [];
       if (typeof SyncEngineV3 !== 'undefined' && SyncEngineV3 && typeof SyncEngineV3.listConflicts === 'function') {
-        const res = await Promise.resolve(SyncEngineV3.listConflicts('unresolved'));
+        const res = await Promise.resolve(SyncEngineV3.listConflicts('open'));
         if (Array.isArray(res)) unresolved = res.filter(c => !c.status || c.status !== 'resolved');
       } else if (typeof IDBStore !== 'undefined' && IDBStore && typeof IDBStore.listConflicts === 'function') {
-        const res = await IDBStore.listConflicts('unresolved');
+        const res = await IDBStore.listConflicts('open');
         if (Array.isArray(res)) unresolved = res.filter(c => !c.status || c.status !== 'resolved');
       }
       const valEl = document.getElementById('syncSettingsConflictsVal');
@@ -757,14 +757,23 @@ function renderSyncSettings(main){
   }
 
   async function applyVerifiedGasUrl(url, shopNameOpt) {
-    if (url === DEFAULT_API_URL || !url) {
-      localStorage.removeItem('microerp_api_url');
+    const cleanUrl = String(url || '').trim();
+    if (cleanUrl === DEFAULT_API_URL || !cleanUrl) {
+      if (typeof setApiUrl === 'function') {
+        setApiUrl('', { verified: true });
+      } else {
+        localStorage.removeItem('microerp_api_url');
+        localStorage.removeItem('microerp_api_url_verified');
+      }
+    } else if (typeof setApiUrl === 'function') {
+      setApiUrl(cleanUrl, { verified: true });
     } else {
-      localStorage.setItem('microerp_api_url', url);
+      localStorage.setItem('microerp_api_url', cleanUrl);
+      localStorage.setItem('microerp_api_url_verified', JSON.stringify({ url: cleanUrl, verifiedAt: new Date().toISOString() }));
     }
     if (typeof refreshApiUrl === 'function') refreshApiUrl();
     if (typeof IDBStore !== 'undefined' && IDBStore && typeof IDBStore.setMeta === 'function') {
-      try { await IDBStore.setMeta('api_url', url || DEFAULT_API_URL); } catch (mErr) { console.warn('[sync-v3] setMeta api_url:', mErr); }
+      try { await IDBStore.setMeta('api_url', cleanUrl || DEFAULT_API_URL); } catch (mErr) { console.warn('[sync-v3] setMeta api_url:', mErr); }
     }
     if (shopNameOpt && state.settings && !state.settings.shopName) {
       state.settings.shopName = shopNameOpt;

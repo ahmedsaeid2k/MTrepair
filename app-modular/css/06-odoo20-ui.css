@@ -1,0 +1,1746 @@
+/* ============================================================
+   microERP — Odoo 20 Enterprise Design System & Workspace UI
+   File: app-modular/css/06-odoo20-ui.css
+   ============================================================ */
+
+/* --- 1. Authentic Odoo 20 Theme Presets (Light & Dark) --- */
+[data-app-theme="odoo20"],
+[data-app-theme="odoo20-light"] {
+  --primary: #714B67;
+  --primary-hover: #5c3c54;
+  --primary-light: #f6eff4;
+  --primary-text: #5c3c54;
+  --primary-focus: rgba(113, 75, 103, 0.22);
+  --odoo-teal: #017E84;
+  --odoo-teal-bg: #e6f4f5;
+  --paper: #f6f7f9;
+  --paper2: #ffffff;
+  --paper3: #f1f3f5;
+  --line: #e5e7eb;
+  --line-strong: #d1d5db;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --card-hover-shadow: 0 4px 12px rgba(15, 23, 42, 0.07);
+}
+
+[data-app-theme="odoo20-dark"],
+[data-theme="dark"][data-app-theme="odoo20"],
+[data-theme="dark"][data-app-theme="odoo"] {
+  --primary: #a87ca0;
+  --primary-hover: #bd93b5;
+  --primary-light: rgba(168, 124, 160, 0.16);
+  --primary-text: #e2c6dd;
+  --primary-focus: rgba(168, 124, 160, 0.28);
+  --odoo-teal: #2dd4bf;
+  --odoo-teal-bg: rgba(45, 212, 191, 0.14);
+  --paper: #0d1117;
+  --paper2: #161b22;
+  --paper3: #21262d;
+  --line: rgba(240, 246, 252, 0.09);
+  --line-strong: rgba(240, 246, 252, 0.18);
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius: 8px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+}
+
+/* --- 2. De-duplicated Enterprise Chrome & Layout Discipline --- */
+body.has-unified-topbar .sidebar {
+  width: 236px;
+  background: var(--paper2);
+  border-left: 1px solid var(--line);
+}
+body.has-unified-topbar .sidebar .brand {
+  padding: 10px 14px;
+  min-height: 44px;
+  background: var(--paper3);
+  border-bottom: 1px solid var(--line);
+}
+body.has-unified-topbar .sidebar .brand-logo-wrap,
+body.has-unified-topbar .sidebar .brand-text h1 {
+  display: none;
+}
+body.has-unified-topbar .sidebar .brand-text span {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--ink);
+  margin: 0;
+}
+body.has-unified-topbar .sidebar .sidebar-foot {
+  display: none;
+}
+body.has-unified-topbar #networkSyncPill {
+  display: none;
+}
+
+/* Topbar Odoo 20 Refinements */
+.unified-topbar {
+  height: var(--topbar-h, 54px);
+  background: var(--paper2);
+  border-bottom: 1px solid var(--line-strong);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+.utb-apps-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease, transform 0.12s ease;
+  flex-shrink: 0;
+}
+.utb-apps-btn:hover {
+  background: var(--primary-light);
+  color: var(--primary);
+}
+.utb-apps-btn:active {
+  transform: scale(0.95);
+}
+.utb-search-omnibar {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  min-width: 155px;
+  max-width: 220px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  background: var(--paper3);
+  border: 1px solid var(--line-strong);
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 1;
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+.utb-search-omnibar:hover {
+  border-color: var(--primary);
+  background: var(--paper2);
+  color: var(--ink);
+  box-shadow: var(--shadow-xs);
+}
+.utb-search-omnibar .utb-search-placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.utb-search-omnibar .utb-kbd-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-right: auto;
+}
+.utb-icon-btn.active-toggle {
+  background: var(--primary-light);
+  color: var(--primary);
+  border-color: var(--primary);
+}
+@media (max-width: 1420px) {
+  .unified-topbar {
+    gap: 6px;
+    padding: 0 10px;
+  }
+  .utb-brand-sub {
+    display: none;
+  }
+  .utb-pill {
+    padding: 5px 8px;
+    font-size: 11.5px;
+    gap: 4px;
+  }
+  .unified-topbar .sync-pill span:not(.sync-dot) {
+    display: none;
+  }
+  .unified-topbar .sync-pill {
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    justify-content: center;
+  }
+}
+@media (max-width: 1200px) {
+  .utb-search-omnibar {
+    min-width: 32px;
+    width: 32px;
+    padding: 0;
+    justify-content: center;
+  }
+  .utb-search-omnibar .utb-search-placeholder,
+  .utb-search-omnibar .utb-kbd-group {
+    display: none;
+  }
+}
+@media (max-width: 768px) {
+  .unified-topbar {
+    gap: 4px;
+    padding: 0 6px;
+  }
+  .unified-topbar .utb-start,
+  .unified-topbar .utb-end {
+    gap: 4px;
+  }
+  .unified-topbar .utb-apps-btn,
+  .unified-topbar .utb-icon-btn,
+  .unified-topbar .utb-search-omnibar {
+    width: 28px;
+    height: 28px;
+    min-width: 28px;
+  }
+  .unified-topbar .utb-brand {
+    padding: 2px;
+  }
+  .unified-topbar .utb-brand-logo {
+    width: 26px;
+    height: 26px;
+  }
+  .unified-topbar .utb-nav {
+    display: none;
+  }
+  .unified-topbar .utb-brand-text,
+  .unified-topbar .utb-user-name,
+  .unified-topbar #unifiedFocusBtn,
+  .unified-topbar #unifiedCalendarBtn {
+    display: none;
+  }
+  .unified-topbar .utb-user-btn {
+    padding: 2px;
+    height: 28px;
+  }
+  .unified-topbar .utb-user-avatar {
+    width: 22px;
+    height: 22px;
+    font-size: 9.5px;
+  }
+  body.has-unified-topbar .sidebar {
+    position: fixed !important;
+    top: var(--topbar-h, 54px) !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    height: calc(100vh - var(--topbar-h, 54px)) !important;
+    width: 250px !important;
+    z-index: 90 !important;
+    box-shadow: -8px 0 28px rgba(15, 23, 42, 0.25) !important;
+  }
+  body.has-unified-topbar #app {
+    display: block;
+    overflow-x: hidden;
+  }
+  .hub-canvas,
+  .hub-workspace,
+  .hub-card {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .hub-table-wrap {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .hub-history-table {
+    min-width: 680px;
+  }
+  .hub-history-table th:first-child,
+  .hub-history-table td:first-child {
+    min-width: 230px;
+  }
+  .hub-history-table td {
+    white-space: nowrap;
+  }
+}
+
+/* Prevent awkward line breaks on codes, dates & EGP amounts in tables */
+.table-wrap .mono,
+.table-wrap td.mono,
+.table-wrap td span.mono,
+.odoo-group-row td {
+  white-space: nowrap;
+}
+
+/* --- 3. Odoo 20 Focus Mode (Shift+F) --- */
+body.odoo-focus-mode .sidebar,
+body.odoo-focus-mode .hub-dock {
+  display: none !important;
+}
+body.odoo-focus-mode main,
+body.odoo-focus-mode .hub-canvas {
+  max-width: 100% !important;
+  padding-right: clamp(12px, 1.5vw, 22px) !important;
+  padding-left: clamp(12px, 1.5vw, 22px) !important;
+}
+.odoo-focus-pill {
+  position: fixed;
+  bottom: 18px;
+  right: 18px;
+  left: auto;
+  z-index: 9500;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: var(--slate-900);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 0.15s ease, opacity 0.15s ease;
+}
+.odoo-focus-pill:hover {
+  transform: translateY(-2px);
+}
+.odoo-focus-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #34d399;
+}
+
+/* --- 4. Odoo 20 Comprehensive Global Search Modal (Ctrl+K / /) --- */
+.odoo-search-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 11200;
+  background: rgba(15, 23, 42, 0.62);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: clamp(24px, 7vh, 72px) 16px 20px;
+  animation: fadeIn 0.13s ease-out;
+  direction: rtl;
+}
+.odoo-search-dialog {
+  width: 100%;
+  max-width: 760px;
+  max-height: 82vh;
+  background: var(--paper2);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: 0 24px 60px -12px rgba(15, 23, 42, 0.45);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: slideUp 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.odoo-search-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper2);
+}
+.odoo-search-icon {
+  color: var(--primary);
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.odoo-prefix-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--primary-light);
+  color: var(--primary-text);
+  border: 1px solid var(--primary);
+  font-size: 11px;
+  font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.odoo-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 4px 2px !important;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--ink);
+  font-family: inherit;
+}
+.odoo-search-input::placeholder {
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+.odoo-search-clear {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  border: none;
+  background: var(--paper3);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 15px;
+  line-height: 1;
+}
+.odoo-search-clear:hover {
+  background: var(--line);
+  color: var(--ink);
+}
+.odoo-search-scopes {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper3);
+  flex-wrap: wrap;
+}
+.odoo-search-scopes::-webkit-scrollbar {
+  display: none;
+}
+.odoo-scope-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: all 0.13s ease;
+}
+.odoo-scope-tab:hover {
+  background: var(--paper2);
+  color: var(--ink);
+}
+.odoo-scope-tab.active {
+  background: var(--primary);
+  color: #ffffff;
+  border-color: var(--primary);
+}
+.odoo-scope-count {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.08);
+}
+.odoo-scope-tab.active .odoo-scope-count {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+.odoo-prefix-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper2);
+  font-size: 11px;
+  color: var(--ink-secondary);
+  flex-wrap: wrap;
+}
+.odoo-prefix-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--paper3);
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.12s ease;
+}
+.odoo-prefix-chip:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-light);
+}
+.odoo-prefix-chip code {
+  font-family: var(--font-mono);
+  font-weight: 800;
+  color: var(--primary);
+}
+.odoo-search-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 8px 10px 12px;
+  min-height: 220px;
+}
+.odoo-search-group-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px 4px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--ink-muted);
+  letter-spacing: 0.02em;
+}
+.odoo-search-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: background-color 0.1s ease, border-color 0.1s ease;
+  user-select: none;
+}
+.odoo-search-row:hover {
+  background: var(--paper3);
+  border-color: var(--line-strong);
+}
+.odoo-search-row.active {
+  background: var(--primary-light);
+  border-color: var(--primary);
+}
+.odoo-sr-main {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  flex: 1;
+}
+.odoo-sr-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 7px;
+  background: var(--paper3);
+  border: 1px solid var(--line);
+  color: var(--ink-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.odoo-search-row.active .odoo-sr-icon,
+.odoo-search-row:hover .odoo-sr-icon {
+  background: var(--paper2);
+  color: var(--primary);
+  border-color: var(--primary);
+}
+.odoo-sr-text {
+  min-width: 0;
+  flex: 1;
+}
+.odoo-sr-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.odoo-sr-sub {
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
+}
+.odoo-sr-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.odoo-sr-meta {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+}
+.odoo-sr-badge {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 5px;
+  white-space: nowrap;
+}
+.odoo-sr-badge.tone-primary { background: var(--primary-light); color: var(--primary-text); }
+.odoo-sr-badge.tone-green { background: var(--green-bg); color: var(--green-text); }
+.odoo-sr-badge.tone-blue { background: var(--blue-bg); color: var(--blue-text); }
+.odoo-sr-badge.tone-amber { background: var(--amber-bg); color: var(--amber-text); }
+.odoo-sr-badge.tone-red { background: var(--red-bg); color: var(--red-text); }
+.odoo-sr-badge.tone-neutral { background: var(--paper3); color: var(--ink-secondary); border: 1px solid var(--line); }
+
+.odoo-sr-sec-btn {
+  padding: 3px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper2);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.odoo-sr-sec-btn:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+mark.odoo-hl {
+  background: #fef08a;
+  color: #713f12;
+  padding: 0 2px;
+  border-radius: 3px;
+  font-weight: 900;
+}
+[data-theme="dark"] mark.odoo-hl {
+  background: rgba(250, 204, 21, 0.28);
+  color: #fef08a;
+}
+.odoo-search-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--paper3);
+  font-size: 11px;
+  color: var(--ink-secondary);
+  flex-wrap: wrap;
+}
+.odoo-kbd-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.odoo-kbd-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* --- 5. Odoo 20 Full-Screen App Drawer (Alt+A) --- */
+.odoo-drawer-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 11100;
+  background: rgba(15, 23, 42, 0.68);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  direction: rtl;
+  animation: fadeIn 0.14s ease-out;
+}
+.odoo-drawer-card {
+  width: 100%;
+  max-width: 880px;
+  max-height: 88vh;
+  background: var(--paper2);
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  box-shadow: 0 25px 60px rgba(0, 0, 0, 0.42);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  animation: slideUp 0.16s ease-out;
+}
+.odoo-drawer-top {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.odoo-drawer-search {
+  position: relative;
+  flex: 1;
+  min-width: 220px;
+  max-width: 380px;
+}
+.odoo-drawer-search input {
+  padding: 8px 34px 8px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  border-radius: 8px;
+}
+.odoo-drawer-search-ico {
+  position: absolute;
+  right: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ink-secondary);
+  pointer-events: none;
+  display: inline-flex;
+}
+.odoo-drawer-body {
+  padding: 18px 20px 22px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.odoo-drawer-section-lbl {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--ink-secondary);
+  margin-bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.odoo-drawer-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 12px;
+}
+.odoo-app-tile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 16px 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--ink);
+  font-family: inherit;
+  cursor: pointer;
+  transition: transform 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+.odoo-app-tile:hover,
+.odoo-app-tile.active {
+  border-color: var(--primary);
+  background: var(--primary-light);
+  transform: translateY(-2px);
+  box-shadow: var(--card-hover-shadow);
+}
+.odoo-app-tile-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 11px;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 3px 10px rgba(15, 23, 42, 0.14);
+}
+.odoo-app-tile-lbl {
+  font-size: 12px;
+  font-weight: 800;
+  text-align: center;
+  line-height: 1.3;
+}
+.odoo-app-tile-kpi {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--paper2);
+  border: 1px solid var(--line);
+  color: var(--ink-secondary);
+}
+.odoo-app-pin-btn {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0.45;
+  transition: opacity 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+.odoo-app-tile:hover .odoo-app-pin-btn,
+.odoo-app-pin-btn.pinned {
+  opacity: 1;
+}
+.odoo-app-pin-btn.pinned {
+  color: #d97706;
+}
+.odoo-app-pin-btn.pinned svg {
+  fill: #f59e0b;
+  stroke: #b45309;
+}
+.odoo-app-pin-btn:hover {
+  background: var(--paper2);
+}
+
+/* --- 6. Odoo 20 Contextual Bookmarks Slide-Over Drawer (Alt+B) --- */
+.odoo-bm-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 11050;
+  background: rgba(15, 23, 42, 0.42);
+  display: flex;
+  justify-content: flex-end;
+  direction: rtl;
+  animation: fadeIn 0.14s ease-out;
+}
+.odoo-bm-panel {
+  width: 100%;
+  max-width: 360px;
+  height: 100%;
+  background: var(--paper2);
+  border-right: 1px solid var(--line-strong);
+  box-shadow: 8px 0 32px rgba(0, 0, 0, 0.25);
+  display: flex;
+  flex-direction: column;
+}
+.odoo-bm-head {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.odoo-bm-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.odoo-bm-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  cursor: pointer;
+  transition: border-color 0.13s ease, background-color 0.13s ease;
+}
+.odoo-bm-item:hover {
+  border-color: var(--primary);
+  background: var(--primary-light);
+}
+
+/* --- 7. Odoo 20 Faceted Control Panel (Search Bar + Facets + Popover + Pager) --- */
+.odoo-fcp {
+  background: var(--paper2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  position: relative;
+}
+.odoo-fcp-row1 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.odoo-fcp-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+.odoo-fcp-breadcrumb {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--ink-secondary);
+}
+.odoo-fcp-bc-link {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.odoo-fcp-bc-link:hover {
+  text-decoration: underline;
+}
+.odoo-fcp-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.odoo-fcp-search-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 260px;
+  max-width: 560px;
+}
+.odoo-facet-box {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 10px 4px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--paper);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease;
+}
+.odoo-facet-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.odoo-facet-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  align-self: center;
+}
+.odoo-facet-box:focus-within {
+  border-color: var(--primary);
+  box-shadow: var(--shadow-xs);
+  background: var(--paper2);
+}
+.odoo-facet-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--primary-light);
+  color: var(--primary-text);
+  border: 1px solid rgba(113, 75, 103, 0.25);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.4;
+}
+.odoo-facet-pill.facet-group {
+  background: var(--blue-bg);
+  color: var(--blue-text);
+  border-color: rgba(29, 78, 216, 0.22);
+}
+.odoo-facet-remove {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0 2px;
+  opacity: 0.75;
+}
+.odoo-facet-remove:hover {
+  opacity: 1;
+}
+.odoo-facet-input {
+  flex: 1;
+  min-width: 80px;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  padding: 3px 4px !important;
+  font-size: 12.5px !important;
+  font-weight: 600;
+  color: var(--ink);
+}
+.odoo-facet-drop-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--paper2);
+  color: var(--ink-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+.odoo-facet-drop-btn:hover,
+.odoo-facet-drop-btn.open {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-light);
+}
+
+/* 3-Column Odoo 20 Search Popover (Filters / Group By / Favorites) */
+.odoo-search-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  left: 0;
+  min-width: 520px;
+  max-width: min(680px, 92vw);
+  z-index: 900;
+  background: var(--paper2);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  box-shadow: 0 16px 40px rgba(15, 23, 42, 0.18);
+  padding: 14px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  animation: slideUp 0.14s ease-out;
+}
+@media (max-width: 720px) {
+  .odoo-search-popover {
+    min-width: 0;
+    grid-template-columns: 1fr;
+  }
+}
+.odoo-sp-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-left: 1px solid var(--line);
+  padding-left: 10px;
+}
+.odoo-sp-col:last-child {
+  border-left: none;
+  padding-left: 0;
+}
+.odoo-sp-col-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--primary);
+  padding: 2px 6px 6px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.odoo-sp-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: right;
+}
+.odoo-sp-opt:hover {
+  background: var(--paper3);
+}
+.odoo-sp-opt.active {
+  background: var(--primary-light);
+  color: var(--primary-text);
+  font-weight: 800;
+}
+
+/* Control Panel Right: Pager + View Toggle + Actions Menu */
+.odoo-fcp-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.odoo-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+.odoo-pager-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: var(--paper3);
+  color: var(--ink);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.odoo-pager-btn:hover:not(:disabled) {
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.odoo-pager-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.odoo-actions-menu-wrap {
+  position: relative;
+}
+.odoo-actions-dropdown {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  min-width: 215px;
+  z-index: 880;
+  background: var(--paper2);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  box-shadow: var(--shadow-lg);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.odoo-actions-dropdown button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: right;
+  width: 100%;
+}
+.odoo-actions-dropdown button:hover {
+  background: var(--paper3);
+  color: var(--primary);
+}
+
+/* Collapsible Grouped Table Rows (Odoo 20 Group By) */
+.odoo-group-row td {
+  background: var(--paper3) !important;
+  font-weight: 800;
+  font-size: 12.5px;
+  color: var(--ink);
+  cursor: pointer;
+  border-top: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line-strong);
+  user-select: none;
+}
+.odoo-group-row:hover td {
+  background: var(--primary-light) !important;
+}
+.odoo-group-caret {
+  display: inline-block;
+  width: 16px;
+  transition: transform 0.14s ease;
+  font-size: 11px;
+}
+.odoo-group-row.collapsed .odoo-group-caret {
+  transform: rotate(90deg);
+}
+
+/* --- 8. Odoo 20 Drag-and-Drop Kanban Enhancements --- */
+.odoo-kanban-col {
+  background: var(--paper3);
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  padding: 10px;
+  min-height: 220px;
+  transition: border-color 0.14s ease, background-color 0.14s ease, box-shadow 0.14s ease;
+}
+.odoo-kanban-col.drag-over {
+  border-color: var(--primary) !important;
+  background: var(--primary-light) !important;
+  box-shadow: inset 0 0 0 2px var(--primary);
+}
+.odoo-kanban-stage-bar {
+  height: 3px;
+  border-radius: 3px;
+  background: var(--line);
+  margin: 6px 0 10px;
+  overflow: hidden;
+}
+.odoo-kanban-stage-fill {
+  height: 100%;
+  border-radius: 3px;
+  transition: width 0.25s ease;
+}
+.odoo-kanban-card[draggable="true"] {
+  cursor: grab;
+}
+.odoo-kanban-card.dragging {
+  opacity: 0.48;
+  transform: scale(0.98);
+  cursor: grabbing;
+}
+.odoo-kanban-quick-row {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  opacity: 0.85;
+}
+.odoo-kanban-card:hover .odoo-kanban-quick-row {
+  opacity: 1;
+}
+
+/* --- 9. Authentic Odoo 20 Chevron Statusbar & Interactive Chatter --- */
+.odoo-chevron-bar {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  background: var(--paper3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  padding: 3px;
+  overflow-x: auto;
+  margin-bottom: 12px;
+}
+.odoo-chevron-step {
+  flex: 1 0 auto;
+  min-width: max-content;
+  padding: 7px 11px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  position: relative;
+  transition: all 0.14s ease;
+}
+.odoo-chevron-step:hover:not(.active) {
+  background: var(--paper2);
+  color: var(--ink);
+}
+.odoo-chevron-step.done {
+  background: var(--primary-light);
+  color: var(--primary-text);
+}
+.odoo-chevron-step.active {
+  background: var(--primary);
+  color: #ffffff;
+  font-weight: 800;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.14);
+}
+.odoo-chatter-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper3);
+  flex-wrap: wrap;
+}
+.odoo-chatter-tab {
+  padding: 3px 10px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.odoo-chatter-tab.active {
+  background: var(--paper2);
+  color: var(--primary);
+  border-color: var(--line-strong);
+}
+.odoo-chatter-composer {
+  display: flex;
+  gap: 6px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--paper3);
+}
+.odoo-chatter-composer input {
+  flex: 1;
+  padding: 6px 10px;
+  font-size: 12px;
+}
+
+/* --- 10. Executive Hub Odoo 20 Omnibar Banner --- */
+.hub-omnibar-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  max-width: 460px;
+  padding: 9px 14px;
+  border-radius: 9px;
+  border: 1.5px solid var(--line-strong);
+  background: var(--paper);
+  color: var(--ink-secondary);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.hub-omnibar-btn:hover {
+  border-color: var(--primary);
+  background: var(--paper2);
+  color: var(--ink);
+  box-shadow: var(--shadow-sm);
+}
+.hub-pinned-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.hub-pinned-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper2);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+.hub-pinned-chip:hover {
+  border-color: var(--primary);
+  background: var(--primary-light);
+  color: var(--primary-text);
+}
+
+/* Keyboard Shortcuts Modal */
+.odoo-shortcuts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+}
+.odoo-shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 6px;
+  background: var(--paper3);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* ============================================================
+   Odoo 20 Phase 2–4: Ask AI Card, Split-View Drawer, Undo Toast,
+   Batch Bar, and Interactive Calendar Side Panel
+   ============================================================ */
+
+/* Ask AI Card inside Global Search */
+.odoo-ai-card {
+  margin: 4px 6px 10px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--paper3);
+  border: 1px solid var(--line-strong);
+}
+.odoo-ai-kpi {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: var(--paper2);
+  min-width: 112px;
+}
+.odoo-ai-kpi.tone-primary { border-color: var(--primary); color: var(--primary-text); background: var(--primary-light); }
+.odoo-ai-kpi.tone-green { border-color: #86efac; color: var(--green-text); background: var(--green-bg); }
+.odoo-ai-kpi.tone-amber { border-color: #fde68a; color: var(--amber-text); background: var(--amber-bg); }
+.odoo-ai-kpi.tone-red { border-color: #fecaca; color: var(--red-text); background: var(--red-bg); }
+.odoo-ai-kpi.tone-blue { border-color: #bfdbfe; color: var(--blue-text); background: var(--blue-bg); }
+
+/* Undo Toast */
+.odoo-undo-toast {
+  position: relative;
+  overflow: hidden;
+  background: var(--slate-900);
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  min-width: 310px;
+  max-width: 440px;
+}
+.odoo-undo-btn {
+  padding: 3px 10px;
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.odoo-undo-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+.odoo-undo-close {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.65);
+  font-size: 15px;
+  cursor: pointer;
+  line-height: 1;
+}
+.odoo-undo-bar {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  height: 3px;
+  width: 100%;
+  background: #34d399;
+  transform-origin: right;
+  animation: odooUndoShrink linear forwards;
+}
+@keyframes odooUndoShrink {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+
+/* Split-View Side Inspector Drawer */
+.odoo-split-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 10900;
+  background: rgba(15, 23, 42, 0.36);
+  display: flex;
+  justify-content: flex-end;
+  direction: rtl;
+  animation: fadeIn 0.13s ease-out;
+}
+.odoo-split-panel {
+  width: 100%;
+  max-width: 540px;
+  height: 100%;
+  background: var(--paper2);
+  border-right: 1px solid var(--line-strong);
+  box-shadow: 10px 0 36px rgba(15, 23, 42, 0.22);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.odoo-split-head {
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.odoo-split-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.odoo-split-panel .odoo-chevron-bar {
+  flex-wrap: wrap;
+  overflow-x: visible;
+  gap: 4px;
+  padding: 4px;
+}
+.odoo-split-panel .odoo-chevron-step {
+  flex: 1 1 calc(33.33% - 6px);
+  min-width: 0;
+  padding: 6px 8px;
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.odoo-split-foot {
+  padding: 11px 16px;
+  border-top: 1px solid var(--line);
+  background: var(--paper3);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.odoo-split-fin-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+.odoo-split-fin-cell {
+  background: var(--paper3);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 9px 10px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.odoo-split-fin-cell span {
+  font-size: 11px;
+  color: var(--ink-secondary);
+  font-weight: 700;
+}
+.odoo-split-fin-cell b {
+  font-size: 14px;
+}
+.odoo-split-section {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+.odoo-split-sec-title {
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--primary);
+  padding-bottom: 6px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid var(--line);
+}
+.odoo-split-kv {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 12.5px;
+  border-bottom: 1px dashed var(--line);
+}
+.odoo-split-kv:last-child {
+  border-bottom: none;
+}
+.odoo-split-kv span {
+  color: var(--ink-secondary);
+  font-weight: 600;
+}
+
+/* Batch Action Strip */
+.odoo-batch-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 14px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-light);
+  border: 1px solid var(--primary);
+  color: var(--primary-text);
+}
+
+/* Odoo 20 Calendar & Schedule Side Panel */
+.odoo-cal-dialog {
+  width: 100%;
+  max-width: 1140px;
+  height: 86vh;
+  background: var(--paper2);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.42);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  direction: rtl;
+}
+.odoo-cal-head {
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--line);
+  background: var(--paper3);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.odoo-cal-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 290px;
+}
+@media (max-width: 900px) {
+  .odoo-cal-layout {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+  .odoo-cal-side {
+    border-right: none !important;
+    border-top: 1px solid var(--line);
+  }
+}
+.odoo-cal-main {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+}
+.odoo-cal-weekdays {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+  margin-bottom: 4px;
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--ink-secondary);
+}
+.odoo-cal-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-auto-rows: minmax(92px, 1fr);
+  gap: 4px;
+}
+.odoo-cal-cell {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+.odoo-cal-cell.muted {
+  background: var(--paper3);
+  opacity: 0.45;
+}
+.odoo-cal-cell.today {
+  border-color: var(--primary);
+  background: var(--primary-light);
+}
+.odoo-cal-cell.drag-over {
+  border-color: var(--primary);
+  background: var(--primary-light);
+}
+.odoo-cal-day-num {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--ink);
+}
+.odoo-cal-day-cnt {
+  font-size: 9.5px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--paper3);
+  color: var(--ink-secondary);
+}
+.odoo-cal-evs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.odoo-cal-pill {
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.odoo-cal-pill.tone-primary { background: var(--primary-light); color: var(--primary-text); border: 1px solid rgba(113, 75, 103, 0.28); }
+.odoo-cal-pill.tone-green { background: var(--green-bg); color: var(--green-text); border: 1px solid #86efac; }
+.odoo-cal-pill.tone-blue { background: var(--blue-bg); color: var(--blue-text); border: 1px solid #bfdbfe; }
+.odoo-cal-pill.tone-amber { background: var(--amber-bg); color: var(--amber-text); border: 1px solid #fde68a; }
+.odoo-cal-pill.tone-red { background: var(--red-bg); color: var(--red-text); border: 1px solid #fecaca; }
+.odoo-cal-side {
+  border-right: 1px solid var(--line);
+  background: var(--paper3);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.odoo-cal-side-list {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.odoo-cal-side-card {
+  background: var(--paper2);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 8px 10px;
+  cursor: grab;
+  transition: border-color 0.12s ease;
+}
+.odoo-cal-side-card:hover {
+  border-color: var(--primary);
+}

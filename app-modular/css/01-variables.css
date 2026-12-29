@@ -11,8 +11,8 @@
   --slate-800: #1e293b;
   --slate-700: #334155;
   --slate-600: #475569;
-  --slate-500: #64748b;
-  --slate-400: #94a3b8;
+  --slate-500: #475569;
+  --slate-400: #64748b;
   --slate-300: #cbd5e1;
   --slate-200: #e2e8f0;
   --slate-100: #f1f5f9;
@@ -91,6 +91,9 @@
   --text-lg: 18px;
   --text-xl: 22px;
   --text-2xl: 28px;
+
+  /* Layout Chrome */
+  --topbar-h: 54px;
 
   /* Transition Durations */
   --transition-fast: 140ms cubic-bezier(0.4, 0, 0.2, 1);

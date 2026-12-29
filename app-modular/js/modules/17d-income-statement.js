@@ -161,18 +161,18 @@ function renderFinanceReportPage(main){
           <tr style="border-bottom:1px solid #f1f5f9;">
             <td style="padding:8px 24px;color:#334155;">تكلفة البضاعة المباعة في نقطة البيع (سعر الشراء للأصناف المباعة)</td>
             <td style="padding:8px;color:#64748b;font-size:11.5px;">حساب 5102</td>
-            <td style="padding:8px 16px;text-align:left;" class="mono font-bold" style="color:#ea580c;">(${data.cogs5102.toLocaleString()}) ج.م</td>
+            <td style="padding:8px 16px;text-align:left;color:#ea580c;" class="mono font-bold">(${data.cogs5102.toLocaleString()}) ج.م</td>
           </tr>
           <tr style="border-bottom:1px solid #f1f5f9;">
             <td style="padding:8px 24px;color:#334155;">تكلفة قطع الغيار المستهلكة في الصيانة (سعر الشراء من المخزن)</td>
             <td style="padding:8px;color:#64748b;font-size:11.5px;">حساب 5101</td>
-            <td style="padding:8px 16px;text-align:left;" class="mono font-bold" style="color:#ea580c;">(${data.cogs5101.toLocaleString()}) ج.م</td>
+            <td style="padding:8px 16px;text-align:left;color:#ea580c;" class="mono font-bold">(${data.cogs5101.toLocaleString()}) ج.م</td>
           </tr>
           ${data.cogsOther51 > 0 ? `
             <tr style="border-bottom:1px solid #f1f5f9;">
               <td style="padding:8px 24px;color:#334155;">تكاليف مبيعات ونشاط أخرى</td>
               <td style="padding:8px;color:#64748b;font-size:11.5px;">حساب 51</td>
-              <td style="padding:8px 16px;text-align:left;" class="mono font-bold" style="color:#ea580c;">(${data.cogsOther51.toLocaleString()}) ج.م</td>
+              <td style="padding:8px 16px;text-align:left;color:#ea580c;" class="mono font-bold">(${data.cogsOther51.toLocaleString()}) ج.م</td>
             </tr>
           ` : ''}
 
@@ -199,12 +199,13 @@ function renderFinanceReportPage(main){
             </td>
           </tr>
           ${Object.entries(data.expCategories).map(([cat, amt]) => {
-            if(amt <= 0) return '';
+            if(Math.abs(Number(amt || 0)) <= 0.005) return '';
+            const isCredit = Number(amt) < 0;
             return `
               <tr style="border-bottom:1px solid #f1f5f9;">
-                <td style="padding:7px 24px;color:#334155;">مصروفات: ${escapeHtml(cat)}</td>
-                <td style="padding:7px;color:#64748b;font-size:11px;">تشغيلي (52)</td>
-                <td style="padding:7px 16px;text-align:left;" class="mono">(${amt.toLocaleString()}) ج.م</td>
+                <td style="padding:7px 24px;color:#334155;">مصروفات: ${escapeHtml(cat)} ${isCredit ? '<span class="badge" style="font-size:10px;background:#dcfce7;color:#15803d;">تسوية دائن</span>' : ''}</td>
+                <td style="padding:7px;color:#64748b;font-size:11px;">تشغيلي (${_pnlExpCode(cat)})</td>
+                <td style="padding:7px 16px;text-align:left;color:${isCredit?'#15803d':'inherit'};" class="mono">${isCredit ? `+${Math.abs(amt).toLocaleString()}` : `(${amt.toLocaleString()})`} ج.م</td>
               </tr>
             `;
           }).join('')}
@@ -297,11 +298,36 @@ function renderFinanceReportPage(main){
   if(expBtn) expBtn.onclick = () => exportIncomeStatementToExcel(data, periodInfo);
 }
 
+function _pnlExpCode(cat){
+  const map = {
+    'إيجار': '5201',
+    'كهرباء ومياه': '5202',
+    'رواتب وسلفيات': '5203',
+    'بوفيه ونثريات': '5204',
+    'دعاية وإعلانات': '5205',
+    'أدوات وصيانة مقر': '5206',
+    'شحن وتوصيل': '5207',
+    'مصروفات تشغيلية أخرى وفروق الدرج': '5208',
+    'عجز وفروق الجرد المخزني': '5209'
+  };
+  return map[cat] || '5208';
+}
+
+function _pnlCsvCell(v){
+  if(typeof csvSafe === 'function') return csvSafe(v);
+  const s = String(v == null ? '' : v);
+  const safe = /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
 function openPrintIncomeStatement(data, periodInfo){
+  const old = document.getElementById('printIncomeStatementMount');
+  if(old) old.remove();
   const mount = document.createElement('div');
   mount.id = 'printIncomeStatementMount';
   mount.className = 'print-mount-a4';
-  const companyName = (state.settings && state.settings.companyName) || 'ميكروERP';
+  const companyName = (state.settings && (state.settings.shopName || state.settings.companyName)) || 'ميكروERP';
+  const todayStr = (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0,10);
 
   mount.innerHTML = `
     <style>
@@ -327,14 +353,14 @@ function openPrintIncomeStatement(data, periodInfo){
           <div style="background:#0f172a;color:#fff;font-size:13px;font-weight:900;padding:4px 14px;border-radius:4px;display:inline-block;">
             قائمة الدخل والأرباح الرسمية
           </div>
-          <div style="font-size:11px;color:#64748b;margin-top:4px;">تاريخ الطباعة: <b>${new Date().toISOString().slice(0,10)}</b></div>
+          <div style="font-size:11px;color:#64748b;margin-top:4px;">تاريخ الطباعة: <b>${todayStr}</b></div>
         </div>
       </div>
 
       <div style="background:#f8fafc;border:1px solid #e2e8f0;padding:10px 14px;border-radius:6px;margin-bottom:16px;font-size:12px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;">
         <span><b>الفترة المحاسبية:</b> ${escapeHtml(periodInfo.label)}</span>
         <span><b>حالة الدفتر:</b> ${data.isLedgerBalanced ? 'متزن ومطابق' : 'يوجد فرق: ' + data.ledgerImbalance + ' ج.م'}</span>
-        <span>المسؤول: <b>${escapeHtml(state.user?.name || 'الإدارة')}</b></span>
+        <span>المسؤول: <b>${escapeHtml((state.user && state.user.name) || 'الإدارة')}</b></span>
       </div>
 
       <!-- Financial Table -->
@@ -374,8 +400,8 @@ function openPrintIncomeStatement(data, periodInfo){
             <td colspan="2" style="padding:8px 12px;color:#dc2626;">٣. يطرح: المصروفات التشغيلية والعمومية</td>
             <td style="padding:8px 12px;text-align:left;color:#dc2626;">(${data.totalOperatingExpenses.toLocaleString()}) ج.م</td>
           </tr>
-          ${Object.entries(data.expCategories).map(([c, a]) => a > 0 ? `
-            <tr><td style="padding:5px 20px;">• ${escapeHtml(c)}</td><td style="text-align:center;">52</td><td style="padding:5px 12px;text-align:left;">(${a.toLocaleString()}) ج.م</td></tr>
+          ${Object.entries(data.expCategories).map(([c, a]) => Math.abs(Number(a||0)) > 0.005 ? `
+            <tr><td style="padding:5px 20px;">• ${escapeHtml(c)}</td><td style="text-align:center;">${_pnlExpCode(c)}</td><td style="padding:5px 12px;text-align:left;">${Number(a)<0 ? '+' + Math.abs(a).toLocaleString() : '(' + a.toLocaleString() + ')'} ج.م</td></tr>
           ` : '').join('')}
 
           <tr style="background:#f5f3ff;font-weight:900;border-top:2px solid #a855f7;border-bottom:2px solid #a855f7;font-size:14px;">
@@ -401,33 +427,39 @@ function openPrintIncomeStatement(data, periodInfo){
   `;
 
   document.body.appendChild(mount);
-  setTimeout(()=>{
-    window.print();
-    setTimeout(()=>{ mount.remove(); }, 1000);
-  }, 100);
+  let cleaned = false;
+  const cleanup = () => {
+    if(cleaned) return;
+    cleaned = true;
+    mount.remove();
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup, { once: true });
+  setTimeout(()=>{ window.print(); setTimeout(cleanup, 20000); }, 100);
 }
 
 function exportIncomeStatementToExcel(data, periodInfo){
   const headers = ['التصنيف المحاسبي', 'رقم الحساب', 'البند التفصيلي', 'القيمة بالجنيه'];
   const rows = [
-    ['الإيرادات', '4101', 'إيرادات خدمات صيانة وتصليح الأجهزة', data.rev4101],
-    ['الإيرادات', '4102', 'إيرادات مبيعات متجر وبضائع (POS)', data.rev4102],
-    ...(data.rev4103 > 0 ? [['الإيرادات', '4103', 'إيرادات تركيب كاميرات وأنظمة ومشاريع', data.rev4103]] : []),
-    ...(data.revOther4 > 0 ? [['الإيرادات', '42', 'إيرادات أخرى متنوعة', data.revOther4]] : []),
-    ['الإيرادات', '4', 'إجمالي الإيرادات التشغيلية', data.totalRevenue],
-    ['تكلفة المبيعات', '5102', 'تكلفة البضاعة المباعة في POS', -data.cogs5102],
-    ['تكلفة المبيعات', '5101', 'تكلفة قطع الغيار المستخدمة بالصيانة', -data.cogs5101],
-    ...(data.cogsOther51 > 0 ? [['تكلفة المبيعات', '51', 'تكاليف نشاط ومبيعات أخرى', -data.cogsOther51]] : []),
-    ['تكلفة المبيعات', '51', 'إجمالي تكلفة المبيعات (COGS)', -data.totalCOGS],
-    ['الربحية', '-', 'مجمل الربح التشغيلي (Gross Profit)', data.grossProfit],
-    ['الربحية', '-', 'نسبة هامش مجمل الربح %', data.grossMargin.toFixed(1) + '%'],
-    ...Object.entries(data.expCategories).filter(([_, a]) => a > 0).map(([c, a]) => ['المصروفات التشغيلية', '52', c, -a]),
-    ['المصروفات التشغيلية', '52', 'إجمالي المصروفات التشغيلية', -data.totalOperatingExpenses],
-    ['الربحية', '-', 'صافي الربح الفعلي النهائي (Net Profit)', data.netOperatingProfit],
-    ['الربحية', '-', 'نسبة صافي الربح النهائي %', data.netMargin.toFixed(1) + '%'],
-    ['مطابقة الدفتر', '-', 'مجموع مدين القيود', data.totalJournalDebits],
-    ['مطابقة الدفتر', '-', 'مجموع دائن القيود', data.totalJournalCredits],
-    ['مطابقة الدفتر', '-', 'فرق التوازن', data.ledgerImbalance]
+    [_pnlCsvCell('الإيرادات'), '4101', _pnlCsvCell('إيرادات خدمات صيانة وتصليح الأجهزة'), data.rev4101],
+    [_pnlCsvCell('الإيرادات'), '4102', _pnlCsvCell('إيرادات مبيعات متجر وبضائع (POS)'), data.rev4102],
+    ...(data.rev4103 > 0 ? [[_pnlCsvCell('الإيرادات'), '4103', _pnlCsvCell('إيرادات تركيب كاميرات وأنظمة ومشاريع'), data.rev4103]] : []),
+    ...(data.revOther4 > 0 ? [[_pnlCsvCell('الإيرادات'), '42', _pnlCsvCell('إيرادات أخرى متنوعة'), data.revOther4]] : []),
+    [_pnlCsvCell('الإيرادات'), '4', _pnlCsvCell('إجمالي الإيرادات التشغيلية'), data.totalRevenue],
+    [_pnlCsvCell('تكلفة المبيعات'), '5102', _pnlCsvCell('تكلفة البضاعة المباعة في POS'), -data.cogs5102],
+    [_pnlCsvCell('تكلفة المبيعات'), '5101', _pnlCsvCell('تكلفة قطع الغيار المستخدمة بالصيانة'), -data.cogs5101],
+    ...(data.cogsOther51 > 0 ? [[_pnlCsvCell('تكلفة المبيعات'), '51', _pnlCsvCell('تكاليف نشاط ومبيعات أخرى'), -data.cogsOther51]] : []),
+    [_pnlCsvCell('تكلفة المبيعات'), '51', _pnlCsvCell('إجمالي تكلفة المبيعات (COGS)'), -data.totalCOGS],
+    [_pnlCsvCell('الربحية'), '-', _pnlCsvCell('مجمل الربح التشغيلي (Gross Profit)'), data.grossProfit],
+    [_pnlCsvCell('الربحية'), '-', _pnlCsvCell('نسبة هامش مجمل الربح %'), _pnlCsvCell(data.grossMargin.toFixed(1) + '%')],
+    ...Object.entries(data.expCategories).filter(([_, a]) => Math.abs(Number(a||0)) > 0.005).map(([c, a]) => [_pnlCsvCell('المصروفات التشغيلية'), _pnlExpCode(c), _pnlCsvCell(c), -a]),
+    [_pnlCsvCell('المصروفات التشغيلية'), '52', _pnlCsvCell('إجمالي المصروفات التشغيلية'), -data.totalOperatingExpenses],
+    [_pnlCsvCell('الربحية'), '-', _pnlCsvCell('صافي الربح الفعلي النهائي (Net Profit)'), data.netOperatingProfit],
+    [_pnlCsvCell('الربحية'), '-', _pnlCsvCell('نسبة صافي الربح النهائي %'), _pnlCsvCell(data.netMargin.toFixed(1) + '%')],
+    [_pnlCsvCell('مطابقة الدفتر'), '-', _pnlCsvCell('مجموع مدين القيود'), data.totalJournalDebits],
+    [_pnlCsvCell('مطابقة الدفتر'), '-', _pnlCsvCell('مجموع دائن القيود'), data.totalJournalCredits],
+    [_pnlCsvCell('مطابقة الدفتر'), '-', _pnlCsvCell('فرق التوازن'), data.ledgerImbalance]
   ];
-  downloadCSV(`Income_Statement_${new Date().toISOString().slice(0,10)}.csv`, headers, rows);
+  const todayStr = (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0,10);
+  downloadCSV(`Income_Statement_${todayStr}.csv`, headers, rows);
 }

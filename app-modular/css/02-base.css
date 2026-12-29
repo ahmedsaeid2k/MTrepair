@@ -27,6 +27,33 @@ body {
 
 #app { display: flex; min-height: 100vh; flex-direction: row; }
 
+/* Unified Fixed Top Taskbar Offsets (All Authenticated Sections) */
+body.has-unified-topbar #app {
+  padding-top: var(--topbar-h, 54px);
+}
+body.has-unified-topbar .sidebar {
+  top: var(--topbar-h, 54px);
+  height: calc(100vh - var(--topbar-h, 54px));
+}
+body.has-unified-topbar .sidebar-expand-btn {
+  display: none !important;
+}
+body.has-unified-topbar .pos-terminal-grid {
+  height: calc(100vh - var(--topbar-h, 54px) - 36px);
+}
+body.has-unified-topbar .hub-canvas {
+  padding-top: 14px;
+}
+body.has-unified-topbar .global-header {
+  top: var(--topbar-h, 54px);
+}
+body.has-unified-topbar .top-header {
+  margin-top: 4px;
+}
+body.has-unified-topbar #main {
+  min-width: 0;
+}
+
 /* Scrollbar */
 ::-webkit-scrollbar { width: 7px; height: 7px; }
 ::-webkit-scrollbar-track { background: transparent; }
@@ -411,6 +438,16 @@ main {
   color: var(--blue-text);
   border: 1px solid var(--blue);
   animation: pulse 1.2s infinite;
+}
+.sync-pill.pending {
+  background: var(--amber-bg);
+  color: var(--amber-text);
+  border: 1px solid var(--amber);
+}
+.sync-pill.error {
+  background: var(--red-bg);
+  color: var(--red-text);
+  border: 1px solid var(--red);
 }
 @keyframes pulse {
   0% { opacity: 0.8; transform: scale(0.99); }
@@ -825,8 +862,12 @@ textarea { min-height: 75px; resize: vertical; }
 .btn-blue:hover { filter: brightness(0.92); }
 .btn-amber { background: var(--amber); color: #fff; border-color: var(--amber); }
 .btn-amber:hover { filter: brightness(0.92); }
+.btn-warning { background: var(--amber); color: #fff; border-color: var(--amber); }
+.btn-warning:hover { filter: brightness(0.92); }
 .btn-red { background: var(--red); color: #fff; border-color: var(--red); }
 .btn-red:hover { filter: brightness(0.92); }
+.btn-danger { background: var(--red); color: #fff; border-color: var(--red); }
+.btn-danger:hover { filter: brightness(0.92); }
 .btn-whatsapp { background: #16a34a; color: #fff; border-color: #16a34a; }
 .btn-whatsapp:hover { background: #15803d; }
 .wa-icon { width: 14px; height: 14px; flex-shrink: 0; }
@@ -867,7 +908,12 @@ textarea { min-height: 75px; resize: vertical; }
 .st-delivered { background: #ede9fe; color: #6b21a8; border-color: #ddd6fe; }
 .st-failed { background: var(--red-bg); color: var(--red-text); border-color: #fecdd3; }
 .st-rejected { background: var(--slate-200); color: var(--slate-700); border-color: var(--slate-300); }
+.st-reject { background: var(--red-bg); color: var(--red-text); border-color: #fecdd3; }
 .st-canceled { background: var(--slate-200); color: var(--slate-600); border-color: var(--slate-300); text-decoration: line-through; }
+.st-info { background: var(--blue-bg); color: var(--blue-text); border-color: #bfdbfe; }
+.st-warning { background: var(--amber-bg); color: var(--amber-text); border-color: #fde68a; }
+.st-new { background: var(--cyan-bg); color: var(--cyan-text); border-color: #a5f3fc; }
+.st-pending { background: var(--amber-bg); color: var(--amber-text); border-color: #fde68a; }
 
 [data-theme="dark"] .st-check { border-color: rgba(59, 130, 246, 0.35); }
 [data-theme="dark"] .st-await-approval { background: rgba(147, 51, 234, 0.22); color: #c084fc; border-color: rgba(147, 51, 234, 0.35); }
@@ -890,10 +936,13 @@ textarea { min-height: 75px; resize: vertical; }
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  outline: none;
   font-family: inherit;
   border-radius: var(--radius-full);
   transition: transform 0.15s ease;
+}
+.btn-status-quick:not(.unified-bar-btn):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 .btn-status-quick:not(.unified-bar-btn):hover {
   transform: translateY(-1px);
@@ -1071,5 +1120,6 @@ tr:last-child td { border-bottom: none; }
 }
 .toast.success { background: #065f46; border-right: 4px solid #10b981; }
 .toast.error { background: #9f1239; border-right: 4px solid #f43f5e; }
+.toast.warning { background: #92400e; border-right: 4px solid #f59e0b; }
 .toast.info { background: #1e3a8a; border-right: 4px solid #3b82f6; }
 @keyframes slideInLeft { from { opacity: 0; transform: translateX(-20px); } to { opacity: 1; transform: translateX(0); } }

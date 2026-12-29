@@ -2,6 +2,31 @@
 let state = {
   user: null,
   sessionToken: null,
+  refreshToken: null,
+  sessionExpiresAt: null,
+  isLocked: false,
+  serverCapabilities: {},
+  syncMeta: (function(){
+    try {
+      const raw = localStorage.getItem('microerp_sync_meta');
+      return raw ? JSON.parse(raw) : {
+        lastBootstrapAt: null,
+        lastSyncAt: null,
+        lastPingAt: null,
+        lastPingMs: null,
+        serverVersion: '',
+        protocolVersion: 1,
+        schemaStatus: 'unknown',
+        missingSheets: [],
+        usersSchemaStatus: 'unknown',
+        urlStatus: 'unverified',
+        sessionState: 'unknown',
+        sessionExpiresAt: null
+      };
+    } catch (e) {
+      return { sessionState: 'unknown', urlStatus: 'unverified', schemaStatus: 'unknown', missingSheets: [] };
+    }
+  })(),
   tab: 'dashboard',
   settingsTab: 'appearance',
   posTab: 'sell',
@@ -138,11 +163,17 @@ function applyThemeAndAppearance(){
   const appTheme = (state.settings && state.settings.appTheme) || 'light';
   document.documentElement.setAttribute('data-app-theme', appTheme);
 
-  // Adjust primary color based on preset if not already set
+  // Adjust primary color based on preset if explicitly chosen
   if(state.settings && state.settings.appTheme){
     switch(state.settings.appTheme){
+      case 'odoo20':
+        state.settings.primaryColor = t === 'dark' ? '#a87ca0' : '#714B67';
+        break;
+      case 'odoo20-dark':
+        state.settings.primaryColor = '#a87ca0';
+        break;
       case 'odoo':
-        state.settings.primaryColor = '#4f46e5';
+        state.settings.primaryColor = t === 'dark' ? '#a87ca0' : '#714B67';
         break;
       case 'apple':
         state.settings.primaryColor = '#007aff';

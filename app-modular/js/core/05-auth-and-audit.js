@@ -47,7 +47,8 @@ async function sha256Hex(str) {
   return fallbackSha256(str);
 }
 
-function fallbackSha256(ascii) {
+function fallbackSha256(inputStr) {
+  let ascii = unescape(encodeURIComponent(String(inputStr || '')));
   function rightRotate(value, amount) {
     return (value >>> amount) | (value << (32 - amount));
   }
@@ -186,6 +187,13 @@ async function loadUsers(){
             Role: r.Role,
             Sections: r.Sections,
             Superuser: !!r.Superuser,
+            Status: r.Status || 'active',
+            PasswordState: r.PasswordState || '',
+            MustChangePassword: !!r.MustChangePassword,
+            LastLoginAt: r.LastLoginAt || '',
+            PasswordChangedAt: r.PasswordChangedAt || '',
+            Phone: r.Phone || '',
+            PinEnabled: !!r.PinEnabled,
             Salary: Number(r.Salary || 0),
             PurchasesCreditLimit: Number(r.PurchasesCreditLimit || 0),
             Notes: r.Notes || ''
@@ -208,28 +216,46 @@ async function loadUsers(){
 }
 
 async function saveUserRemote(usr){
+  const hasPasswordChange = Boolean(usr && usr.Password && String(usr.Password).trim());
+  if (!navigator.onLine) {
+    if (hasPasswordChange || !usr.ID) {
+      throw new Error('إنشاء المستخدمين أو تغيير كلمات المرور يتطلب اتصالاً مباشراً بسحابة Google Sheets لحفظها بأمان');
+    }
+    throw new Error('تعديل بيانات المستخدمين يتطلب اتصالاً مباشراً بالسحابة');
+  }
+  if(!state.user) throw new Error('يجب تسجيل الدخول لحفظ بيانات المستخدمين');
   if(!usr.ID) usr.ID = 'usr_' + Date.now();
   if(!state.users) state.users = [];
-  const idx = state.users.findIndex(u => (u.ID && u.ID === usr.ID) || (u.Name && u.Name.trim().toLowerCase() === usr.Name.trim().toLowerCase()));
-  if(idx > -1) {
-    state.users[idx] = { ...state.users[idx], ...usr };
-  } else {
-    state.users.push(usr);
-  }
-  setCache('users', state.users);
-  try { localStorage.setItem('microerp_users_permanent', JSON.stringify(sanitizeUsersForStorage(state.users))); } catch(e){}
+  const prevUsers = state.users.map(u => ({ ...u }));
 
-  // If a password was provided, securely hash it and update the local Auth Vault
-  if(usr.Password && String(usr.Password).trim()){
+  // Commit to cloud FIRST so server rejection rolls back cleanly (never silently drift)
+  const serverRes = await apiPostDirect('saveUser', { data: usr, role: state.user.role });
+  const savedFromServer = (serverRes && serverRes.user) ? serverRes.user : usr;
+  const merged = { ...usr, ...savedFromServer };
+  delete merged.Password;
+  delete merged.password;
+
+  const idx = state.users.findIndex(u => (u.ID && u.ID === merged.ID) || (u.Name && u.Name.trim().toLowerCase() === merged.Name.trim().toLowerCase()));
+  if(idx > -1) {
+    state.users[idx] = { ...state.users[idx], ...merged };
+  } else {
+    state.users.push(merged);
+  }
+  state.users = sanitizeUsersForStorage(state.users);
+  setCache('users', state.users);
+  try { localStorage.setItem('microerp_users_permanent', JSON.stringify(state.users)); } catch(e){ console.warn('[saveUserRemote] permanent users persist failed:', e.message); }
+
+  // If a password was provided, update local Auth Vault with salted hash (never serverHash)
+  if(hasPasswordChange){
     try {
       const cleanPass = String(usr.Password).trim();
       const { hash, salt } = await hashPasswordWithSalt(cleanPass);
       const vault = getAuthVault();
-      vault[usr.Name.trim().toLowerCase()] = {
-        name: usr.Name.trim(),
-        role: usr.Role || 'cashier',
-        superuser: !!usr.Superuser,
-        sections: usr.Sections,
+      vault[merged.Name.trim().toLowerCase()] = {
+        name: merged.Name.trim(),
+        role: merged.Role || 'cashier',
+        superuser: !!merged.Superuser,
+        sections: merged.Sections,
         hash,
         salt,
         updatedAt: Date.now()
@@ -239,32 +265,27 @@ async function saveUserRemote(usr){
       console.warn('Failed to update local auth vault:', vaultErr);
     }
   }
-  
-  // If the saved user is currently active, update state.user live immediately!
-  if(state.user && state.user.name && state.user.name.trim().toLowerCase() === usr.Name.trim().toLowerCase()){
-    state.user.role = usr.Role;
-    state.user.superuser = !!usr.Superuser;
-    state.user.Superuser = !!usr.Superuser;
-    state.user.sections = Array.isArray(usr.Sections) ? [...usr.Sections] : String(usr.Sections||'').split(',').map(s=>s.trim()).filter(Boolean);
-    normalizeUserSections(state.user);
-    try { sessionStorage.setItem('microerp_session', JSON.stringify(state.user)); } catch(e){}
-  }
 
-  if(navigator.onLine){
-    try {
-      await apiPost('saveUser', {data: usr, role: state.user ? state.user.role : 'admin'});
-    } catch(e){
-      console.warn('saveUser remote sync failed:', e);
-    }
+  // If the saved user is currently active, update state.user live immediately
+  if(state.user && state.user.name && state.user.name.trim().toLowerCase() === merged.Name.trim().toLowerCase()){
+    state.user.role = merged.Role;
+    state.user.superuser = !!merged.Superuser;
+    state.user.Superuser = !!merged.Superuser;
+    state.user.sections = Array.isArray(merged.Sections) ? [...merged.Sections] : String(merged.Sections||'').split(',').map(s=>s.trim()).filter(Boolean);
+    normalizeUserSections(state.user);
+    try { sessionStorage.setItem('microerp_session', JSON.stringify(state.user)); } catch(e){ console.warn('[saveUserRemote] session update:', e); }
   }
-  return usr;
+  void prevUsers;
+  return merged;
 }
 
 async function deleteUserRemote(userId){
+  if(!state.user) throw new Error('يجب تسجيل الدخول لحذف المستخدمين');
   const targetUser = state.users.find(u => u.ID === userId || u.Name === userId);
-  state.users = state.users.filter(u => u.ID !== userId && u.Name !== userId);
+  const prevUsers = [...state.users];
+  state.users = sanitizeUsersForStorage(state.users.filter(u => u.ID !== userId && u.Name !== userId));
   setCache('users', state.users);
-  try { localStorage.setItem('microerp_users_permanent', JSON.stringify(sanitizeUsersForStorage(state.users))); } catch(e){}
+  try { localStorage.setItem('microerp_users_permanent', JSON.stringify(state.users)); } catch(e){ console.warn('[deleteUserRemote] persist failed:', e.message); }
   try {
     const vault = getAuthVault();
     if(targetUser && targetUser.Name){
@@ -273,11 +294,15 @@ async function deleteUserRemote(userId){
       delete vault[String(userId).trim().toLowerCase()];
     }
     saveAuthVault(vault);
-  } catch(e){}
+  } catch(e){ console.warn('[deleteUserRemote] vault cleanup failed:', e.message); }
   if(navigator.onLine){
     try {
-      await apiPost('deleteUser', {id: userId, role: state.user ? state.user.role : 'admin'});
-    } catch(e){}
+      await apiPost('deleteUser', {id: userId, role: state.user.role});
+    } catch(e){
+      state.users = prevUsers;
+      setCache('users', sanitizeUsersForStorage(state.users));
+      throw e;
+    }
   }
   return true;
 }
@@ -289,7 +314,7 @@ function recordAuditLog(action, section, details, refId, status = 'success'){
     id: 'log_' + Date.now() + '_' + Math.floor(Math.random()*1000),
     timestamp: new Date().toISOString(),
     user: state.user ? state.user.name : 'نظام',
-    role: state.user ? state.user.role : 'admin',
+    role: state.user ? state.user.role : 'guest',
     action: action,
     section: section,
     details: details || '',
@@ -305,13 +330,28 @@ function recordAuditLog(action, section, details, refId, status = 'success'){
   } else {
     try { localStorage.setItem('microerp_audit_logs', JSON.stringify(state.auditLogs)); } catch(e){}
   }
-  // Only dispatch remote POST for server-whitelisted critical security events to avoid script lock contention
+  // Persist all critical security, auth, deletion, override, and financial CRUD audit events to server
   const serverAuditActions = [
     'تسجيل دخول', 'تسجيل خروج', 'محاولة وصول غير مصرح', 'طلب تصريح مشرف',
-    'اعتماد تصريح حذف', 'رفض تصريح حذف', 'تصدير بيانات', 'تغيير كلمة المرور'
+    'اعتماد تصريح حذف', 'رفض تصريح حذف', 'موافقة على حذف', 'رفض طلب حذف',
+    'طلب تصريح حذف', 'محاولة حذف فاشلة', 'محاولة تصريح فاشلة',
+    'تصدير بيانات', 'تغيير كلمة المرور',
+    'قيد يومية يدوي', 'عكس قيد يومية', 'حذف قيد يومية',
+    'تحصيل دفعة مالية', 'حذف دفعة مالية',
+    'فاتورة شراء', 'مرتجع مشتريات', 'اعتماد جرد مخزني',
+    'حفظ صنف مخزن', 'تعديل رصيد صنف', 'مبيعات كاشير POS',
+    'حفظ فاتورة', 'حذف فاتورة', 'حفظ مصروف', 'حذف مصروف',
+    'صرف سلفة', 'سداد سلفة', 'مسير رواتب', 'حفظ مستخدم', 'حذف مستخدم',
+    'تحويل مخزني', 'تعديل صلاحيات', 'استعادة نسخة احتياطية'
   ];
   if(serverAuditActions.includes(action)){
-    try { apiPost('saveAuditLog', { data: log }).catch(()=>{}); } catch(e){}
+    try {
+      apiPost('saveAuditLog', { data: log }).catch(e => {
+        console.warn('[recordAuditLog] Remote audit sync failed:', e.message);
+      });
+    } catch(e){
+      console.warn('[recordAuditLog] Remote audit dispatch error:', e.message);
+    }
   }
   return log;
 }
@@ -482,7 +522,7 @@ function openNotificationCenterModal(){
       btn.disabled = true;
       btn.textContent = 'جارٍ الاعتماد...';
       try {
-        // Execute actual deletion first [U7]
+        // Execute actual deletion first [U7]; fail loudly on unknown entityType
         if(r.entityType === 'صيانة' || r.entityType === 'إيصال صيانة'){
           await deleteReceiptRemote(r.entityId);
         } else if(r.entityType === 'فاتورة' || r.entityType === 'فاتورة ضريبية'){
@@ -491,6 +531,14 @@ function openNotificationCenterModal(){
           await deleteItemRemote(r.entityId);
         } else if(r.entityType === 'قيد يومية' || r.entityType === 'حركة مالية'){
           await deleteJournalEntryRemote(r.entityId);
+        } else if(r.entityType === 'دفعة' || r.entityType === 'دفعة مالية'){
+          await deletePaymentRemote(r.entityId);
+        } else if(r.entityType === 'مصروف'){
+          await deleteExpenseRemote(r.entityId);
+        } else if(r.entityType === 'مستخدم'){
+          await deleteUserRemote(r.entityId);
+        } else {
+          throw new Error(`نوع العنصر غير مدعوم للحذف التلقائي: (${r.entityType})`);
         }
 
         // Only mark approved and write audit log after execution succeeds
@@ -540,7 +588,7 @@ async function verifySupervisorPinWithToken(pass, targetAction, targetId){
       const payload = { pin: clean };
       if (targetAction) payload.targetAction = targetAction;
       if (targetId != null && targetId !== '') payload.targetId = String(targetId);
-      const res = await apiPostDirect('verifySupervisorPin', payload, 4000);
+      const res = await apiPostDirect('verifySupervisorPin', payload, 15000);
       if(res && res.valid && res.adminName){
         return {
           adminName: res.adminName,
@@ -816,8 +864,8 @@ function requestAdminAuthorization({ action, entityType, entityId, entityTitle, 
     btn.innerHTML = 'جارٍ التحقق...';
 
     try {
-      const adminName = await verifySupervisorPin(pass);
-      if(!adminName){
+      const authRes = await verifySupervisorPinWithToken(pass, action, entityId);
+      if(!authRes || !authRes.adminName){
         showToast('كلمة مرور المدير غير صحيحة! تم رفض التصريح', 'error');
         recordAuditLog('محاولة حذف فاشلة', entityType, `محاولة حذف غير مصرح بها لـ (${entityTitle}) من الموظف (${currentUser.name}) - كلمة سر خاطئة`, entityId, 'مرفوض');
         passInp.value = '';
@@ -827,10 +875,11 @@ function requestAdminAuthorization({ action, entityType, entityId, entityTitle, 
         return;
       }
 
+      const adminName = authRes.adminName;
       recordAuditLog(action, entityType, `تم التصريح الفوري من المشرف (${adminName}) للموظف (${currentUser.name})`, entityId, 'بتصريح فوري');
       close();
       showToast(`تم التصريح بنجاح بواسطة (${adminName})`, 'success');
-      onApproved(adminName);
+      onApproved(adminName, authRes.supervisorAuthToken || '');
     } catch(err) {
       showToast('حدث خطأ أثناء الاتصال بالخادم للتحقق من التصريح', 'error');
       btn.disabled = false;
@@ -866,7 +915,14 @@ function requestAdminAuthorization({ action, entityType, entityId, entityTitle, 
 
     recordAuditLog('طلب تصريح حذف', entityType, `الموظف (${currentUser.name}) أرسل طلب حذف (${entityTitle}) - السبب: ${reason}`, entityId, 'بانتظار الموافقة');
 
-    try { apiPost('saveAuthRequest', { data: reqObj }).catch(()=>{}); } catch(e){}
+    try {
+      apiPost('saveAuthRequest', { data: reqObj }).catch(e => {
+        console.warn('[requestAdminAuthorization] Failed to sync auth request:', e.message);
+        if (typeof showToast === 'function') showToast('تم حفظ طلب التصريح محلياً فقط — تعذر إرساله للسحابة', 'warning');
+      });
+    } catch(e){
+      console.warn('[requestAdminAuthorization] Dispatch error:', e.message);
+    }
 
     close();
     showToast('تم إرسال طلب تصريح الحذف للإدارة بنجاح، وستتم مراجعته من قسم الرقابة', 'info');
@@ -874,12 +930,16 @@ function requestAdminAuthorization({ action, entityType, entityId, entityTitle, 
   };
 }
 
-async function loginRemote(name, password){
+async function loginRemote(name, password, opts){
+  const options = opts || {};
   const cleanName = String(name||'').trim();
-  const cleanPass = String(password||'').trim();
+  const cleanPass = String(password||'');
+  const trimmedPass = cleanPass.trim();
 
-  if(!cleanName || !cleanPass){
-    throw new Error('يرجى إدخال اسم المستخدم وكلمة المرور');
+  if(!cleanName || !trimmedPass){
+    const valErr = new Error('يرجى إدخال اسم المستخدم وكلمة المرور');
+    valErr.isValidationError = true;
+    throw valErr;
   }
 
   const getEffectiveSections = (userRec, fallback) => {
@@ -893,14 +953,23 @@ async function loginRemote(name, password){
     return arr.length ? arr : ['pos'];
   };
 
+  const remEl = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('loginRemember') : null;
+  const shouldRemember = options.rememberMe !== undefined ? Boolean(options.rememberMe) : (remEl ? Boolean(remEl.checked) : true);
+
   let remoteSuccess = false;
   let remoteRes = null;
   let remoteError = null;
 
-  // 1. If online, attempt direct authentication against Google Apps Script backend
-  if(navigator.onLine){
+  // 1. If online (and not explicitly requesting offline vault login), authenticate against GAS backend
+  if(navigator.onLine && !options.forceOffline){
     try {
-      const res = await apiPostDirect('login', { name: cleanName, password: cleanPass }, 25000);
+      const devId = (typeof getDeviceId === 'function') ? getDeviceId() : 'web';
+      const res = await apiPostDirect('login', {
+        name: cleanName,
+        password: cleanPass,
+        rememberMe: shouldRemember,
+        deviceId: devId
+      }, options.timeoutMs || 25000);
       if(res && !res.error && res.name && res.name.toLowerCase() === cleanName.toLowerCase()){
         remoteSuccess = true;
         remoteRes = res;
@@ -909,24 +978,54 @@ async function loginRemote(name, password){
       }
     } catch(netErr){
       if (netErr && (netErr.isServerError || (netErr.statusCode && netErr.statusCode >= 400))) {
+        netErr.isAuthFailure = (netErr.statusCode === 401 || netErr.statusCode === 429);
         throw netErr;
       }
-      console.warn('[auth] Remote server login unavailable:', netErr.message);
+      console.warn('[auth] Remote server login unavailable while online:', netErr.message);
+      const connErr = new Error('تعذر الاتصال بخادم التحقق حالياً؛ يرجى التحقق من الشبكة والمحاولة مرة أخرى');
+      connErr.isNetworkError = true;
+      throw connErr;
     }
   }
 
   if(remoteError){
-    throw new Error(remoteError);
+    const authErr = new Error(remoteError);
+    authErr.isAuthFailure = true;
+    authErr.isServerError = true;
+    authErr.statusCode = 401;
+    throw authErr;
   }
 
   // 2. Remote login succeeded
   if(remoteSuccess && remoteRes){
+    if (remoteRes.capabilities && typeof setServerCapabilities === 'function') {
+      setServerCapabilities(remoteRes.capabilities);
+    }
     if (remoteRes.sessionToken) {
-      state.sessionToken = remoteRes.sessionToken;
-      try {
-        sessionStorage.setItem('microerp_session_token', remoteRes.sessionToken);
-        localStorage.setItem('microerp_session_token', remoteRes.sessionToken);
-      } catch(e) {}
+      if (typeof setAuthTokens === 'function') {
+        setAuthTokens({
+          sessionToken: remoteRes.sessionToken,
+          refreshToken: remoteRes.refreshToken || null,
+          expiresAt: remoteRes.expiresAt || null,
+          rememberMe: shouldRemember
+        });
+      } else {
+        state.sessionToken = remoteRes.sessionToken;
+        try {
+          sessionStorage.setItem('microerp_session_token', remoteRes.sessionToken);
+          if (shouldRemember) localStorage.setItem('microerp_session_token', remoteRes.sessionToken);
+          else localStorage.removeItem('microerp_session_token');
+        } catch(e) { console.warn('[auth] token storage:', e); }
+      }
+    }
+    if (typeof updateSyncMeta === 'function') {
+      updateSyncMeta({
+        urlStatus: 'connected',
+        sessionState: 'valid',
+        sessionExpiresAt: remoteRes.expiresAt || null,
+        serverVersion: remoteRes.apiVersion || getSyncMeta().serverVersion || '1.1.0',
+        protocolVersion: Number(remoteRes.protocolVersion || 1)
+      });
     }
 
     const effectiveRole = remoteRes.role || 'cashier';
@@ -934,27 +1033,30 @@ async function loginRemote(name, password){
     const effectiveSecs = getEffectiveSections(remoteRes, remoteRes.sections);
 
     const userObj = {
-      ID: remoteRes.ID || ('usr_' + Date.now()),
+      ID: remoteRes.id || remoteRes.ID || ('usr_' + Date.now()),
       Name: remoteRes.name,
       Role: effectiveRole,
       Superuser: isSuper,
-      Sections: effectiveSecs
+      Sections: effectiveSecs,
+      PasswordState: remoteRes.passwordState || 'strong_pbkdf2',
+      MustChangePassword: Boolean(remoteRes.mustChangePassword),
+      PinEnabled: Boolean(remoteRes.pinEnabled),
+      Phone: remoteRes.phone || ''
     };
 
     if(!state.users) state.users = [];
     const idx = state.users.findIndex(u=>u.Name && u.Name.toLowerCase() === cleanName.toLowerCase());
     if(idx > -1) state.users[idx] = { ...state.users[idx], ...userObj }; else state.users.push(userObj);
-    
-    setCache('users', sanitizeUsersForStorage(state.users));
-    try { localStorage.setItem('microerp_users_permanent', JSON.stringify(sanitizeUsersForStorage(state.users))); } catch(e){}
 
-    // Cache in local Auth Vault with unique salt only when "Remember me" isn't explicitly unchecked
+    setCache('users', sanitizeUsersForStorage(state.users));
+    try { localStorage.setItem('microerp_users_permanent', JSON.stringify(sanitizeUsersForStorage(state.users))); } catch(e){ console.warn('[auth] permanent users save:', e); }
+
+    // Cache salted verifier in local Auth Vault (non-destructive across Remember Me toggles for non-admin shift reliability when remembered)
     try {
-      const remEl = (typeof document !== 'undefined' && document.getElementById) ? document.getElementById('loginRemember') : null;
-      const shouldRemember = remEl ? Boolean(remEl.checked) : true;
       const vault = getAuthVault();
+      const prevEntry = vault[cleanName.toLowerCase()] || {};
       if (shouldRemember) {
-        const { hash, salt } = await hashPasswordWithSalt(cleanPass);
+        const { hash, salt } = await hashPasswordWithSalt(trimmedPass);
         vault[cleanName.toLowerCase()] = {
           name: remoteRes.name,
           role: effectiveRole,
@@ -962,34 +1064,52 @@ async function loginRemote(name, password){
           sections: effectiveSecs,
           hash,
           salt,
+          pinHash: prevEntry.pinHash || '',
+          pinSalt: prevEntry.pinSalt || '',
           lastLogin: Date.now()
         };
       } else {
         delete vault[cleanName.toLowerCase()];
       }
       saveAuthVault(vault);
-    } catch(vaultErr){}
+    } catch(vaultErr){ console.warn('[auth] vault update:', vaultErr); }
 
     return {
+      id: userObj.ID,
       name: remoteRes.name,
       role: effectiveRole,
       superuser: isSuper,
       Superuser: isSuper,
       sections: effectiveSecs,
       sessionToken: remoteRes.sessionToken,
+      refreshToken: remoteRes.refreshToken || null,
+      expiresAt: remoteRes.expiresAt || null,
+      mustChangePassword: Boolean(remoteRes.mustChangePassword),
+      passwordState: remoteRes.passwordState || 'strong_pbkdf2',
+      pinEnabled: Boolean(remoteRes.pinEnabled),
+      phone: remoteRes.phone || '',
       isOffline: false
     };
   }
 
-  // 3. Fallback to local Auth Vault (Offline or Server Unreachable)
+  // 3. Fallback to local Auth Vault (Offline or explicit offline mode)
   const vault = getAuthVault();
   const vaultUser = vault[cleanName.toLowerCase()];
   if(vaultUser){
-    const valid = await verifyLocalPassword(cleanPass, vaultUser);
+    // Enforce 7-day offline lease freshness
+    const maxOfflineLeaseMs = 7 * 24 * 60 * 60 * 1000;
+    const lastVerified = Number(vaultUser.lastLogin || vaultUser.updatedAt || 0);
+    if (lastVerified && (Date.now() - lastVerified > maxOfflineLeaseMs)) {
+      const leaseErr = new Error('انتهت مهلة الدخول المحلي لهذا الحساب (7 أيام) — يلزم تسجيل الدخول أونلاين لتجديد الصلاحية');
+      leaseErr.isAuthFailure = true;
+      throw leaseErr;
+    }
+    const valid = await verifyLocalPassword(trimmedPass, vaultUser);
     if(valid){
       const effectiveRole = vaultUser.role || 'cashier';
       const isSuper = effectiveRole === 'admin' || !!vaultUser.superuser;
       const effectiveSecs = getEffectiveSections(vaultUser, vaultUser.sections);
+      if (typeof updateSyncMeta === 'function') updateSyncMeta({ sessionState: 'local_only' });
       return {
         name: vaultUser.name,
         role: effectiveRole,
@@ -1002,5 +1122,168 @@ async function loginRemote(name, password){
     }
   }
 
-  throw new Error('اسم المستخدم أو كلمة المرور غير صحيحة');
+  const badErr = new Error('اسم المستخدم أو كلمة المرور غير صحيحة');
+  badErr.isAuthFailure = true;
+  throw badErr;
+}
+
+/* ============================================================
+   Odoo 20 Password Policy, Auth Health, PIN & Session Helpers
+   ============================================================ */
+function evaluatePasswordStrength(pass, username) {
+  const s = String(pass || '');
+  const u = String(username || '').trim().toLowerCase();
+  if (!s) return { score: 0, label: 'أدخل كلمة المرور', tone: 'neutral', hints: [] };
+  const hints = [];
+  let score = 0;
+  if (s.length >= 8) score++; else hints.push('8 أحرف على الأقل');
+  if (s.length >= 11) score++;
+  if (/[a-z]/.test(s) && /[A-Z]/.test(s)) score++;
+  else if (/[a-zA-Z\u0600-\u06FF]/.test(s) && /\d/.test(s)) score++;
+  else hints.push('امزج بين الحروف والأرقام');
+  if (/[^a-zA-Z0-9\u0600-\u06FF\s]/.test(s) || (/[A-Z]/.test(s) && /[a-z]/.test(s) && /\d/.test(s))) score++;
+
+  const commonBad = ['1234', '12345', '123456', '12345678', 'admin', 'password', '0000', '1111'];
+  if (commonBad.includes(s.trim().toLowerCase()) || (u && s.trim().toLowerCase() === u)) {
+    return { score: 1, label: 'ضعيفة جداً (مرفوضة)', tone: 'red', hints: ['تجنب الأرقام الشائعة أو اسم المستخدم'] };
+  }
+  const clamped = Math.max(1, Math.min(4, score));
+  const map = [
+    null,
+    { label: 'ضعيفة', tone: 'red' },
+    { label: 'متوسطة', tone: 'amber' },
+    { label: 'جيدة', tone: 'blue' },
+    { label: 'قوية', tone: 'green' }
+  ];
+  return { score: clamped, label: map[clamped].label, tone: map[clamped].tone, hints };
+}
+
+function generateTempPassword(len = 12) {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789';
+  const bytes = new Uint8Array(len);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < len; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  let raw = '';
+  for (let i = 0; i < len; i++) {
+    raw += alphabet[bytes[i] % alphabet.length];
+  }
+  return raw.slice(0, 4) + '-' + raw.slice(4, 8) + '-' + raw.slice(8);
+}
+
+function getUserAuthHealth(u) {
+  if (!u) return { code: 'empty', label: 'غير معروف', tone: 'neutral', icon: 'help' };
+  if (String(u.Status || 'active').toLowerCase() === 'disabled') {
+    return { code: 'disabled', label: 'حساب موقوف', tone: 'red', icon: 'lock' };
+  }
+  if (u.MustChangePassword) {
+    return { code: 'must_change', label: 'مؤقت — بانتظار التغيير', tone: 'amber', icon: 'clock' };
+  }
+  const ps = String(u.PasswordState || '').trim();
+  if (ps === 'strong_pbkdf2') return { code: 'strong_pbkdf2', label: 'آمن ومشفّر v2', tone: 'green', icon: 'shieldCheck' };
+  if (ps === 'legacy_upgrade') return { code: 'legacy_upgrade', label: 'ترقية تلقائية عند الدخول', tone: 'blue', icon: 'shield' };
+  if (ps === 'plaintext_risk' || ps === 'empty') return { code: 'plaintext_risk', label: 'يحتاج تحديث فوري', tone: 'red', icon: 'shieldAlert' };
+  return { code: 'unknown', label: 'غير مفحوص (حدّث السحابة)', tone: 'neutral', icon: 'info' };
+}
+
+function syncVaultWithCloudUsers(cloudUsers) {
+  if (!Array.isArray(cloudUsers) || !cloudUsers.length) return;
+  try {
+    const vault = getAuthVault();
+    const activeNames = new Set(
+      cloudUsers
+        .filter(u => u && u.Name && String(u.Status || 'active').toLowerCase() !== 'disabled')
+        .map(u => String(u.Name).trim().toLowerCase())
+    );
+    let changed = false;
+    Object.keys(vault).forEach(k => {
+      if (!activeNames.has(k)) {
+        delete vault[k];
+        changed = true;
+      }
+    });
+    if (changed) saveAuthVault(vault);
+  } catch (e) { console.warn('[syncVaultWithCloudUsers]:', e); }
+}
+
+async function setLocalUserPin(username, pin) {
+  const key = String(username || '').trim().toLowerCase();
+  if (!key) return false;
+  const vault = getAuthVault();
+  const entry = vault[key] || { name: username };
+  if (!pin) {
+    delete entry.pinHash;
+    delete entry.pinSalt;
+  } else {
+    const { hash, salt } = await hashPasswordWithSalt(String(pin).trim());
+    entry.pinHash = hash;
+    entry.pinSalt = salt;
+  }
+  vault[key] = entry;
+  saveAuthVault(vault);
+  return true;
+}
+
+async function verifyLocalUserPin(username, pin) {
+  const key = String(username || '').trim().toLowerCase();
+  const vault = getAuthVault();
+  const entry = vault[key];
+  if (!entry || !entry.pinHash) return false;
+  return verifyLocalPassword(String(pin || '').trim(), { hash: entry.pinHash, salt: entry.pinSalt || '' });
+}
+
+async function changeOwnPasswordRemote(currentPassword, newPassword) {
+  const wasRemembered = Boolean(localStorage.getItem('microerp_session'));
+  const res = await apiPostDirect('changeOwnPassword', {
+    currentPassword: String(currentPassword || ''),
+    newPassword: String(newPassword || ''),
+    rememberMe: wasRemembered,
+    deviceId: typeof getDeviceId === 'function' ? getDeviceId() : 'web'
+  });
+  if (res && res.ok && res.sessionToken) {
+    if (typeof setAuthTokens === 'function') {
+      setAuthTokens({
+        sessionToken: res.sessionToken,
+        refreshToken: res.refreshToken || null,
+        expiresAt: res.expiresAt || null,
+        rememberMe: wasRemembered
+      });
+    }
+    if (state.user) {
+      state.user.mustChangePassword = false;
+      state.user.passwordState = 'strong_pbkdf2';
+    }
+  }
+  return res;
+}
+
+async function resetUserPasswordRemote({ userId, username, tempPassword, mustChangePassword = true }) {
+  return apiPostDirect('resetUserPassword', { userId, username, tempPassword, mustChangePassword });
+}
+
+async function fetchUserSessions(username) {
+  return apiGet('getUserSessions', { username: username || (state.user && state.user.name) || '', _force: true });
+}
+
+async function revokeUserSessionsRemote(username, sessionId) {
+  return apiPostDirect('revokeUserSessions', { username, sessionId: sessionId || '' });
+}
+
+async function setOwnPinRemote(pin, currentPassword) {
+  const res = await apiPostDirect('setOwnPin', { pin: String(pin || ''), currentPassword: String(currentPassword || '') });
+  if (res && res.ok && state.user && state.user.name) {
+    await setLocalUserPin(state.user.name, pin);
+    state.user.pinEnabled = Boolean(pin);
+  }
+  return res;
+}
+
+async function generateRecoveryCodesRemote() {
+  return apiPostDirect('generateRecoveryCodes', {});
+}
+
+async function adminRecoveryResetRemote(name, recoveryCode, newPassword) {
+  return apiPostDirect('adminRecoveryReset', { name, recoveryCode, newPassword });
 }

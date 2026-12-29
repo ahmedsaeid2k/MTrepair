@@ -108,6 +108,9 @@ function renderSettingsNavHeader(activeTabTitle, activeTabSubtitle){
 }
 
 function attachSettingsQuickTabEvents(main){
+  if(typeof updateSyncStatusPill === 'function'){
+    try { updateSyncStatusPill(); } catch(e){ console.warn('[settings] updateSyncStatusPill failed:', e); }
+  }
   main.querySelectorAll('[data-settings-quick-tab]').forEach(chip => {
     chip.onclick = ()=>{
       state.settingsTab = chip.dataset.settingsQuickTab;
@@ -181,12 +184,19 @@ function renderAppearanceSettings(main){
       <h3 style="margin-top:0;font-size:15.5px;">إعدادات مسبقة للثيم (Theme Presets)</h3>
       <p style="font-size:12.5px;color:var(--ink-secondary);margin-bottom:14px;">اختر أحد الثيمات الجاهزة لتغيير الواجهة بسرعة:</p>
       <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));gap:14px;">
-        <div id="presetOdoo" style="cursor:pointer;border:2px solid ${state.settings && state.settings.appTheme==='odoo'?'var(--primary)':'var(--line)'};background:#1e293b;color:#f1f5f9;padding:16px;border-radius:var(--radius);box-shadow:var(--card-shadow);transition:all 0.2s ease;">
+        <div id="presetOdoo20Light" style="cursor:pointer;border:2px solid ${state.settings && state.settings.appTheme==='odoo20'?'var(--primary)':'var(--line)'};background:#f6f7f9;color:#0f172a;padding:16px;border-radius:var(--radius);box-shadow:var(--card-shadow);transition:all 0.2s ease;">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <b style="font-size:14px;">Odoo (Dark)</b>
-            ${state.settings && state.settings.appTheme==='odoo'?'<span class="status-badge st-done">مفعل الآن</span>':''}
+            <b style="font-size:14px;">Odoo 20 Enterprise (فاتح)</b>
+            ${state.settings && state.settings.appTheme==='odoo20'?'<span class="status-badge st-done">مفعل الآن</span>':''}
           </div>
-          <div style="font-size:11.5px;color:#c4b5fd;">ثيم أودو مع اللون البنفسجي المميز.</div>
+          <div style="font-size:11.5px;color:#714B67;">تصميم أودو 20 الرسمي بأسطح هادئة ولون Plum المعتمد وتباين عالٍ.</div>
+        </div>
+        <div id="presetOdoo" style="cursor:pointer;border:2px solid ${state.settings && (state.settings.appTheme==='odoo20-dark'||state.settings.appTheme==='odoo')?'var(--primary)':'var(--line)'};background:#161b22;color:#f1f5f9;padding:16px;border-radius:var(--radius);box-shadow:var(--card-shadow);transition:all 0.2s ease;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <b style="font-size:14px;">Odoo 20 Enterprise (ليلي)</b>
+            ${state.settings && (state.settings.appTheme==='odoo20-dark'||state.settings.appTheme==='odoo')?'<span class="status-badge st-done">مفعل الآن</span>':''}
+          </div>
+          <div style="font-size:11.5px;color:#e2c6dd;">نسخة أودو 20 الداكنة المريحة للعين مع أسطح سبجية دقيقة.</div>
         </div>
         <div id="presetApple" style="cursor:pointer;border:2px solid ${state.settings && state.settings.appTheme==='apple'?'var(--primary)':'var(--line)'};background:#f8fafc;color:#0f172a;padding:16px;border-radius:var(--radius);box-shadow:var(--card-shadow);transition:all 0.2s ease;">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
@@ -194,13 +204,6 @@ function renderAppearanceSettings(main){
             ${state.settings && state.settings.appTheme==='apple'?'<span class="status-badge st-done">مفعل الآن</span>':''}
           </div>
           <div style="font-size:11.5px;color:#007aff;">ثيم شفاف ونظيف يشبه نظام macOS.</div>
-        </div>
-        <div id="presetGlass" style="cursor:pointer;border:2px solid ${state.settings && state.settings.appTheme==='glass'?'var(--primary)':'var(--line)'};background:#e0f2fe;color:#0f172a;padding:16px;border-radius:var(--radius);box-shadow:var(--card-shadow);transition:all 0.2s ease;">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <b style="font-size:14px;">Glass (Light)</b>
-            ${state.settings && state.settings.appTheme==='glass'?'<span class="status-badge st-done">مفعل الآن</span>':''}
-          </div>
-          <div style="font-size:11.5px;color:#0284c7;">مظهر زجاجي مع خلفية شفافة خفيفة.</div>
         </div>
         <div id="presetWin11" style="cursor:pointer;border:2px solid ${state.settings && state.settings.appTheme==='win11'?'var(--primary)':'var(--line)'};background:#f1f5f9;color:#0f172a;padding:16px;border-radius:var(--radius);box-shadow:var(--card-shadow);transition:all 0.2s ease;">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
@@ -263,16 +266,30 @@ function renderAppearanceSettings(main){
 
   attachSettingsQuickTabEvents(main);
 
-  document.getElementById('themeCardLight').onclick = ()=>{
+  document.getElementById('themeCardLight').onclick = async ()=>{
     if(state.settings) state.settings.appTheme = '';
     applyTheme('light');
-    saveSettingRemote('theme', 'light');
+    try {
+      const res = await saveSettingRemote('theme', 'light');
+      if(res && (res.queued || res.offline)){
+        showToast('تم حفظ المظهر محلياً وسيتم مزامنته عند الاتصال', 'warning');
+      }
+    } catch(e){
+      showToast('تم تطبيق المظهر محلياً وتعذرت المزامنة السحابية', 'warning');
+    }
     renderAppearanceSettings(main);
   };
-  document.getElementById('themeCardDark').onclick = ()=>{
+  document.getElementById('themeCardDark').onclick = async ()=>{
     if(state.settings) state.settings.appTheme = '';
     applyTheme('dark');
-    saveSettingRemote('theme', 'dark');
+    try {
+      const res = await saveSettingRemote('theme', 'dark');
+      if(res && (res.queued || res.offline)){
+        showToast('تم حفظ المظهر محلياً وسيتم مزامنته عند الاتصال', 'warning');
+      }
+    } catch(e){
+      showToast('تم تطبيق المظهر محلياً وتعذرت المزامنة السحابية', 'warning');
+    }
     renderAppearanceSettings(main);
   };
 
@@ -283,21 +300,41 @@ function renderAppearanceSettings(main){
     state.settings.primaryColor = primaryColor;
     setCache('settings', state.settings);
     applyThemeAndAppearance();
-    try { await saveSettingRemote('appTheme', presetName); } catch(e){}
-    try { await saveSettingRemote('primaryColor', primaryColor); } catch(e){}
-    try { await saveSettingRemote('theme', themeMode); } catch(e){}
-    showToast('تم تفعيل الثيم بنجاح', 'success');
+    let syncFailed = false;
+    let syncQueued = false;
+    const keys = [
+      ['appTheme', presetName],
+      ['primaryColor', primaryColor],
+      ['theme', themeMode]
+    ];
+    for(const [k, v] of keys){
+      try {
+        const res = await saveSettingRemote(k, v);
+        if(res && (res.queued || res.offline)) syncQueued = true;
+        else if(res && res.ok === false) syncFailed = true;
+      } catch(e){
+        console.warn('[appearance] failed to save remote setting:', k, e);
+        syncFailed = true;
+      }
+    }
+    if(syncFailed){
+      showToast('تم تطبيق الثيم محلياً، لكن تعذر الحفظ على السحابة', 'warning');
+    } else if(syncQueued){
+      showToast('تم تطبيق الثيم محلياً وحُفظ في طابور المزامنة', 'warning');
+    } else {
+      showToast('تم تفعيل الثيم وحفظه بنجاح', 'success');
+    }
     renderAppearanceSettings(main);
   };
 
+  const pOdoo20Light = document.getElementById('presetOdoo20Light');
+  if(pOdoo20Light) pOdoo20Light.onclick = () => applyPresetTheme('odoo20', 'light', '#714B67');
+
   const pOdoo = document.getElementById('presetOdoo');
-  if(pOdoo) pOdoo.onclick = () => applyPresetTheme('odoo', 'dark', '#4f46e5');
+  if(pOdoo) pOdoo.onclick = () => applyPresetTheme('odoo20-dark', 'dark', '#a87ca0');
 
   const pApple = document.getElementById('presetApple');
   if(pApple) pApple.onclick = () => applyPresetTheme('apple', 'light', '#007aff');
-
-  const pGlass = document.getElementById('presetGlass');
-  if(pGlass) pGlass.onclick = () => applyPresetTheme('glass', 'light', '#0284c7');
 
   const pWin11 = document.getElementById('presetWin11');
   if(pWin11) pWin11.onclick = () => applyPresetTheme('win11', 'light', '#0078d7');
@@ -344,12 +381,15 @@ function renderCompanySettings(main){
         </div>
       </div>
 
-      ${s.logoUrl ? `
+      ${(() => {
+        const safeLogo = (typeof safeImageUrl === 'function') ? safeImageUrl(s.logoUrl) : '';
+        return safeLogo ? `
         <div style="margin:8px 0 16px;padding:10px;background:var(--paper3);border-radius:var(--radius-sm);display:inline-flex;align-items:center;gap:12px;">
           <span style="font-size:11px;font-weight:700;color:var(--ink-secondary);">معاينة الشعار:</span>
-          <img src="${escapeHtml(s.logoUrl)}" style="max-height:45px;max-width:140px;object-fit:contain;">
+          <img src="${safeLogo}" alt="شعار الشركة" style="max-height:45px;max-width:140px;object-fit:contain;">
         </div>
-      ` : ''}
+      ` : '';
+      })()}
 
       <div class="grid2">
         <div class="field">
@@ -397,8 +437,13 @@ function renderCompanySettings(main){
   attachSettingsQuickTabEvents(main);
 
   document.getElementById('saveCompanySettingsBtn').onclick = async ()=>{
+    const rawLogo = document.getElementById('setLogoUrl').value.trim();
+    if(rawLogo && typeof safeImageUrl === 'function' && !safeImageUrl(rawLogo)){
+      showToast('رابط الشعار غير صالح (يُسمح فقط بـ https:// أو http:// أو data:image/)', 'error');
+      return;
+    }
     s.shopName = document.getElementById('setShopName').value.trim();
-    s.logoUrl = document.getElementById('setLogoUrl').value.trim();
+    s.logoUrl = rawLogo;
     s.shopPhone = document.getElementById('setShopPhone').value.trim();
     s.shopWhatsapp = document.getElementById('setShopWhatsapp').value.trim();
     s.waCountryCode = (document.getElementById('setWaCountryCode').value || '20').replace(/[^0-9]/g, '') || '20';
@@ -409,18 +454,34 @@ function renderCompanySettings(main){
     state.settings = s;
     setCache('settings', s);
     try {
-      await saveSettingRemote('shopName', s.shopName);
-      await saveSettingRemote('logoUrl', s.logoUrl);
-      await saveSettingRemote('shopPhone', s.shopPhone);
-      await saveSettingRemote('shopWhatsapp', s.shopWhatsapp);
-      await saveSettingRemote('waCountryCode', s.waCountryCode);
-      await saveSettingRemote('shopAddress', s.shopAddress);
-      await saveSettingRemote('shopTaxNumber', s.shopTaxNumber);
-      await saveSettingRemote('printFooterText', s.printFooterText);
-      showToast('تم حفظ بيانات الشركة والمطبوعات بنجاح', 'success');
+      const pairs = [
+        ['shopName', s.shopName],
+        ['logoUrl', s.logoUrl],
+        ['shopPhone', s.shopPhone],
+        ['shopWhatsapp', s.shopWhatsapp],
+        ['waCountryCode', s.waCountryCode],
+        ['shopAddress', s.shopAddress],
+        ['shopTaxNumber', s.shopTaxNumber],
+        ['printFooterText', s.printFooterText]
+      ];
+      let anyQueued = false;
+      let anyFailed = false;
+      for(const [k, v] of pairs){
+        const r = await saveSettingRemote(k, v);
+        if(r && (r.queued || r.offline)) anyQueued = true;
+        else if(r && r.ok === false) anyFailed = true;
+      }
+      if(anyFailed){
+        showToast('تم حفظ بيانات الشركة محلياً، وتعذرت مزامنة بعض الحقول مع السحابة', 'warning');
+      } else if(anyQueued){
+        showToast('تم حفظ بيانات الشركة محلياً وحُفظت في طابور المزامنة', 'warning');
+      } else {
+        showToast('تم حفظ بيانات الشركة والمطبوعات بنجاح', 'success');
+      }
       renderCompanySettings(main);
     } catch(e) {
-      showToast('تم حفظ بيانات الشركة محلياً (وضع غير متصل)', 'info');
+      console.warn('[company] remote save error:', e);
+      showToast('تم حفظ بيانات الشركة محلياً فقط (تعذر الاتصال بالخادم)', 'warning');
     }
   };
 }

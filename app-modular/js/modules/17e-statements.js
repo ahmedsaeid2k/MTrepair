@@ -1,26 +1,90 @@
 /* ============================================================
-   محرك كشوفات الحسابات التفصيلية للعملاء والموردين
+   محرك كشوفات الحسابات التفصيلية للعملاء والموردين + أعمار الديون (Odoo 20 Aging)
    ============================================================ */
+
+function _stmtLocalToday(){
+  return (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0,10);
+}
+
+function _stmtRound2(n){
+  if(typeof round2 === 'function') return round2(n);
+  const v = Number(n);
+  return Number.isFinite(v) ? Math.round((v + Number.EPSILON) * 100) / 100 : 0;
+}
+
+function _stmtExcludedInvRefs(){
+  if(typeof RECEIPT_EXCLUDED_INVOICE_REFS !== 'undefined' && Array.isArray(RECEIPT_EXCLUDED_INVOICE_REFS)){
+    return RECEIPT_EXCLUDED_INVOICE_REFS.map(x => String(x).toUpperCase());
+  }
+  return ['RECEIPT', 'MULTIPLERECEIPTS', 'POS', 'POS_SALE'];
+}
+
+function _stmtComputeAging(items){
+  const today = new Date(_stmtLocalToday() + 'T00:00:00');
+  const buckets = { b0_30: 0, b31_60: 0, b61_90: 0, b90p: 0, total: 0 };
+  (items || []).forEach(it => {
+    const amt = _stmtRound2(it.amount || 0);
+    if(amt <= 0.005) return;
+    const dStr = cleanDate(it.date) || _stmtLocalToday();
+    const dt = new Date(dStr + 'T00:00:00');
+    const days = isNaN(dt.getTime()) ? 0 : Math.max(0, Math.floor((today - dt) / 86400000));
+    if(days <= 30) buckets.b0_30 += amt;
+    else if(days <= 60) buckets.b31_60 += amt;
+    else if(days <= 90) buckets.b61_90 += amt;
+    else buckets.b90p += amt;
+    buckets.total += amt;
+  });
+  buckets.b0_30 = _stmtRound2(buckets.b0_30);
+  buckets.b31_60 = _stmtRound2(buckets.b31_60);
+  buckets.b61_90 = _stmtRound2(buckets.b61_90);
+  buckets.b90p = _stmtRound2(buckets.b90p);
+  buckets.total = _stmtRound2(buckets.total);
+  return buckets;
+}
+
+function _stmtRenderAgingBar(aging, title){
+  if(!aging || aging.total <= 0.005) return '';
+  return `
+    <div class="odoo-aging-table" style="display:grid;grid-template-columns:1.2fr repeat(4,1fr);gap:8px;padding:8px 20px;background:#fff;border-bottom:1px solid #e2e8f0;font-size:11px;align-items:center;">
+      <div style="font-weight:800;color:#334155;">${escapeHtml(title || 'أعمار الديون (Aging)')}</div>
+      <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:6px;padding:4px 8px;text-align:center;">
+        <div style="color:#166534;">0–30 يوم</div><div class="mono font-bold" style="color:#15803d;">${aging.b0_30.toLocaleString()}</div>
+      </div>
+      <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;padding:4px 8px;text-align:center;">
+        <div style="color:#1e40af;">31–60 يوم</div><div class="mono font-bold" style="color:#1d4ed8;">${aging.b31_60.toLocaleString()}</div>
+      </div>
+      <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:6px;padding:4px 8px;text-align:center;">
+        <div style="color:#92400e;">61–90 يوم</div><div class="mono font-bold" style="color:#b45309;">${aging.b61_90.toLocaleString()}</div>
+      </div>
+      <div style="background:${aging.b90p>0?'#fef2f2':'#f8fafc'};border:1px solid ${aging.b90p>0?'#fca5a5':'#e2e8f0'};border-radius:6px;padding:4px 8px;text-align:center;">
+        <div style="color:${aging.b90p>0?'#991b1b':'#64748b'};">+90 يوم</div><div class="mono font-bold" style="color:${aging.b90p>0?'#dc2626':'#475569'};">${aging.b90p.toLocaleString()}</div>
+      </div>
+    </div>
+  `;
+}
 
 function openCustomerStatementModal(custName, custPhone){
   const cTitle = (state.customers || []).find(c => extractCustomerName(c).toLowerCase() === custName.toLowerCase())?.title || '';
   const cPhone = custPhone || (state.customers || []).find(c => extractCustomerName(c).toLowerCase() === custName.toLowerCase())?.phone || '';
 
   const transactions = [];
+  const agingItems = [];
+  const excludedRefs = _stmtExcludedInvRefs();
 
   // 1. Receipts
   (state.receipts || []).forEach(r => {
     const rName = extractCustomerName(r);
     const rPhone = extractCustomerPhone(r);
-    const isMatch = (rName && rName.toLowerCase() === custName.toLowerCase()) || (cPhone && rPhone === cPhone);
+    const isMatch = (rName && rName.toLowerCase() === custName.toLowerCase()) || (cPhone && cPhone !== '0000000000' && rPhone === cPhone);
     if(isMatch){
       const totalDue = (typeof getReceiptTotalDue === 'function') ? getReceiptTotalDue(r) : (Number(r.cost || 0) + Number(r.partsCost || 0) + Number(r.otherAccountAmount || 0));
       const dep = Number(r.deposit || 0);
-      const devStr = `${r.device?.category||''} ${r.device?.brand||''} ${r.device?.model||''}`.trim();
+      const devStr = `${(r.device && r.device.category)||''} ${(r.device && r.device.brand)||''} ${(r.device && r.device.model)||''}`.trim();
       const faultStr = (Array.isArray(r.faults) && r.faults.length) ? r.faults.join('، ') : (r.faultNotes || 'صيانة');
+      const rDate = cleanDate(r.date) || _stmtLocalToday();
 
       transactions.push({
-        date: cleanDate(r.date) || r.date || '2026-01-01',
+        date: rDate,
         type: 'صيانة (أمر شغل)',
         icon: getSvgIcon('tool', 14),
         ref: '#' + (r.receiptNumber || r.id),
@@ -29,13 +93,19 @@ function openCustomerStatementModal(custName, custPhone){
         credit: 0
       });
 
-      const hasDepositInPayments = (state.payments || []).some(p => 
+      const rem = (typeof getReceiptRemaining === 'function')
+        ? getReceiptRemaining(r)
+        : Math.max(0, totalDue - dep + Number(r.refunded || 0));
+      if(rem > 0.005) agingItems.push({ date: rDate, amount: rem });
+
+      // Match deposit only by explicit deposit note/flag — avoid dropping coincidental equal installment
+      const hasDepositInPayments = (state.payments || []).some(p =>
         (String(p.ReceiptID) === String(r.id) || String(p.ReceiptID) === String(r.receiptNumber)) &&
-        (String(p.Note || '').includes('عربون') || String(p.Note || '').includes('مقدم') || Number(p.Amount) === dep)
+        (Boolean(p.IsDeposit) || String(p.Note || '').includes('عربون') || String(p.Note || '').includes('مقدم'))
       );
       if(dep > 0 && !hasDepositInPayments){
         transactions.push({
-          date: cleanDate(r.date) || r.date || '2026-01-01',
+          date: rDate,
           type: 'عربون استلام',
           icon: getSvgIcon('creditCard', 14),
           ref: '#' + (r.receiptNumber || r.id),
@@ -46,14 +116,22 @@ function openCustomerStatementModal(custName, custPhone){
       }
 
       if(Number(r.refunded || 0) > 0){
-        transactions.push({
-          date: cleanDate(r.updatedAt || r.date) || r.date || '2026-01-01',
-          type: 'استرداد مبالغ صيانة',
-          icon: '↩️',
-          ref: '#' + (r.receiptNumber || r.id),
-          desc: `مبلغ مسترد للعميل عن إيصال صيانة #${r.receiptNumber || r.id}`,
-          debit: Number(r.refunded),
-          credit: 0
+        const rRefunds = (Array.isArray(r.refunds) && r.refunds.length > 0) ? r.refunds : [{
+          amount: Number(r.refunded),
+          date: r.refundDate || r.updatedAt || r.date
+        }];
+        rRefunds.forEach(rf => {
+          const rfAmt = Number(rf.amount || 0);
+          if(rfAmt <= 0) return;
+          transactions.push({
+            date: cleanDate(rf.date) || cleanDate(r.refundDate || r.updatedAt || r.date) || rDate,
+            type: 'استرداد مبالغ صيانة',
+            icon: '↩️',
+            ref: '#' + (r.receiptNumber || r.id),
+            desc: `مبلغ مسترد للعميل عن إيصال صيانة #${r.receiptNumber || r.id}`,
+            debit: rfAmt,
+            credit: 0
+          });
         });
       }
     }
@@ -65,10 +143,10 @@ function openCustomerStatementModal(custName, custPhone){
     if(linkedReceipt){
       const rName = extractCustomerName(linkedReceipt);
       const rPhone = extractCustomerPhone(linkedReceipt);
-      const isMatch = (rName && rName.toLowerCase() === custName.toLowerCase()) || (cPhone && rPhone === cPhone);
+      const isMatch = (rName && rName.toLowerCase() === custName.toLowerCase()) || (cPhone && cPhone !== '0000000000' && rPhone === cPhone);
       if(isMatch){
         transactions.push({
-          date: cleanDate(p.Date) || p.Date || '2026-01-01',
+          date: cleanDate(p.Date) || _stmtLocalToday(),
           type: 'سداد دفعة صيانة',
           icon: getSvgIcon('wallet', 14),
           ref: '#' + (linkedReceipt.receiptNumber || p.ReceiptID),
@@ -80,17 +158,20 @@ function openCustomerStatementModal(custName, custPhone){
     }
   });
 
-  // 3. POS Sales
+  // 3. POS Sales (full & partial returns via state.returns)
   (state.sales || []).forEach(s => {
     const sName = String(s.CustomerName || '').trim().toLowerCase();
     const sPhone = String(s.CustomerPhone || '').trim();
-    const isMatch = (sName && sName === custName.toLowerCase()) || (cPhone && sPhone === cPhone);
+    const isMatch = (sName && sName === custName.toLowerCase()) || (cPhone && cPhone !== '0000000000' && sPhone === cPhone);
     if(isMatch){
       const tot = Number(s.Total || 0);
-      const paid = Number(s.AmountPaid != null ? s.AmountPaid : tot);
+      const rawPaid = Number(s.AmountPaid != null ? s.AmountPaid : (String(s.PaymentMethod||'').includes('آجل') ? 0 : tot));
+      const change = Number(s.ChangeDue != null ? s.ChangeDue : Math.max(0, rawPaid - tot));
+      const paid = Math.max(0, _stmtRound2(rawPaid - change));
+      const sDate = cleanDate(s.Date) || _stmtLocalToday();
 
       transactions.push({
-        date: cleanDate(s.Date) || s.Date || '2026-01-01',
+        date: sDate,
         type: 'مبيعات POS',
         icon: getSvgIcon('pos', 14),
         ref: '#' + String(s.ID).slice(-8),
@@ -99,75 +180,123 @@ function openCustomerStatementModal(custName, custPhone){
         credit: paid
       });
 
-      if(s.IsReturned){
-        const retDetails = s.ReturnDetails || {};
-        const retAmt = Number(retDetails.totalRefund != null ? retDetails.totalRefund : tot);
-        const retMethod = retDetails.refundMethod || s.PaymentMethod || 'نقدي';
+      const saleReturns = (state.returns || []).filter(ret => String(ret.SaleID) === String(s.ID));
+      let returnedAmtTotal = 0;
 
-        transactions.push({
-          date: cleanDate(retDetails.returnDate || s.Date) || s.Date || '2026-01-01',
-          type: 'مرتجع مبيعات POS',
-          icon: '↩️',
-          ref: retDetails.voucherNumber || ('#' + String(s.ID).slice(-8) + '-RET'),
-          desc: `مرتجع أصناف مبيعات (${retDetails.reason || 'إرجاع فاتورة'})`,
-          debit: 0,
-          credit: retAmt
-        });
-
-        const isDebtSettlementOnly = (retMethod.includes('آجل') || retMethod.includes('حساب'));
-        if(!isDebtSettlementOnly && paid > 0){
+      if(saleReturns.length > 0){
+        saleReturns.forEach(ret => {
+          const retAmt = Number(ret.RefundAmount || 0);
+          if(retAmt <= 0) return;
+          returnedAmtTotal += retAmt;
+          const retMethod = ret.RefundMethod || s.PaymentMethod || 'نقدي';
+          const retDate = cleanDate(ret.Date) || sDate;
           transactions.push({
-            date: cleanDate(retDetails.returnDate || s.Date) || s.Date || '2026-01-01',
-            type: 'استرداد نقدي لمرتجع',
-            icon: getSvgIcon('creditCard', 14),
-            ref: retDetails.voucherNumber || ('#' + String(s.ID).slice(-8) + '-RET'),
-            desc: `استرداد مبلغ المرتجع للعميل عبر [${retMethod}]`,
-            debit: Math.min(paid, retAmt),
-            credit: 0
+            date: retDate,
+            type: 'مرتجع مبيعات POS',
+            icon: '↩️',
+            ref: ret.CreditNoteNumber || ('#' + String(s.ID).slice(-8) + '-RET'),
+            desc: `مرتجع أصناف مبيعات (${ret.ItemsSummary || ret.Reason || 'إرجاع'})`,
+            debit: 0,
+            credit: retAmt
           });
+          const isDebtSettlementOnly = retMethod.includes('آجل') || retMethod.includes('حساب');
+          if(!isDebtSettlementOnly && paid > 0){
+            transactions.push({
+              date: retDate,
+              type: 'استرداد نقدي لمرتجع',
+              icon: getSvgIcon('creditCard', 14),
+              ref: ret.CreditNoteNumber || ('#' + String(s.ID).slice(-8) + '-RET'),
+              desc: `استرداد مبلغ المرتجع للعميل عبر [${retMethod}]`,
+              debit: Math.min(paid, retAmt),
+              credit: 0
+            });
+          }
+        });
+      } else if(s.IsReturned || s.IsPartiallyReturned){
+        const retDetails = s.ReturnDetails || {};
+        const retAmt = Number(retDetails.totalRefund != null ? retDetails.totalRefund : (s.IsReturned ? tot : 0));
+        if(retAmt > 0){
+          returnedAmtTotal += retAmt;
+          const retMethod = retDetails.refundMethod || s.PaymentMethod || 'نقدي';
+          transactions.push({
+            date: cleanDate(retDetails.returnDate || s.Date) || sDate,
+            type: 'مرتجع مبيعات POS',
+            icon: '↩️',
+            ref: retDetails.voucherNumber || ('#' + String(s.ID).slice(-8) + '-RET'),
+            desc: `مرتجع أصناف مبيعات (${retDetails.reason || 'إرجاع فاتورة'})`,
+            debit: 0,
+            credit: retAmt
+          });
+          const isDebtSettlementOnly = retMethod.includes('آجل') || retMethod.includes('حساب');
+          if(!isDebtSettlementOnly && paid > 0){
+            transactions.push({
+              date: cleanDate(retDetails.returnDate || s.Date) || sDate,
+              type: 'استرداد نقدي لمرتجع',
+              icon: getSvgIcon('creditCard', 14),
+              ref: retDetails.voucherNumber || ('#' + String(s.ID).slice(-8) + '-RET'),
+              desc: `استرداد مبلغ المرتجع للعميل عبر [${retMethod}]`,
+              debit: Math.min(paid, retAmt),
+              credit: 0
+            });
+          }
         }
       }
+
+      const saleRem = Math.max(0, _stmtRound2(tot - paid - returnedAmtTotal));
+      if(saleRem > 0.005) agingItems.push({ date: sDate, amount: saleRem });
     }
   });
 
-  // 4. Invoices
+  // 4. Direct Invoices (exclude RECEIPT / MULTIPLERECEIPTS / POS / POS_SALE)
   (state.invoices || []).forEach(inv => {
-    if(inv.ReferenceType !== 'Receipt' && inv.ReferenceType !== 'POS_Sale'){
+    const refUpper = String(inv.ReferenceType || '').toUpperCase();
+    if(!excludedRefs.includes(refUpper)){
       const invName = String(inv.CustomerName || '').trim().toLowerCase();
       const invPhone = String(inv.CustomerPhone || '').trim();
-      const isMatch = (invName && invName === custName.toLowerCase()) || (cPhone && invPhone === cPhone);
+      const isMatch = (invName && invName === custName.toLowerCase()) || (cPhone && cPhone !== '0000000000' && invPhone === cPhone);
       if(isMatch){
+        const tot = Number(inv.Total || 0);
+        const paid = Number(inv.AmountPaid || 0);
+        const invDate = cleanDate(inv.Date) || _stmtLocalToday();
         transactions.push({
-          date: cleanDate(inv.Date) || inv.Date || '2026-01-01',
+          date: invDate,
           type: 'فاتورة رسمية',
           icon: getSvgIcon('invoices', 14),
           ref: inv.InvoiceNumber || '#' + String(inv.ID).slice(-8),
           desc: `فاتورة: ${inv.ItemsSummary || 'خدمات ومنتجات'}`,
-          debit: Number(inv.Total || 0),
-          credit: Number(inv.AmountPaid || 0)
+          debit: tot,
+          credit: paid
         });
+        const invRem = Math.max(0, _stmtRound2(tot - paid));
+        if(invRem > 0.005) agingItems.push({ date: invDate, amount: invRem });
       }
     }
   });
 
-  // 5. Quotations & Projects (F8)
+  // 5. Executed Quotations only (exclude unbilled 'موافق عليه' quotes and already-invoiced quotes)
   (state.quotations || []).forEach(q => {
     const qName = String(q.CustomerName || '').trim().toLowerCase();
     const qPhone = String(q.CustomerPhone || '').trim();
-    const isMatch = (qName && qName === custName.toLowerCase()) || (cPhone && qPhone === cPhone);
-    const isExecuted = ['تم التنفيذ والتسليم', 'مكتمل', 'موافق عليه'].includes(String(q.Status || '').trim());
-    if(isMatch && isExecuted){
-      const tot = Number(q.Total || 0);
-      const paid = Number(q.AmountPaid != null ? q.AmountPaid : (q.Deposit != null ? q.Deposit : 0));
+    const isMatch = (qName && qName === custName.toLowerCase()) || (cPhone && cPhone !== '0000000000' && qPhone === cPhone);
+    const isExecuted = ['تم التنفيذ والتسليم', 'مكتمل'].includes(String(q.Status || '').trim());
+    const hasInvoice = (state.invoices || []).some(inv =>
+      String(inv.ReferenceID || '') === String(q.ID || '') || (q.QuotationNumber && String(inv.ReferenceID || '') === String(q.QuotationNumber))
+    );
+    if(isMatch && isExecuted && !hasInvoice){
+      const tot = Number(q.Total || 0) || 0;
+      const paid = Number(q.AmountPaid != null ? q.AmountPaid : (q.Deposit != null ? q.Deposit : 0)) || 0;
+      const qDate = cleanDate(q.Date) || _stmtLocalToday();
       transactions.push({
-        date: cleanDate(q.Date) || q.Date || '2026-01-01',
-        type: 'عرض سعر / مقايسة معتمدة',
+        date: qDate,
+        type: 'مقايسة منفذة',
         icon: getSvgIcon('fileText', 14),
         ref: '#' + (q.QuotationNumber || q.ID),
         desc: `مشروع / مقايسة: ${q.Title || q.Subject || 'تنفيذ توريد وتركيب'} [${q.Status}]`,
         debit: tot,
         credit: paid
       });
+      const qRem = Math.max(0, _stmtRound2(tot - paid));
+      if(qRem > 0.005) agingItems.push({ date: qDate, amount: qRem });
     }
   });
 
@@ -177,9 +306,9 @@ function openCustomerStatementModal(custName, custPhone){
   let totalDebit = 0;
   let totalCredit = 0;
   transactions.forEach(t => {
-    totalDebit += t.debit;
-    totalCredit += t.credit;
-    running = running + t.debit - t.credit;
+    totalDebit = _stmtRound2(totalDebit + t.debit);
+    totalCredit = _stmtRound2(totalCredit + t.credit);
+    running = _stmtRound2(running + t.debit - t.credit);
     t.balance = running;
   });
 
@@ -187,7 +316,8 @@ function openCustomerStatementModal(custName, custPhone){
     custName, custPhone, cTitle,
     transactions,
     totalDebit, totalCredit,
-    netBalance: running
+    netBalance: running,
+    aging: _stmtComputeAging(agingItems)
   };
 
   renderCustomerStatementModalView(statementData);
@@ -238,6 +368,7 @@ function renderCustomerStatementModalView(data){
           <div class="num mono font-bold" style="font-size:18px;margin-top:2px;color:${remColor};">${Math.abs(data.netBalance).toLocaleString()} ج.م</div>
         </div>
       </div>
+      ${_stmtRenderAgingBar(data.aging, 'أعمار ذمم العميل (AR Aging)')}
 
       <!-- Table Body -->
       <div style="padding:14px 20px;overflow-y:auto;flex:1;">
@@ -409,7 +540,7 @@ function shareCustomerStatementWhatsApp(data){
   }
   const statusStr = data.netBalance > 0 ? `الرصيد المتبقي المستحق: ${data.netBalance.toLocaleString()} ج.م` : (data.netBalance === 0 ? 'الحساب خالص بالكامل (0 ج.م)' : `رصيد دائن مسبق لكم: ${Math.abs(data.netBalance).toLocaleString()} ج.م`);
 
-  let text = `مرحباً ${data.custName} المحترم،\nتحية طيبة من مركز الصيانة\n\n*ملخص كشف الحساب المالي حتى تاريخ ${new Date().toISOString().slice(0,10)}:*\n` +
+  let text = `مرحباً ${data.custName} المحترم،\nتحية طيبة من مركز الصيانة\n\n*ملخص كشف الحساب المالي حتى تاريخ ${_stmtLocalToday()}:*\n` +
     `• إجمالي المعاملات والخدمات: ${data.totalDebit.toLocaleString()} ج.م\n` +
     `• إجمالي المبالغ المسددة: ${data.totalCredit.toLocaleString()} ج.م\n` +
     `--------------------------\n` +
@@ -435,16 +566,22 @@ function shareCustomerStatementWhatsApp(data){
 
 /* ---------------- Supplier Statement Modal & Views ---------------- */
 function openSupplierStatementModal(supName){
-  const sup = (state.suppliers || []).find(s => (s.Name||'').trim().toLowerCase() === supName.trim().toLowerCase()) || { Name: supName };
+  const supNameLow = String(supName || '').trim().toLowerCase();
+  const sup = (state.suppliers || []).find(s => (s.Name||'').trim().toLowerCase() === supNameLow) || { Name: supName };
+  const supId = sup.ID ? String(sup.ID) : '';
   const transactions = [];
+  const agingItems = [];
 
   // 1. Purchases
   (state.purchases || []).forEach(p => {
-    if((p.Supplier||'').trim().toLowerCase() === supName.trim().toLowerCase()){
+    const pSupMatch = (supId && p.SupplierID && String(p.SupplierID) === supId) ||
+                      ((p.Supplier||'').trim().toLowerCase() === supNameLow);
+    if(pSupMatch){
       const tot = Number(p.Total || 0);
-      const paid = Number(p.AmountPaid != null ? p.AmountPaid : tot);
+      const paid = Number(p.AmountPaid != null ? p.AmountPaid : (String(p.PaymentMethod||'').includes('آجل') ? 0 : tot));
+      const pDate = cleanDate(p.Date) || _stmtLocalToday();
       transactions.push({
-        date: cleanDate(p.Date) || p.Date || '2026-01-01',
+        date: pDate,
         type: 'فاتورة شراء وتوريد',
         icon: getSvgIcon('download', 14),
         ref: '#' + String(p.ID).slice(-8),
@@ -452,17 +589,47 @@ function openSupplierStatementModal(supName){
         credit: tot,
         debit: paid
       });
+      const pRem = Math.max(0, _stmtRound2(tot - paid));
+      if(pRem > 0.005) agingItems.push({ date: pDate, amount: pRem });
     }
   });
 
-  // 2. Supplier Expenses / Vouchers
+  // 1b. Purchase Returns (reduce AP)
+  (state.purchaseReturns || []).forEach(pr => {
+    const prMatch = (supId && pr.SupplierID && String(pr.SupplierID) === supId) ||
+                    ((pr.Supplier || '').trim().toLowerCase() === supNameLow);
+    if(prMatch){
+      const amt = Number(pr.Total || pr.Amount || 0);
+      if(amt > 0){
+        transactions.push({
+          date: cleanDate(pr.Date) || _stmtLocalToday(),
+          type: 'مرتجع مشتريات للمورد',
+          icon: '↩️',
+          ref: '#' + String(pr.ID || '').slice(-8),
+          desc: `مرتجع توريد: ${pr.ItemsSummary || pr.Reason || ''}`,
+          credit: 0,
+          debit: amt
+        });
+      }
+    }
+  });
+
+  // 2. Supplier Expenses / Vouchers (strict match by SupplierID / Supplier name — no loose substring)
+  const supCats = ['سداد موردين ومشتريات', 'سداد موردين', 'موردين', 'الموردين'];
   (state.expenses || []).forEach(exp => {
-    const isSupplier = (exp.Supplier && exp.Supplier.trim().toLowerCase() === supName.trim().toLowerCase()) ||
-                       (exp.Category === 'سداد موردين ومشتريات' && exp.Title.toLowerCase().includes(supName.toLowerCase()));
-    if(isSupplier){
+    const expSupIdMatch = supId && exp.SupplierID && String(exp.SupplierID) === supId;
+    const expSupNameMatch = exp.Supplier && String(exp.Supplier).trim().toLowerCase() === supNameLow;
+    const isSupCat = supCats.includes(String(exp.Category || '').trim());
+    const exactTitleMatch = isSupCat && !exp.Supplier && (
+      String(exp.Title || '').trim().toLowerCase() === supNameLow ||
+      String(exp.Title || '').trim().toLowerCase() === `سداد مورد: ${supNameLow}` ||
+      String(exp.Title || '').trim().toLowerCase() === `سداد للمورد: ${supNameLow}`
+    );
+    if(expSupIdMatch || expSupNameMatch || exactTitleMatch){
       const amt = Number(exp.Amount || 0);
+      if(amt <= 0) return;
       transactions.push({
-        date: cleanDate(exp.Date) || exp.Date || '2026-01-01',
+        date: cleanDate(exp.Date) || _stmtLocalToday(),
         type: 'سند صرف وسداد',
         icon: getSvgIcon('wallet', 14),
         ref: exp.Reference || '#' + String(exp.ID).slice(-8),
@@ -479,9 +646,9 @@ function openSupplierStatementModal(supName){
   let totalPurchases = 0;
   let totalPaid = 0;
   transactions.forEach(t => {
-    totalPurchases += t.credit;
-    totalPaid += t.debit;
-    running = running + t.credit - t.debit;
+    totalPurchases = _stmtRound2(totalPurchases + t.credit);
+    totalPaid = _stmtRound2(totalPaid + t.debit);
+    running = _stmtRound2(running + t.credit - t.debit);
     t.balance = running;
   });
 
@@ -489,7 +656,8 @@ function openSupplierStatementModal(supName){
     supName, supPhone: sup.Phone || sup.phone || '',
     transactions,
     totalPurchases, totalPaid,
-    netBalance: running
+    netBalance: running,
+    aging: _stmtComputeAging(agingItems)
   };
 
   renderSupplierStatementModalView(statementData);
@@ -539,6 +707,7 @@ function renderSupplierStatementModalView(data){
           <div class="num mono font-bold" style="font-size:18px;margin-top:2px;color:${remColor};">${Math.abs(data.netBalance).toLocaleString()} ج.م</div>
         </div>
       </div>
+      ${_stmtRenderAgingBar(data.aging, 'أعمار ذمم المورد (AP Aging)')}
 
       <!-- Table Body -->
       <div style="padding:14px 20px;overflow-y:auto;flex:1;">
@@ -710,7 +879,7 @@ function shareSupplierStatementWhatsApp(data){
   }
   const statusStr = data.netBalance > 0 ? `الرصيد المستحق لكم طرفنا: ${data.netBalance.toLocaleString()} ج.م` : (data.netBalance === 0 ? 'الحساب خالص بالكامل (0 ج.م)' : `رصيد دائن مدفوع مقدماً: ${Math.abs(data.netBalance).toLocaleString()} ج.م`);
 
-  let text = `السادة / ${data.supName} المحترمين،\nتحية طيبة\n\n*ملخص كشف حساب التوريدات والمشتريات حتى تاريخ ${new Date().toISOString().slice(0,10)}:*\n` +
+  let text = `السادة / ${data.supName} المحترمين،\nتحية طيبة\n\n*ملخص كشف حساب التوريدات والمشتريات حتى تاريخ ${_stmtLocalToday()}:*\n` +
     `• إجمالي التوريدات والمشتريات: ${data.totalPurchases.toLocaleString()} ج.م\n` +
     `• إجمالي المسدد لكم (سندات الصرف): ${data.totalPaid.toLocaleString()} ج.م\n` +
     `--------------------------\n` +
@@ -743,21 +912,63 @@ window.shareSupplierStatementWhatsApp = shareSupplierStatementWhatsApp;
 
 function renderBonusPage(main){
   main.innerHTML = `
-    <div class="top-header"><div><h2 class="page-title">${getSvgIcon("tag", 22)} مكافآت الفنيين</h2></div></div>
+    <div class="top-header">
+      <div><h2 class="page-title">${getSvgIcon("tag", 22)} مكافآت الفنيين</h2></div>
+      <button class="btn btn-primary btn-sm" id="saveBonusesBtn" disabled>${getSvgIcon("check", 14)} حفظ المكافآت</button>
+    </div>
     <div class="card">
       <div class="field"><label>اختر الفني</label>
-        <select id="bTech"><option value="">-- اختر فني --</option>${state.technicians.map(t=>`<option>${t}</option>`).join('')}</select>
+        <select id="bTech"><option value="">-- اختر فني --</option>${(state.technicians||[]).map(t=>`<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('')}</select>
       </div>
       <div id="bonusResult"></div>
     </div>
   `;
+  const dirtyMap = new Map();
+  const saveBtn = document.getElementById('saveBonusesBtn');
+
   document.getElementById('bTech').onchange = (e)=>{
+    dirtyMap.clear();
+    if(saveBtn) saveBtn.disabled = true;
     const tech = e.target.value;
-    const list = state.receipts.filter(r=>r.technician===tech);
+    const list = (state.receipts||[]).filter(r=>r.technician===tech);
     const box = document.getElementById('bonusResult');
     if(!tech || !list.length){ box.innerHTML = '<div class="empty">لا توجد إيصالات منجزة لهذا الفني.</div>'; return; }
     box.innerHTML = `<div class="table-wrap" style="margin-top:12px;"><table><thead><tr><th>الإيصال</th><th>التاريخ</th><th>الجهاز</th><th>الحالة</th><th>المكافأة (ج.م)</th></tr></thead><tbody>
-      ${list.map(r=>`<tr><td>${r.receiptNumber}</td><td>${cleanDate(r.date)}</td><td>${r.device.category}</td><td>${r.status}</td><td><input type="number" value="${r.bonus||0}" style="width:80px;" data-bid="${r.id}"></td></tr>`).join('')}
+      ${list.map(r=>`<tr><td class="mono">${escapeHtml(r.receiptNumber||r.id)}</td><td>${escapeHtml(cleanDate(r.date))}</td><td>${escapeHtml((r.device && r.device.category)||'-')}</td><td>${escapeHtml(r.status||'')}</td><td><input type="number" min="0" step="any" value="${Number(r.bonus||0)}" style="width:90px;" data-bid="${escapeHtml(r.id)}"></td></tr>`).join('')}
     </tbody></table></div>`;
+    box.querySelectorAll('[data-bid]').forEach(inp => {
+      inp.oninput = () => {
+        const val = Math.max(0, Number(inp.value) || 0);
+        dirtyMap.set(inp.dataset.bid, val);
+        if(saveBtn) saveBtn.disabled = dirtyMap.size === 0;
+      };
+    });
   };
+
+  if(saveBtn){
+    saveBtn.onclick = async () => {
+      if(dirtyMap.size === 0) return;
+      saveBtn.disabled = true;
+      let okCount = 0, queuedCount = 0, failCount = 0;
+      for(const [rid, val] of dirtyMap.entries()){
+        const r = (state.receipts||[]).find(x => String(x.id) === String(rid));
+        if(!r) continue;
+        const prev = r.bonus;
+        r.bonus = _stmtRound2(val);
+        try {
+          const res = (typeof saveReceiptRemote === 'function') ? await saveReceiptRemote(r) : null;
+          if(res && (res.queued || res.offline)) queuedCount++;
+          else okCount++;
+        } catch(err){
+          r.bonus = prev;
+          failCount++;
+        }
+      }
+      setCache('receipts', state.receipts);
+      dirtyMap.clear();
+      if(failCount > 0) showToast(`تعذر حفظ ${failCount} مكافأة (تم حفظ ${okCount})`, 'error');
+      else if(queuedCount > 0) showToast(`حُفظت المكافآت (${queuedCount} في طابور المزامنة)`, 'warning');
+      else showToast(`تم حفظ ${okCount} مكافأة بنجاح`, 'success');
+    };
+  }
 }

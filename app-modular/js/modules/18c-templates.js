@@ -237,9 +237,16 @@ function attachPosSettingsEvents(main){
       posSettings.shortcutItemIds = (posSettings.shortcutItemIds || []).filter(id => String(id) !== rmId);
       state.settings.pos = posSettings;
       setCache('settings', state.settings);
-      try { await saveSettingRemote('pos', JSON.stringify(posSettings)); } catch(e){}
+      try {
+        const res = await saveSettingRemote('pos', JSON.stringify(posSettings));
+        if(res && (res.queued || res.offline)) showToast('تمت إزالة الصنف محلياً وحُفظت في طابور المزامنة', 'warning');
+        else if(res && res.ok === false) showToast('تمت إزالة الصنف محلياً، تعذرت المزامنة السحابية', 'warning');
+        else showToast('تمت إزالة الصنف من القائمة السريعة', 'info');
+      } catch(e){
+        console.warn('[posSettings] remove shortcut sync failed:', e);
+        showToast('تمت إزالة الصنف محلياً فقط (تعذر الاتصال)', 'warning');
+      }
       renderPosSettings(main);
-      showToast('تمت إزالة الصنف من القائمة السريعة', 'info');
     };
   });
 
@@ -258,9 +265,16 @@ function attachPosSettingsEvents(main){
         posSettings.shortcutItemIds.push(val);
         state.settings.pos = posSettings;
         setCache('settings', state.settings);
-        try { await saveSettingRemote('pos', JSON.stringify(posSettings)); } catch(e){}
+        try {
+          const res = await saveSettingRemote('pos', JSON.stringify(posSettings));
+          if(res && (res.queued || res.offline)) showToast('تمت إضافة الصنف محلياً وحُفظت في طابور المزامنة', 'warning');
+          else if(res && res.ok === false) showToast('تمت إضافة الصنف محلياً، تعذرت المزامنة السحابية', 'warning');
+          else showToast('تمت إضافة الصنف إلى الأصناف السريعة بنجاح', 'success');
+        } catch(e){
+          console.warn('[posSettings] add shortcut sync failed:', e);
+          showToast('تمت إضافة الصنف محلياً فقط (تعذر الاتصال)', 'warning');
+        }
         renderPosSettings(main);
-        showToast('تمت إضافة الصنف إلى الأصناف السريعة بنجاح', 'success');
       }
     };
   }
@@ -344,9 +358,12 @@ function attachPosSettingsEvents(main){
       posSettings.showLogoOnReceipt = document.getElementById('posShowLogoOnReceipt').checked;
       posSettings.allowNegativeStock = document.getElementById('posAllowNegativeStock').checked;
       posSettings.enableTax = document.getElementById('posEnableTax').checked;
-      posSettings.taxRate = Number(document.getElementById('posTaxRate').value) || 14;
-      posSettings.maxDiscountPercent = Number(document.getElementById('posMaxDiscountPercent').value) || 0;
-      posSettings.maxDiscountAmount = Number(document.getElementById('posMaxDiscountAmount').value) || 0;
+      const taxRateRaw = Number(document.getElementById('posTaxRate').value);
+      posSettings.taxRate = Number.isFinite(taxRateRaw) ? Math.max(0, taxRateRaw) : 14;
+      const maxDiscPctRaw = Number(document.getElementById('posMaxDiscountPercent').value);
+      posSettings.maxDiscountPercent = Number.isFinite(maxDiscPctRaw) ? Math.max(0, Math.min(100, maxDiscPctRaw)) : 0;
+      const maxDiscAmtRaw = Number(document.getElementById('posMaxDiscountAmount').value);
+      posSettings.maxDiscountAmount = Number.isFinite(maxDiscAmtRaw) ? Math.max(0, maxDiscAmtRaw) : 0;
       posSettings.preventBelowCost = document.getElementById('posPreventBelowCost').checked;
       posSettings.paymentMethods = payMethods;
       posSettings.quickServices = quickServices;
@@ -355,10 +372,13 @@ function attachPosSettingsEvents(main){
       setCache('settings', state.settings);
 
       try {
-        await saveSettingRemote('pos', JSON.stringify(posSettings));
-        showToast('تم حفظ كافة إعدادات نقطة البيع وخيارات الدفع بنجاح', 'success');
+        const res = await saveSettingRemote('pos', JSON.stringify(posSettings));
+        if(res && (res.queued || res.offline)) showToast('تم حفظ إعدادات نقطة البيع محلياً وحُفظت في طابور المزامنة', 'warning');
+        else if(res && res.ok === false) showToast('تم حفظ الإعدادات محلياً، لكن تعذرت المزامنة مع السحابة', 'warning');
+        else showToast('تم حفظ كافة إعدادات نقطة البيع وخيارات الدفع بنجاح', 'success');
       } catch(e) {
-        showToast('تم حفظ إعدادات الـ POS محلياً', 'info');
+        console.warn('[posSettings] save failed:', e);
+        showToast('تم حفظ إعدادات الـ POS محلياً فقط (تعذر الاتصال)', 'warning');
       }
       renderPosSettings(main);
     };
@@ -431,8 +451,8 @@ function renderWhatsappSettings(main){
       </div>
 
       <div class="field">
-        <label>نص قالب الرسالة لحالة: <b>${(waKeys.find(w=>w.k===activeWaKey)||{}).label}</b></label>
-        <textarea id="waTemplateTextarea" style="min-height:160px;font-size:13.5px;line-height:1.6;font-family:inherit;">${currentContent}</textarea>
+        <label>نص قالب الرسالة لحالة: <b>${escapeHtml((waKeys.find(w=>w.k===activeWaKey)||{}).label || '')}</b></label>
+        <textarea id="waTemplateTextarea" style="min-height:160px;font-size:13.5px;line-height:1.6;font-family:inherit;">${escapeHtml(currentContent)}</textarea>
       </div>
 
       <!-- Live Simulated WhatsApp Preview Card -->
@@ -602,7 +622,7 @@ function renderWarrantySettings(main){
     <div class="card" style="border-right:4px solid var(--blue);">
       <h3 style="margin-top:0;font-size:15px;color:var(--blue-text);">بنود وشروط إيصال استلام الصيانة (ورقة A5)</h3>
       <p style="font-size:12px;color:var(--ink-secondary);margin-bottom:10px;">هذه البنود تطبع أسفل إيصال استلام الصيانة الأصلي:</p>
-      <textarea id="setTermsText" style="min-height:120px;font-size:12.5px;line-height:1.6;">${currentTerms}</textarea>
+      <textarea id="setTermsText" style="min-height:120px;font-size:12.5px;line-height:1.6;">${escapeHtml(currentTerms)}</textarea>
       <div style="display:flex;justify-content:space-between;margin-top:10px;">
         <button class="btn btn-ghost btn-xs" id="resetTermsBtn">↩ استعادة البنود الافتراضية</button>
         <button class="btn btn-primary btn-sm" id="saveTermsBtn">${getSvgIcon("check", 14)} حفظ بنود إيصال الصيانة</button>
@@ -613,7 +633,7 @@ function renderWarrantySettings(main){
     <div class="card" style="border-right:4px solid var(--purple);">
       <h3 style="margin-top:0;font-size:15px;color:var(--purple-text);">شروط وملاحظات الفاتورة الضريبية الرسمية</h3>
       <p style="font-size:12px;color:var(--ink-secondary);margin-bottom:10px;">تظهر أسفل الفواتير الضريبية ومبيعات الكاشير:</p>
-      <textarea id="setInvTermsText" style="min-height:90px;font-size:12.5px;line-height:1.6;">${currentInvTerms}</textarea>
+      <textarea id="setInvTermsText" style="min-height:90px;font-size:12.5px;line-height:1.6;">${escapeHtml(currentInvTerms)}</textarea>
       <div style="display:flex;justify-content:space-between;margin-top:10px;">
         <button class="btn btn-ghost btn-xs" id="resetInvTermsBtn">↩ استعادة الافتراضي</button>
         <button class="btn btn-primary btn-sm" id="saveInvTermsBtn">${getSvgIcon("check", 14)} حفظ شروط الفاتورة</button>
@@ -624,7 +644,7 @@ function renderWarrantySettings(main){
     <div class="card" style="border-right:4px solid var(--cyan);">
       <h3 style="margin-top:0;font-size:15px;color:var(--cyan-text);">شروط وأحكام عرض الأسعار وبيان التكلفة</h3>
       <p style="font-size:12px;color:var(--ink-secondary);margin-bottom:10px;">تظهر أسفل صفحة عرض السعر الصادر للعميل:</p>
-      <textarea id="setQuoteTermsText" style="min-height:90px;font-size:12.5px;line-height:1.6;">${currentQuoteTerms}</textarea>
+      <textarea id="setQuoteTermsText" style="min-height:90px;font-size:12.5px;line-height:1.6;">${escapeHtml(currentQuoteTerms)}</textarea>
       <div style="display:flex;justify-content:space-between;margin-top:10px;">
         <button class="btn btn-ghost btn-xs" id="resetQuoteTermsBtn">↩ استعادة الافتراضي</button>
         <button class="btn btn-primary btn-sm" id="saveQuoteTermsBtn">${getSvgIcon("check", 14)} حفظ شروط عرض السعر</button>
@@ -639,7 +659,7 @@ function renderWarrantySettings(main){
       <p style="font-size:12px;color:var(--ink-secondary);margin-bottom:10px;">
         تطبع هذه البنود عند الضغط على زر <b>"طباعة اتفاق وشروط العرض"</b> لطباعة عقد رسمي ملزم للطرفين مع جدول سداد الدفعات وتوقيعات الاستلام:
       </p>
-      <textarea id="setAgreementTermsText" style="min-height:140px;font-size:12.5px;line-height:1.7;">${currentAgreementTerms}</textarea>
+      <textarea id="setAgreementTermsText" style="min-height:140px;font-size:12.5px;line-height:1.7;">${escapeHtml(currentAgreementTerms)}</textarea>
       <div style="display:flex;justify-content:space-between;margin-top:10px;">
         <button class="btn btn-ghost btn-xs" id="resetAgreementTermsBtn">↩ استعادة بنود العقد الافتراضية</button>
         <button class="btn btn-primary btn-sm" id="saveAgreementTermsBtn">${getSvgIcon("check", 14)} حفظ بنود العقد والاتفاق</button>
@@ -722,8 +742,8 @@ function renderDevicesSettings(main){
       
       <div class="chip-group" style="margin-bottom:16px;">
         ${categories.map(cat => `
-          <div class="chip ${cat===selectedCat?'sel':''}" data-select-cat="${cat}">
-            ${cat}
+          <div class="chip ${cat===selectedCat?'sel':''}" data-select-cat="${escapeHtml(cat)}">
+            ${escapeHtml(cat)}
           </div>
         `).join('')}
       </div>
@@ -736,21 +756,21 @@ function renderDevicesSettings(main){
       <hr style="border:none;border-top:1px solid var(--line);margin:18px 0;">
 
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-        <h3 style="margin:0;font-size:15px;">2. الماركات والأنواع التابعة لـ: <span style="color:var(--primary);">${selectedCat}</span></h3>
-        ${categories.length > 1 ? `<button class="btn btn-ghost btn-xs" id="deleteCurrentCatBtn" style="color:var(--red);">${getSvgIcon("trash", 13)} حذف فئة "${selectedCat}"</button>` : ''}
+        <h3 style="margin:0;font-size:15px;">2. الماركات والأنواع التابعة لـ: <span style="color:var(--primary);">${escapeHtml(selectedCat)}</span></h3>
+        ${categories.length > 1 ? `<button class="btn btn-ghost btn-xs" id="deleteCurrentCatBtn" style="color:var(--red);">${getSvgIcon("trash", 13)} حذف فئة "${escapeHtml(selectedCat)}"</button>` : ''}
       </div>
 
       <div class="chip-group" style="margin-bottom:16px;">
         ${brandsList.map(b => `
           <div class="chip sel" style="display:inline-flex;align-items:center;gap:6px;">
-            <span>${b}</span>
-            <span class="remove-brand-btn" data-brand="${b}" style="cursor:pointer;color:#fca5a5;font-weight:900;" title="حذف الماركة">&times;</span>
+            <span>${escapeHtml(b)}</span>
+            <span class="remove-brand-btn" data-brand="${escapeHtml(b)}" style="cursor:pointer;color:#fca5a5;font-weight:900;" title="حذف الماركة" role="button" tabindex="0" aria-label="حذف الماركة">&times;</span>
           </div>
         `).join('')}
       </div>
 
       <div style="display:flex;gap:10px;">
-        <input id="newBrandInput" placeholder="إضافة ماركة جديدة لـ ${selectedCat} (مثال: Sony / Xiaomi)" style="flex:1;">
+        <input id="newBrandInput" placeholder="إضافة ماركة جديدة لـ ${escapeHtml(selectedCat)} (مثال: Sony / Xiaomi)" style="flex:1;">
         <button class="btn btn-primary btn-sm" id="addNewBrandBtn">${getSvgIcon("plus", 13)} إضافة ماركة</button>
       </div>
     </div>
@@ -769,12 +789,21 @@ function renderDevicesSettings(main){
     const v = document.getElementById('newCatInput').value.trim();
     if(!v) return;
     if(brandsObj[v]){ showToast('هذه الفئة موجودة بالفعل', 'error'); return; }
+    const prevBrands = JSON.parse(JSON.stringify(brandsObj));
     brandsObj[v] = ['أخرى'];
     state.settings.brands = brandsObj;
     state.selectedDeviceCat = v;
     setCache('settings', state.settings);
-    await saveSettingRemote('brands', JSON.stringify(brandsObj));
-    showToast(`تمت إضافة فئة (${v}) بنجاح`, 'success');
+    try {
+      const res = await saveSettingRemote('brands', JSON.stringify(brandsObj));
+      if(res && (res.queued || res.offline)) showToast(`تمت إضافة فئة (${v}) محلياً وحُفظت في طابور المزامنة`, 'warning');
+      else if(res && res.ok === false) throw new Error(res.error || 'فشل الحفظ السحابي');
+      else showToast(`تمت إضافة فئة (${v}) بنجاح`, 'success');
+    } catch(e){
+      state.settings.brands = prevBrands;
+      setCache('settings', state.settings);
+      showToast('تعذر حفظ الفئة الجديدة: ' + (e.message || ''), 'error');
+    }
     renderDevicesSettings(main);
   };
 
@@ -783,11 +812,20 @@ function renderDevicesSettings(main){
     if(!v) return;
     if(!brandsObj[selectedCat]) brandsObj[selectedCat] = [];
     if(brandsObj[selectedCat].includes(v)){ showToast('هذه الماركة مضافة مسبقاً', 'error'); return; }
+    const prevBrands = JSON.parse(JSON.stringify(brandsObj));
     brandsObj[selectedCat].push(v);
     state.settings.brands = brandsObj;
     setCache('settings', state.settings);
-    await saveSettingRemote('brands', JSON.stringify(brandsObj));
-    showToast(`تمت إضافة الماركة (${v}) بنجاح`, 'success');
+    try {
+      const res = await saveSettingRemote('brands', JSON.stringify(brandsObj));
+      if(res && (res.queued || res.offline)) showToast(`تمت إضافة الماركة (${v}) محلياً وحُفظت في طابور المزامنة`, 'warning');
+      else if(res && res.ok === false) throw new Error(res.error || 'فشل الحفظ السحابي');
+      else showToast(`تمت إضافة الماركة (${v}) بنجاح`, 'success');
+    } catch(e){
+      state.settings.brands = prevBrands;
+      setCache('settings', state.settings);
+      showToast('تعذر حفظ الماركة: ' + (e.message || ''), 'error');
+    }
     renderDevicesSettings(main);
   };
 
@@ -795,11 +833,20 @@ function renderDevicesSettings(main){
     btn.onclick = async (e)=>{
       e.stopPropagation();
       const b = btn.dataset.brand;
+      const prevBrands = JSON.parse(JSON.stringify(brandsObj));
       brandsObj[selectedCat] = brandsObj[selectedCat].filter(x => x !== b);
       state.settings.brands = brandsObj;
       setCache('settings', state.settings);
-      await saveSettingRemote('brands', JSON.stringify(brandsObj));
-      showToast(`تم حذف الماركة (${b})`, 'info');
+      try {
+        const res = await saveSettingRemote('brands', JSON.stringify(brandsObj));
+        if(res && (res.queued || res.offline)) showToast(`تم حذف الماركة (${b}) محلياً وحُفظت في طابور المزامنة`, 'warning');
+        else if(res && res.ok === false) throw new Error(res.error || 'فشل الحفظ السحابي');
+        else showToast(`تم حذف الماركة (${b})`, 'info');
+      } catch(err){
+        state.settings.brands = prevBrands;
+        setCache('settings', state.settings);
+        showToast('تعذر حذف الماركة: ' + (err.message || ''), 'error');
+      }
       renderDevicesSettings(main);
     };
   });
@@ -815,12 +862,21 @@ function renderDevicesSettings(main){
         confirmClass: 'btn-danger'
       });
       if(ok){
+        const prevBrands = JSON.parse(JSON.stringify(brandsObj));
         delete brandsObj[selectedCat];
         state.settings.brands = brandsObj;
         state.selectedDeviceCat = Object.keys(brandsObj)[0] || 'لابتوب';
         setCache('settings', state.settings);
-        await saveSettingRemote('brands', JSON.stringify(brandsObj));
-        showToast(`تم حذف الفئة بنجاح`, 'info');
+        try {
+          const res = await saveSettingRemote('brands', JSON.stringify(brandsObj));
+          if(res && (res.queued || res.offline)) showToast('تم حذف الفئة محلياً وحُفظت في طابور المزامنة', 'warning');
+          else if(res && res.ok === false) throw new Error(res.error || 'فشل الحفظ السحابي');
+          else showToast(`تم حذف الفئة بنجاح`, 'info');
+        } catch(err){
+          state.settings.brands = prevBrands;
+          setCache('settings', state.settings);
+          showToast('تعذر حذف الفئة: ' + (err.message || ''), 'error');
+        }
         renderDevicesSettings(main);
       }
     };
@@ -843,8 +899,8 @@ function renderFaultsSettings(main){
       <div class="chip-group" style="margin-bottom:16px;">
         ${faultsList.map(f => `
           <div class="chip sel" style="display:inline-flex;align-items:center;gap:6px;">
-            <span>${f}</span>
-            <span class="remove-fault-btn" data-fault="${f}" style="cursor:pointer;color:#fca5a5;font-weight:900;" title="حذف العطل">&times;</span>
+            <span>${escapeHtml(f)}</span>
+            <span class="remove-fault-btn" data-fault="${escapeHtml(f)}" style="cursor:pointer;color:#fca5a5;font-weight:900;" title="حذف العطل" role="button" tabindex="0" aria-label="حذف العطل">&times;</span>
           </div>
         `).join('')}
       </div>
@@ -863,8 +919,8 @@ function renderFaultsSettings(main){
       <div class="chip-group" style="margin-bottom:16px;">
         ${techsList.map(t => `
           <div class="chip sel" style="display:inline-flex;align-items:center;gap:6px;">
-            <span>${t}</span>
-            <span class="remove-tech-btn" data-tech="${t}" style="cursor:pointer;color:#fca5a5;font-weight:900;" title="حذف الفني">&times;</span>
+            <span>${escapeHtml(t)}</span>
+            <span class="remove-tech-btn" data-tech="${escapeHtml(t)}" style="cursor:pointer;color:#fca5a5;font-weight:900;" title="حذف الفني" role="button" tabindex="0" aria-label="حذف الفني">&times;</span>
           </div>
         `).join('')}
       </div>
@@ -883,22 +939,40 @@ function renderFaultsSettings(main){
     if(!v) return;
     const current = getCommonFaults();
     if(current.includes(v)){ showToast('هذا العطل مضاف مسبقاً', 'error'); return; }
+    const prev = [...current];
     current.push(v);
     state.settings.commonFaults = current;
     setCache('settings', state.settings);
-    await saveSettingRemote('commonFaults', JSON.stringify(current));
-    showToast(`تمت إضافة العطل (${v}) بنجاح`, 'success');
+    try {
+      const res = await saveSettingRemote('commonFaults', JSON.stringify(current));
+      if(res && (res.queued || res.offline)) showToast(`تمت إضافة العطل (${v}) محلياً وحُفظت في طابور المزامنة`, 'warning');
+      else if(res && res.ok === false) throw new Error(res.error || 'فشل الحفظ السحابي');
+      else showToast(`تمت إضافة العطل (${v}) بنجاح`, 'success');
+    } catch(e){
+      state.settings.commonFaults = prev;
+      setCache('settings', state.settings);
+      showToast('تعذر حفظ العطل: ' + (e.message || ''), 'error');
+    }
     renderFaultsSettings(main);
   };
 
   main.querySelectorAll('.remove-fault-btn').forEach(btn => {
     btn.onclick = async ()=>{
       const f = btn.dataset.fault;
-      let current = getCommonFaults().filter(x => x !== f);
+      const prev = [...getCommonFaults()];
+      let current = prev.filter(x => x !== f);
       state.settings.commonFaults = current;
       setCache('settings', state.settings);
-      await saveSettingRemote('commonFaults', JSON.stringify(current));
-      showToast(`تم حذف العطل (${f})`, 'info');
+      try {
+        const res = await saveSettingRemote('commonFaults', JSON.stringify(current));
+        if(res && (res.queued || res.offline)) showToast(`تم حذف العطل (${f}) محلياً وحُفظت في طابور المزامنة`, 'warning');
+        else if(res && res.ok === false) throw new Error(res.error || 'فشل الحفظ السحابي');
+        else showToast(`تم حذف العطل (${f})`, 'info');
+      } catch(e){
+        state.settings.commonFaults = prev;
+        setCache('settings', state.settings);
+        showToast('تعذر حذف العطل: ' + (e.message || ''), 'error');
+      }
       renderFaultsSettings(main);
     };
   });
@@ -907,18 +981,33 @@ function renderFaultsSettings(main){
     const v = document.getElementById('newTechNameInput').value.trim();
     if(!v) return;
     try {
-      await saveTechnicianRemote(v);
-      showToast(`تمت إضافة الفني (${v}) بنجاح`, 'success');
+      const res = await saveTechnicianRemote(v);
+      if(res && (res.queued || res.offline)) showToast(`تمت إضافة الفني (${v}) محلياً وحُفظ في طابور المزامنة`, 'warning');
+      else showToast(`تمت إضافة الفني (${v}) بنجاح`, 'success');
       renderFaultsSettings(main);
-    } catch(e){ showToast('تمت الإضافة محلياً', 'info'); }
+    } catch(e){
+      console.warn('[faultsSettings] saveTechnicianRemote failed:', e);
+      showToast('تعذر إضافة الفني على السحابة: ' + (e.message || ''), 'warning');
+    }
   };
 
   main.querySelectorAll('.remove-tech-btn').forEach(btn => {
     btn.onclick = async ()=>{
       const t = btn.dataset.tech;
-      state.technicians = state.technicians.filter(x => x !== t);
+      state.technicians = (state.technicians || []).filter(x => x !== t);
       setCache('technicians', state.technicians);
-      showToast(`تم حذف الفني (${t})`, 'info');
+      if(typeof window !== 'undefined' && typeof window.deleteTechnicianRemote === 'function'){
+        try {
+          const res = await window.deleteTechnicianRemote(t);
+          if(res && (res.queued || res.offline)) showToast(`تم حذف الفني (${t}) محلياً وحُفظ في طابور المزامنة`, 'warning');
+          else showToast(`تم حذف الفني (${t})`, 'info');
+        } catch(e){
+          console.warn('[faultsSettings] deleteTechnicianRemote failed:', e);
+          showToast(`تم حذف الفني (${t}) محلياً فقط (تعذر الحذف السحابي)`, 'warning');
+        }
+      } else {
+        showToast(`تم حذف الفني (${t}) محلياً فقط — قد يعود بعد إعادة المزامنة السحابية لعدم توفر API حذف`, 'warning', 5000);
+      }
       renderFaultsSettings(main);
     };
   });

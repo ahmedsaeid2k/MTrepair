@@ -47,7 +47,7 @@ describe('Historical Journal Entries Reconciliation Engine', () => {
       invalidateAccountStatsCache: () => {},
       FinanceEngine,
       buildPayrollJournalLines: FinanceEngine.buildPayrollJournalLines,
-      console: { log: () => {}, warn: () => {}, error: () => {} }
+      console: { log: () => {}, info: () => {}, warn: () => {}, error: () => {} }
     };
     context.window = context;
     context.global = context;

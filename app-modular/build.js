@@ -15,7 +15,7 @@ if (!fs.existsSync(distDir)) {
   fs.mkdirSync(distDir, { recursive: true });
 }
 
-console.log('🚀 Starting microERP Modular Build...');
+process.stdout.write('🚀 Starting microERP Modular Build...\n');
 
 // 0. Offline Barcode Library support
 const jsBarcodeFile = path.join(rootDir, '../assets/JsBarcode.all.min.js');
@@ -31,7 +31,9 @@ const cssFiles = [
   'css/02-base.css',
   'css/03-components.css',
   'css/04-pos.css',
-  'css/05-print.css'
+  'css/05-print.css',
+  'css/06-odoo20-ui.css',
+  'css/07-auth-sync-ui.css'
 ];
 
 let combinedCss = '';
@@ -41,6 +43,10 @@ cssFiles.forEach(relPath => {
   const content = fs.readFileSync(fullPath, 'utf8');
   combinedCss += `\n/* === [File: ${relPath}] === */\n` + content + '\n';
 });
+
+if (/<\/style/i.test(combinedCss)) {
+  throw new Error('Bundle safety check FAILED: raw </style tag detected inside CSS bundle.');
+}
 
 // 2. JavaScript Files to bundle in exact order
 const jsFiles = [
@@ -55,7 +61,11 @@ const jsFiles = [
   'js/core/08-public-tracking.js',
   'js/core/09-finance-engine.js',
   'js/core/10-whatsapp-engine.js',
+  'js/core/11-odoo-search-engine.js',
   'js/modules/09-shell-and-router.js',
+  'js/modules/09b-odoo20-workspace.js',
+  'js/modules/09c-odoo20-components.js',
+  'js/modules/09d-odoo20-calendar.js',
   // Module 10: Receipts & Maintenance
   'js/modules/10a-intake-wizard.js',
   'js/modules/10b-receipts-list.js',
@@ -91,6 +101,8 @@ const jsFiles = [
   'js/modules/18f-backup.js',
   // Login, Projects & Boot
   'js/modules/19-login.js',
+  'js/modules/19b-sync-connection-center.js',
+  'js/modules/19c-lock-screen.js',
   'js/modules/21-cctv-projects.js',
   'js/modules/20-app-boot.js'
 ];
@@ -102,6 +114,54 @@ jsFiles.forEach(relPath => {
   const content = fs.readFileSync(fullPath, 'utf8');
   combinedJs += `\n/* === [Module: ${relPath}] === */\n` + content + '\n';
 });
+
+// 2b. Verify disk-vs-list completeness (no silently dropped CSS/JS files)
+function collectFilesRecursive(dir, ext) {
+  const results = [];
+  if (!fs.existsSync(dir)) return results;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...collectFilesRecursive(full, ext));
+    } else if (entry.name.endsWith(ext)) {
+      results.push(path.relative(rootDir, full).replace(/\\/g, '/'));
+    }
+  }
+  return results;
+}
+
+const listedCss = new Set(cssFiles);
+const unlistedCss = collectFilesRecursive(path.join(rootDir, 'css'), '.css').filter(f => !listedCss.has(f));
+if (unlistedCss.length > 0) {
+  throw new Error(`Unlisted CSS files on disk (add to build.js): ${unlistedCss.join(', ')}`);
+}
+
+const listedJs = new Set(jsFiles);
+const unlistedJs = collectFilesRecursive(path.join(rootDir, 'js'), '.js').filter(f => !listedJs.has(f));
+if (unlistedJs.length > 0) {
+  throw new Error(`Unlisted JS files on disk (add to build.js): ${unlistedJs.join(', ')}`);
+}
+
+// 2c. Verify no literal </script> inside inline JS bundles
+if (/<\/script/i.test(barcodeJs)) {
+  throw new Error('Bundle safety check FAILED: raw </script tag detected inside vendored JsBarcode.');
+}
+if (/<\/script/i.test(combinedJs)) {
+  throw new Error('Bundle safety check FAILED: raw </script tag detected inside JS module bundle.');
+}
+
+// 2d. Verify Bundle Syntax BEFORE writing output HTML files
+const tempJsFile = path.join(distDir, `_temp_verify_${process.pid}.js`);
+fs.writeFileSync(tempJsFile, combinedJs);
+try {
+  execFileSync('node', ['-c', tempJsFile]);
+  process.stdout.write('✅ Bundle JavaScript Syntax Verification: PASSED (100% Error-Free)\n');
+} catch (err) {
+  console.error('❌ Bundle Syntax Verification FAILED:', err.message);
+  process.exit(1);
+} finally {
+  if (fs.existsSync(tempJsFile)) fs.unlinkSync(tempJsFile);
+}
 
 // 3. Construct Single-File Distributable HTML
 const distHtml = `<!doctype html>
@@ -133,29 +193,30 @@ ${combinedJs}
 </html>
 `;
 
+// 4. Atomic write via temp file + rename to prevent corrupting dist/index.html or root index.html
+function writeFileAtomic(targetPath, content) {
+  const tmpPath = `${targetPath}.tmp.${process.pid}`;
+  try {
+    fs.writeFileSync(tmpPath, content, 'utf8');
+    fs.renameSync(tmpPath, targetPath);
+  } catch (err) {
+    if (fs.existsSync(tmpPath)) {
+      try { fs.unlinkSync(tmpPath); } catch (_) { /* ignore cleanup error */ }
+    }
+    throw err;
+  }
+}
+
 const outputPath = path.join(distDir, 'index.html');
-fs.writeFileSync(outputPath, distHtml);
+writeFileAtomic(outputPath, distHtml);
 
 // Output to repository root for GitHub Pages web deployment
 const rootHtmlPath = path.join(rootDir, '..', 'index.html');
-fs.writeFileSync(rootHtmlPath, distHtml);
-
-// 4. Verify Bundle Syntax
-const tempJsFile = path.join(distDir, '_temp_verify.js');
-fs.writeFileSync(tempJsFile, combinedJs);
-try {
-  execFileSync('node', ['-c', tempJsFile]);
-  console.log('✅ Bundle JavaScript Syntax Verification: PASSED (100% Error-Free)');
-} catch(err) {
-  console.error('❌ Bundle Syntax Verification FAILED:', err.message);
-  process.exit(1);
-} finally {
-  if (fs.existsSync(tempJsFile)) fs.unlinkSync(tempJsFile);
-}
+writeFileAtomic(rootHtmlPath, distHtml);
 
 const elapsed = Date.now() - startTime;
 const stats = fs.statSync(outputPath);
-console.log(`\n🎉 Build completed successfully in ${elapsed}ms!`);
-console.log(`📦 Output: ${outputPath}`);
-console.log(`📊 Total Size: ${(stats.size / 1024 / 1024).toFixed(2)} MB (${stats.size.toLocaleString()} bytes)`);
-console.log(`📁 Bundled: ${cssFiles.length} CSS files + ${jsFiles.length} JS modules.`);
+process.stdout.write(`\n🎉 Build completed successfully in ${elapsed}ms!\n`);
+process.stdout.write(`📦 Output: ${outputPath}\n`);
+process.stdout.write(`📊 Total Size: ${(stats.size / 1024 / 1024).toFixed(2)} MB (${stats.size.toLocaleString()} bytes)\n`);
+process.stdout.write(`📁 Bundled: ${cssFiles.length} CSS files + ${jsFiles.length} JS modules.\n`);

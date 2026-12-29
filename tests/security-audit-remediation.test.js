@@ -674,6 +674,7 @@ describe('Security Audit Remediation Regression Suite (15 Confirmed Findings)', 
       });
 
       await harness.ctx.loginRemote('cashier1', 'CashierSecret!99');
+      harness.ctx.state.user = { name: 'admin', role: 'admin', superuser: true };
       await harness.ctx.saveUserRemote({
         ID: 'u2',
         Name: 'admin2',
@@ -1191,15 +1192,18 @@ describe('Security Audit Remediation Regression Suite (15 Confirmed Findings)', 
       const cashTok = gas.callPost({ action: 'login', name: 'cashier1', password: 'CashPass#1' }).sessionToken;
       const accTok = gas.callPost({ action: 'login', name: 'acc1', password: 'AccPass#1' }).sessionToken;
 
-      // Direct unit check on recordIdempotencySuccess -> checkIdempotency cache prefix parity ('idem_')
+      // Direct unit check on recordIdempotencySuccess -> checkIdempotency action-scoped hashed cache key ('idem_')
       const longKey = 'k'.repeat(70);
+      const expectedCacheKey = 'idem_' + gas.ctx.hashPassword('saveSale:' + longKey).slice(0, 40);
       gas.ctx.recordIdempotencySuccess(longKey, 'saveSale', 'cashier1', 'test');
-      expect(gas.cacheMap.has('idem_' + longKey.slice(0, 50))).toBe(true);
+      expect(gas.cacheMap.has(expectedCacheKey)).toBe(true);
       // Clear Idempotency sheet to prove CacheService 'idem_' hit works standalone
       const idemSh = gas.sheets.get('Idempotency');
       idemSh.clearContents();
       idemSh.appendRow(['Key', 'Action', 'CreatedAt', 'User', 'Details']);
       expect(gas.ctx.checkIdempotency(longKey, 'saveSale', 'cashier1', '')).toBe(true);
+      // Different action with same key must NOT collide
+      expect(gas.ctx.checkIdempotency(longKey, 'savePurchase', 'cashier1', '')).toBe(false);
 
       // Replay saveSale with identical clientRef
       const salePayload = {
@@ -1475,6 +1479,7 @@ describe('Security Audit Remediation Regression Suite (15 Confirmed Findings)', 
         confirmed: true,
         backup: {
           appName: 'microERP',
+          schemaVersion: 10,
           timestamp: '2026-11-01T00:00:00Z',
           sheets: {
             Users: [
@@ -1918,6 +1923,7 @@ describe('Security Audit Remediation Regression Suite (15 Confirmed Findings)', 
         isSafeExternalUrl: vm.runInContext('isSafeExternalUrl', ctx),
         isTrustedAppUrl: vm.runInContext('isTrustedAppUrl', ctx),
         isAuthorizedIpcEvent: vm.runInContext('isAuthorizedIpcEvent', ctx),
+        appHandlers,
         webContentsHandlers,
         ipcHandlers,
         mockWebContents,
@@ -1947,7 +1953,10 @@ describe('Security Audit Remediation Regression Suite (15 Confirmed Findings)', 
       expect(wp.sandbox).toBe(true);
       expect(wp.webviewTag).toBe(false);
 
-      // will-attach-webview always calls preventDefault()
+      // will-attach-webview always calls preventDefault() (registered via app 'web-contents-created')
+      if (!h.webContentsHandlers['will-attach-webview'] && typeof h.appHandlers['web-contents-created'] === 'function') {
+        h.appHandlers['web-contents-created'](null, h.mockWebContents);
+      }
       let webviewPrevented = false;
       h.webContentsHandlers['will-attach-webview']({
         preventDefault() {
@@ -1993,8 +2002,10 @@ describe('Security Audit Remediation Regression Suite (15 Confirmed Findings)', 
 
     it('gates all IPC handlers on senderFrame.url matching appHtmlUrl and locks print-dialog silent: false', async () => {
       const h = createElectronMainHarness();
+      const validFrame = { url: `${h.appHtmlUrl}#/receipts` };
+      h.mockWebContents.mainFrame = validFrame;
       const validEvent = {
-        senderFrame: { url: `${h.appHtmlUrl}#/receipts` },
+        senderFrame: validFrame,
         sender: h.mockWebContents
       };
 
@@ -2009,7 +2020,11 @@ describe('Security Audit Remediation Regression Suite (15 Confirmed Findings)', 
       ];
 
       for (const badEv of invalidEvents) {
-        expect(await h.ipcHandlers['get-printers'](badEv)).toEqual([]);
+        expect(await h.ipcHandlers['get-printers'](badEv)).toEqual({
+          ok: false,
+          printers: [],
+          error: 'Unauthorized IPC sender'
+        });
         expect(await h.ipcHandlers['print-silent'](badEv, { copies: 1 })).toEqual({
           success: false,
           error: 'Unauthorized IPC sender'
@@ -2025,7 +2040,11 @@ describe('Security Audit Remediation Regression Suite (15 Confirmed Findings)', 
       expect(h.openExternalCalls).toHaveLength(0);
 
       // Authorized IPC calls succeed, and print-dialog cannot be overridden to silent: true
-      expect(await h.ipcHandlers['get-printers'](validEvent)).toEqual([{ name: 'POS-80', isDefault: true }]);
+      expect(await h.ipcHandlers['get-printers'](validEvent)).toEqual({
+        ok: true,
+        printers: [{ name: 'POS-80', isDefault: true }],
+        error: null
+      });
       expect(h.ipcHandlers['get-app-version'](validEvent)).toBe('1.0.0');
 
       const dialogRes = await h.ipcHandlers['print-dialog'](validEvent, { silent: true, copies: 3 });

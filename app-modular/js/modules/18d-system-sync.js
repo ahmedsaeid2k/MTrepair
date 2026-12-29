@@ -6,18 +6,28 @@ function renderSyncSettings(main){
   const storageStats = typeof getLocalStorageUsage === 'function' ? getLocalStorageUsage() : { percentUsed: 0, usedMB: '0.00', usedKB: '0', keyCount: 0, breakdown: {} };
 
   const ACTION_LABELS = {
-    saveSale: 'تسجيل عملية بيع',
+    saveSale: 'تسجيل عملية بيع POS',
     saveReceipt: 'تسجيل / تعديل إيصال صيانة',
+    deleteReceipt: 'حذف إيصال صيانة',
     savePayment: 'سند صرف / قبض مالي',
+    deletePayment: 'حذف دفعة مالية',
     saveReturn: 'مرتجع مبيعات',
     savePurchase: 'فاتورة مشتريات',
+    savePurchaseReturn: 'مرتجع مشتريات',
     saveExpense: 'تسجيل مصروف',
-    saveInvoice: 'فاتورة ضريبية / مبيعات',
+    saveInvoice: 'فاتورة ضريبية / رسمية',
+    deleteInvoice: 'إلغاء فاتورة',
     saveCustomer: 'إضافة / تعديل عميل',
+    saveInventoryItem: 'تحديث صنف مخزون',
     saveItem: 'صنف مخزون',
     saveSupplier: 'بيانات مورد',
+    saveJournalEntry: 'قيد محاسبي',
+    saveQuotation: 'عرض سعر',
+    saveProject: 'مشروع كاميرات',
+    saveServiceVisit: 'زيارة صيانة كاميرات',
     settleSaleDebt: 'سداد مديونية بيع'
   };
+  const syncMeta = (typeof getSyncMeta === 'function') ? getSyncMeta() : {};
 
   const queueRowsHtml = queue.map((item, idx) => {
     const actionName = ACTION_LABELS[item.action] || item.action || 'عملية غير معروفة';
@@ -58,9 +68,9 @@ function renderSyncSettings(main){
         </td>
         <td>
           <div style="display:flex;gap:4px;justify-content:flex-end;">
-            <button class="btn btn-ghost btn-sm retry-single-btn" data-id="${item.id}" title="إعادة محاولة المزامنة الفورية">${getSvgIcon("refresh", 13)}</button>
-            <button class="btn btn-ghost btn-sm export-single-btn" data-id="${item.id}" title="تصدير بيانات العملية">${getSvgIcon("download", 13)}</button>
-            <button class="btn btn-ghost btn-sm delete-single-btn" data-id="${item.id}" title="حذف من الطابور" style="color:var(--red);">${getSvgIcon("trash", 13)}</button>
+            <button class="btn btn-ghost btn-sm retry-single-btn" data-id="${escapeHtml(item.id)}" title="إعادة محاولة المزامنة الفورية">${getSvgIcon("refresh", 13)}</button>
+            <button class="btn btn-ghost btn-sm export-single-btn" data-id="${escapeHtml(item.id)}" title="تصدير بيانات العملية">${getSvgIcon("download", 13)}</button>
+            <button class="btn btn-ghost btn-sm delete-single-btn" data-id="${escapeHtml(item.id)}" title="حذف من الطابور" style="color:var(--red);">${getSvgIcon("trash", 13)}</button>
           </div>
         </td>
       </tr>
@@ -70,13 +80,18 @@ function renderSyncSettings(main){
   main.innerHTML = `
     ${renderSettingsNavHeader('المزامنة السحابية والصيانة', 'فحص حالة الاتصال بـ Google Sheets، مزامنة العمليات المعلقة، وإدارة الكاش المحلي')}
 
-    <div class="card" style="border-right:4px solid ${isOnline?'var(--green)':'var(--amber)'};">
+    <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
-        <h3 style="margin:0;font-size:16px;">حالة الاتصال والبيئة السحابية</h3>
-        <span class="status-badge ${isOnline?'st-done':'st-repair'}">${isOnline?'متصل بالإنترنت':'وضع غير متصل (Offline)'}</span>
+        <h3 style="margin:0;font-size:16px;display:flex;align-items:center;gap:8px;">${getSvgIcon(isOnline ? 'cloud' : 'cloudOff', 18)} حالة الربط والتزامن مع Google Sheets</h3>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <span class="auth-health-badge tone-${isOnline ? 'green' : 'amber'}">${isOnline ? 'متصل بالإنترنت' : 'وضع محلي (أوفلاين)'}</span>
+          ${syncMeta.serverVersion ? `<span class="auth-health-badge tone-blue mono">GAS v${escapeHtml(syncMeta.serverVersion)}</span>` : ''}
+          ${syncMeta.lastPingMs ? `<span class="auth-health-badge tone-neutral mono">${syncMeta.lastPingMs}ms</span>` : ''}
+        </div>
       </div>
-      <p style="font-size:13px;color:var(--ink-secondary);line-height:1.6;margin-bottom:16px;">
-        يعمل نظام <b>ميكروERP</b> بتقنية <b>Dual-Sync Hybrid Engine مع التحصين ضد التكرار (Idempotency)</b> والتراجع الأسي التلقائي (Exponential Backoff). يتم حفظ كل عملية محلياً بمرجع فريد مشفّر، ورفعها للسحابة دون تكرار حتى لو انقطع الاتصال أو أُعيدت المحاولة عدة مرات.
+      <p style="font-size:13px;color:var(--ink-secondary);line-height:1.6;margin-bottom:14px;">
+        تُحفظ عملياتك تلقائياً على جهازك بمرجع فريد لمنع التكرار عند انقطاع الإنترنت، وتُرفع فور استقرار الاتصال مع تجديد صامت للجلسة السحابية.
+        ${syncMeta.usersSchemaStatus === 'mixed' ? `<br><b style="color:var(--red-text);">تنبيه أمان:</b> ورقة <b>Users</b> تحتوي كلمات مرور قديمة غير مشفّرة — افتح Google Sheets وشغّل <b>🔒 ميكروERP — الأمان ← فحص وترحيل جدول Users</b>.` : ''}
       </p>
 
       <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:12px;margin-bottom:18px;">
@@ -318,15 +333,72 @@ function renderSyncSettings(main){
   });
 
   document.getElementById('reloadCloudDataBtn').onclick = async ()=>{
+    const pendingQ = getSyncQueue().filter(i => i.status !== 'failed_terminal');
+    if(pendingQ.length > 0){
+      const proceed = await openConfirmModal({
+        title: 'تحذير: عمليات محلية غير متزامنة',
+        message: `يوجد <b>${pendingQ.length}</b> عملية معلقة في طابور المزامنة لم تُرفع للسحابة بعد.<br>إعادة التحميل من السحابة قد تستبدل بعض التعديلات المحلية غير المزامنة. يُنصح بمزامنة الطابور أولاً.<br><br>هل تريد المتابعة؟`,
+        confirmText: 'متابعة التحميل',
+        cancelText: 'إلغاء ومزامنة أولاً',
+        confirmClass: 'btn-warning'
+      });
+      if(!proceed){
+        await syncOfflineQueue(true);
+        renderSyncSettings(main);
+        return;
+      }
+    }
     showToast('جاري جلب أحدث البيانات من السحابة...', 'info');
+    const tasks = [
+      ['users', loadUsers, 'users'],
+      ['receipts', loadReceipts, 'receipts'],
+      ['customers', loadCustomers, 'customers'],
+      ['technicians', loadTechnicians, 'technicians'],
+      ['settings', loadSettings, 'settings'],
+      ['payments', loadPayments, 'payments'],
+      ['inventory', loadInventory, 'inventory'],
+      ['sales', loadSales, 'sales'],
+      ['quotations', loadQuotations, 'quotations'],
+      ['services', loadServices, 'services'],
+      ['purchases', loadPurchases, 'purchases'],
+      ['suppliers', loadSuppliers, 'suppliers'],
+      ['expenses', loadExpenses, 'expenses'],
+      ['accounts', loadAccounts, 'accounts'],
+      ['journalEntries', loadJournalEntries, 'journal'],
+      ['invoices', loadInvoices, 'invoices']
+    ];
     try {
-      [state.users, state.receipts, state.customers, state.technicians, state.settings, state.payments, state.inventory, state.sales, state.quotations, state.services, state.purchases, state.suppliers, state.expenses, state.accounts, state.journalEntries, state.invoices] = await Promise.all([
-        loadUsers(), loadReceipts(), loadCustomers(), loadTechnicians(), loadSettings(), loadPayments(), loadInventory(), loadSales(), loadQuotations(), loadServices(), loadPurchases(), loadSuppliers(), loadExpenses(), loadAccounts(), loadJournalEntries(), loadInvoices()
-      ]);
-      showToast('تم تحديث البيانات من السحابة بنجاح', 'success');
+      const results = await Promise.allSettled(tasks.map(([, fn]) => fn()));
+      const failed = [];
+      let updatedCount = 0;
+      results.forEach((res, idx) => {
+        const [stateKey, , cacheKey] = tasks[idx];
+        if(res.status === 'fulfilled' && res.value != null){
+          state[stateKey] = res.value;
+          try {
+            const cacheVal = (cacheKey === 'settings' && typeof sanitizeSettingsForCache === 'function')
+              ? sanitizeSettingsForCache(res.value)
+              : res.value;
+            setCache(cacheKey, cacheVal);
+          } catch(cacheErr){
+            console.warn('[sync] setCache failed for', cacheKey, cacheErr);
+          }
+          updatedCount++;
+        } else {
+          failed.push(stateKey);
+          console.warn('[sync] reload failed for', stateKey, res.status === 'rejected' ? res.reason : 'empty response');
+        }
+      });
+      if(failed.length === 0){
+        showToast(`تم تحديث كافة الجداول (${updatedCount}) من السحابة بنجاح`, 'success');
+      } else if(updatedCount > 0){
+        showToast(`تم تحديث ${updatedCount} جدولاً وتعذر تحديث: ${failed.join(', ')}`, 'warning', 6000);
+      } else {
+        showToast('تعذر تحديث أي جدول من السحابة — تم الاحتفاظ بالبيانات المحلية', 'error', 6000);
+      }
       renderSyncSettings(main);
     } catch(e) {
-      showToast('تعذر التحديث من السحابة: ' + e.message, 'error');
+      showToast('تعذر التحديث من السحابة: ' + (e.message || e), 'error');
     }
   };
 
@@ -436,10 +508,10 @@ function renderSyncSettings(main){
         clearTimeout(timeout);
         const text = await res.text();
         let parsed = null;
-        try { parsed = JSON.parse(text); } catch(e){}
+        try { parsed = JSON.parse(text); } catch(e){ console.warn('[sync] ping non-JSON response:', e); }
 
         if(syncApiFeedback){
-          if(parsed && parsed.ok){
+          if(res.ok && parsed && parsed.ok === true){
             syncApiFeedback.style.background = 'var(--green-bg)';
             syncApiFeedback.style.color = 'var(--green-text)';
             syncApiFeedback.textContent = '✓ الاتصال ناجح! الخادم السحابي يعمل بكفاءة وجاهز للعمل.';
@@ -447,10 +519,15 @@ function renderSyncSettings(main){
             syncApiFeedback.style.background = 'var(--amber-bg)';
             syncApiFeedback.style.color = 'var(--amber-text)';
             syncApiFeedback.textContent = '⚠️ استجاب الرابط بصفحة Google Drive غير صالحة. يرجى التأكد من نشر السكربت كـ Web App مع إتاحة الصلاحية لـ Anyone.';
+          } else if(!res.ok){
+            syncApiFeedback.style.background = 'var(--red-bg)';
+            syncApiFeedback.style.color = 'var(--red-text)';
+            syncApiFeedback.textContent = '✕ فشل الاتصال: استجابة HTTP غير ناجحة (' + res.status + ').';
           } else {
-            syncApiFeedback.style.background = 'var(--green-bg)';
-            syncApiFeedback.style.color = 'var(--green-text)';
-            syncApiFeedback.textContent = '✓ استجاب الخادم بنجاح (حالة الاستجابة: ' + res.status + ')';
+            syncApiFeedback.style.background = 'var(--red-bg)';
+            syncApiFeedback.style.color = 'var(--red-text)';
+            const srvErr = (parsed && parsed.error) ? String(parsed.error) : 'استجابة غير متوقعة من الخادم (لا تحتوي على ok: true)';
+            syncApiFeedback.textContent = '✕ تعذر التحقق من الخادم: ' + srvErr;
           }
         }
       } catch(err){
@@ -599,7 +676,7 @@ function renderAiSettings(main){
         resultBox.style.color = '#047857';
         resultBox.innerHTML = `
           <div style="font-weight:700;display:flex;align-items:center;gap:6px;">${getSvgIcon("check", 14)} الاتصال ناجح ومستقر!</div>
-          <div style="font-size:11.5px;margin-top:2px;">النموذج: <b>${res.model}</b> • زمن الاستجابة: <b>${res.latencyMs} مللي ثانية</b> • رد الذكاء: "${escapeHtml(res.reply)}"</div>
+          <div style="font-size:11.5px;margin-top:2px;">النموذج: <b>${escapeHtml(res.model || '')}</b> • زمن الاستجابة: <b>${escapeHtml(res.latencyMs)} مللي ثانية</b> • رد الذكاء: "${escapeHtml(res.reply)}"</div>
         `;
         showToast('تم التحقق من الاتصال بنجاح', 'success');
       } catch(err){
@@ -635,27 +712,62 @@ function renderAiSettings(main){
       };
 
       if(!state.settings) state.settings = {};
-      state.settings.gemini = newSettings;
-      // S13: Do not store the plain API key in persistent localStorage cache
+      // Never persist plaintext Gemini API key in localStorage cache or public Settings sheet
+      state.settings.gemini = {
+        ...newSettings,
+        apiKey: k
+      };
       const diskSafeSettings = JSON.parse(JSON.stringify(state.settings));
       if (diskSafeSettings.gemini && diskSafeSettings.gemini.apiKey) {
         delete diskSafeSettings.gemini.apiKey;
       }
       setCache('settings', diskSafeSettings);
-      sessionStorage.setItem('microtech_gemini_api_key', k);
-      try { localStorage.removeItem('microtech_gemini_api_key'); } catch(e){}
+      if(k){
+        sessionStorage.setItem('microtech_gemini_api_key', k);
+      } else {
+        sessionStorage.removeItem('microtech_gemini_api_key');
+      }
+      try { localStorage.removeItem('microtech_gemini_api_key'); } catch(e){ console.warn('[ai] failed to clear legacy key:', e); }
 
       saveBtn.disabled = true;
-      saveBtn.textContent = 'جاري الحفظ...';
+      saveBtn.innerHTML = 'جاري الحفظ...';
 
       try {
-        await saveSettingRemote('gemini', JSON.stringify(newSettings));
-        showToast('تم حفظ إعدادات الذكاء الاصطناعي بنجاح', 'success');
+        // Persist non-secret Gemini config (model, temperature, systemInstruction) separately
+        const publicConfig = {
+          enabled: true,
+          model: m,
+          temperature: 0.7,
+          systemInstruction: sys || DEFAULT_GEMINI_SETTINGS.systemInstruction
+        };
+        await saveSettingRemote('geminiConfig', JSON.stringify(publicConfig));
+
+        // Route API key ONLY through secure backend saveGeminiKey (PropertiesService)
+        let keyStoredRemotely = false;
+        if(k && typeof apiPostDirect === 'function'){
+          try {
+            const keyRes = await apiPostDirect('saveGeminiKey', { apiKey: k }, 15000);
+            if(keyRes && keyRes.ok){
+              keyStoredRemotely = true;
+              showToast('تم حفظ مفتاح Gemini بأمان على الخادم (PropertiesService)', 'success');
+            } else {
+              console.warn('[ai] saveGeminiKey backend unavailable/rejected:', keyRes && keyRes.error);
+            }
+          } catch(keyErr){
+            console.warn('[ai] saveGeminiKey error:', keyErr);
+          }
+        }
+        if(k && !keyStoredRemotely){
+          showToast('تم حفظ المفتاح في جلسة المتصفح فقط (sessionStorage) — لم يتم إرساله لجدول الإعدادات العام لأن نقطة saveGeminiKey غير متوفرة', 'warning', 7000);
+        } else if(!k){
+          showToast('تم تحديث إعدادات الذكاء الاصطناعي بنجاح', 'success');
+        }
       } catch(err){
-        showToast('تم الحفظ محلياً في المتصفح بنجاح', 'info');
+        console.warn('[ai] save settings error:', err);
+        showToast('تم حفظ الإعدادات محلياً فقط (تعذرت المزامنة السحابية)', 'warning', 5000);
       } finally {
         saveBtn.disabled = false;
-        saveBtn.textContent = '${getSvgIcon("check", 14)} حفظ إعدادات الذكاء الاصطناعي';
+        saveBtn.innerHTML = `${getSvgIcon("check", 14)} حفظ إعدادات الذكاء الاصطناعي`;
         renderAiSettings(main);
       }
     };

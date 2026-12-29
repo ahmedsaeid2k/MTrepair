@@ -500,8 +500,15 @@ async function detectWindowsPrinters(verbose = false){
   let detected = [];
   try {
     if(typeof window !== 'undefined' && window.electronAPI && typeof window.electronAPI.getPrinters === 'function'){
-      const printers = await window.electronAPI.getPrinters();
-      if(Array.isArray(printers) && printers.length > 0){
+      const printerRes = await window.electronAPI.getPrinters();
+      if(printerRes && !Array.isArray(printerRes) && printerRes.ok === false){
+        console.warn('[detectWindowsPrinters] IPC error:', printerRes.error);
+        if(verbose && typeof showToast === 'function'){
+          showToast('تعذر قراءة قائمة طابعات النظام: ' + (printerRes.error || 'خطأ غير معروف'), 'warning');
+        }
+      }
+      const printers = Array.isArray(printerRes) ? printerRes : (printerRes && Array.isArray(printerRes.printers) ? printerRes.printers : []);
+      if(printers.length > 0){
         detected = printers.map(p => {
           const pName = p.name || p.displayName || p.deviceName || String(p);
           const lower = pName.toLowerCase();
@@ -528,7 +535,7 @@ async function detectWindowsPrinters(verbose = false){
       }
     }
   } catch(e) {
-    console.log('Web Printer Querying notice:', e);
+    console.info('Web Printer Querying notice:', e);
   }
 
   const current = getKnownWindowsPrinters();

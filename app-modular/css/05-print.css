@@ -12,8 +12,11 @@
     position: static !important;
     overflow: visible !important;
   }
-  #app, #toastContainer, .modal-overlay, .login-screen, .tracking-container, .cmd-palette-overlay {
+  #app, #toastContainer, #sidebarExpandBtn, #unifiedTopbar, .unified-topbar, .ios-floating-alert, .modal-overlay, .login-canvas, .login-screen, .tracking-container, .cmd-palette-overlay, .odoo-app-switcher {
     display: none !important;
+  }
+  body.has-unified-topbar #app {
+    padding-top: 0 !important;
   }
   #printMount {
     display: block !important;
@@ -23,40 +26,37 @@
     background: #ffffff !important;
   }
 
-  /* --- 1. A5 Landscape Maintenance Receipt (Single Sheet Exactly 210mm x 148mm) --- */
+  /* --- 1. A5 Landscape Maintenance Receipt (210mm x 148mm, no silent clipping) --- */
   body.printing-a5-receipt {
     width: 210mm !important;
-    height: 148mm !important;
-    max-height: 148mm !important;
+    min-height: 148mm !important;
     margin: 0 !important;
     padding: 0 !important;
-    overflow: hidden !important;
+    overflow: visible !important;
     position: static !important;
     box-sizing: border-box !important;
   }
   body.printing-a5-receipt #printMount {
     width: 210mm !important;
-    height: 148mm !important;
-    max-height: 148mm !important;
+    min-height: 148mm !important;
     margin: 0 !important;
-    padding: 0 !important;
+    padding: 4mm 0 !important;
     display: flex !important;
-    align-items: center !important;
+    align-items: flex-start !important;
     justify-content: center !important;
-    overflow: hidden !important;
+    overflow: visible !important;
     box-sizing: border-box !important;
     page-break-inside: avoid !important;
-    page-break-after: avoid !important;
     break-inside: avoid !important;
-    break-after: avoid !important;
   }
   body.printing-a5-receipt #receiptPaper {
     position: static !important;
-    width: 190mm !important;
-    max-width: 190mm !important;
-    height: 124mm !important;
-    max-height: 124mm !important;
-    margin: auto !important;
+    width: 194mm !important;
+    max-width: 194mm !important;
+    min-height: 124mm !important;
+    height: auto !important;
+    max-height: none !important;
+    margin: 0 auto !important;
     padding: 3mm 5mm !important;
     border: 1.5px solid #0f172a !important;
     border-radius: 4px !important;
@@ -66,14 +66,12 @@
     display: flex !important;
     flex-direction: column !important;
     justify-content: space-between !important;
-    overflow: hidden !important;
+    overflow: visible !important;
     box-sizing: border-box !important;
     page-break-inside: avoid !important;
-    page-break-after: avoid !important;
     break-inside: avoid !important;
-    break-after: avoid !important;
     font-size: 9px !important;
-    line-height: 1.2 !important;
+    line-height: 1.25 !important;
   }
 
   /* --- 2. Thermal Sticker Label (Multi-Size Responsive) --- */
@@ -192,197 +190,7 @@
 }
 
 .empty { padding: 36px; text-align: center; color: var(--ink-secondary); font-size: 13px; font-weight: 500; }
-/* ============================================================
-   Next-Gen Secure Enterprise Login Screen (2026 Pro)
-   ============================================================ */
-.login-canvas {
-  min-height: 100vh;
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 24px 16px;
-  box-sizing: border-box;
-  background: radial-gradient(circle at 50% 20%, rgba(5, 150, 105, 0.1), transparent 65%), var(--paper);
-  position: relative;
-  overflow: hidden;
-  font-family: var(--font-main);
-  color: var(--ink);
-}
-[data-theme="dark"] .login-canvas {
-  background: radial-gradient(circle at 50% 20%, rgba(16, 185, 129, 0.08), transparent 65%), #090d16;
-}
-
-.login-topbar {
-  position: absolute;
-  top: 20px;
-  left: 24px;
-  right: 24px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  z-index: 10;
-  pointer-events: auto;
-}
-@media (max-width: 600px) {
-  .login-topbar {
-    position: static;
-    width: 100%;
-    max-width: 440px;
-    margin-bottom: 16px;
-    padding: 0 4px;
-  }
-}
-
-.login-card {
-  max-width: 420px;
-  width: 100%;
-  background: var(--paper2);
-  padding: 32px 28px 24px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow-sm);
-  position: relative;
-  z-index: 5;
-  box-sizing: border-box;
-}
-[data-theme="dark"] .login-card {
-  background: var(--paper2);
-  border-color: var(--line);
-  box-shadow: var(--shadow-sm);
-}
-
-.login-brand-logo {
-  width: 44px;
-  height: 44px;
-  background: var(--primary);
-  border-radius: var(--radius-sm);
-  margin: 0 auto 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: #ffffff;
-  border: 1px solid rgba(255, 255, 255, 0.15);
-  box-shadow: var(--shadow-xs);
-}
-
-.login-input-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-.login-input-wrap input {
-  width: 100%;
-  padding-left: 42px;
-}
-.login-toggle-pass-btn {
-  position: absolute;
-  left: 10px;
-  top: 50%;
-  transform: translateY(-50%);
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  font-size: 16px;
-  color: var(--ink-secondary);
-  padding: 4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 6px;
-  transition: all 0.15s ease;
-}
-.login-toggle-pass-btn:hover {
-  color: var(--primary);
-  background: var(--paper3);
-}
-
-.login-caps-alert {
-  display: none;
-  align-items: center;
-  gap: 6px;
-  background: rgba(245, 158, 11, 0.1);
-  border: 1px solid rgba(245, 158, 11, 0.3);
-  color: var(--amber-text);
-  font-size: 11px;
-  font-weight: 700;
-  padding: 5px 10px;
-  border-radius: 8px;
-  margin-top: 6px;
-  animation: fadeIn 0.15s ease;
-}
-.login-caps-alert.visible {
-  display: flex;
-}
-
-.login-lockout-banner {
-  display: none;
-  background: rgba(239, 68, 68, 0.1);
-  border: 1.5px solid rgba(239, 68, 68, 0.3);
-  color: var(--red-text);
-  padding: 10px 14px;
-  border-radius: 12px;
-  font-size: 12px;
-  font-weight: 800;
-  margin-bottom: 14px;
-  text-align: center;
-  line-height: 1.5;
-}
-.login-lockout-banner.visible {
-  display: block;
-}
-
-.login-err-banner {
-  display: none;
-  background: rgba(239, 68, 68, 0.08);
-  border: 1px solid rgba(239, 68, 68, 0.25);
-  color: var(--red-text);
-  padding: 8px 12px;
-  border-radius: 10px;
-  font-size: 12px;
-  font-weight: 700;
-  margin-top: 12px;
-  text-align: center;
-  animation: shakeAlert 0.35s ease;
-}
-.login-err-banner.visible {
-  display: block;
-}
-
-@keyframes shakeAlert {
-  0%, 100% { transform: translateX(0); }
-  20%, 60% { transform: translateX(-6px); }
-  40%, 80% { transform: translateX(6px); }
-}
-
-.login-btn-submit {
-  width: 100%;
-  margin-top: 14px;
-  padding: 11px 16px;
-  font-size: 13.5px;
-  font-weight: 700;
-  border-radius: var(--radius-sm);
-  background: var(--primary);
-  color: #ffffff;
-  border: 1px solid var(--primary-hover);
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  box-shadow: var(--shadow-xs);
-  transition: all 0.15s ease;
-}
-.login-btn-submit:hover:not(:disabled) {
-  background: var(--primary-hover);
-  box-shadow: var(--shadow-sm);
-}
-.login-btn-submit:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-  transform: none;
-}
+/* Login styles migrated to css/07-auth-sync-ui.css (Odoo 20 Auth & Sync UI) */
 
 /* Public Customer Live Tracking Portal */
 .tracking-container {

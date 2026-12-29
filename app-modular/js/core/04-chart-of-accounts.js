@@ -108,10 +108,34 @@ async function saveAccountRemote(acc){
   return apiPost('saveAccount', {data:acc});
 }
 async function deleteAccountRemote(code){
-  state.accounts = state.accounts.filter(x=>String(x.Code)!==String(code));
+  if(!state.user) throw new Error('يجب تسجيل الدخول لحذف الحساب');
+  const cleanCode = String(code || '').trim();
+  // Prevent deleting parent/summary accounts or any account referenced by posted journal entries
+  const hasChildren = (state.accounts || []).some(a => String(a.ParentCode || '').trim() === cleanCode);
+  if (hasChildren) {
+    throw new Error(`لا يمكن حذف الحساب الرئيسي (${cleanCode}) لوجود حسابات فرعية تابعة له`);
+  }
+  const hasJournalRefs = (state.journalEntries || []).some(je => {
+    const lines = (typeof tryParseJsonArray === 'function')
+      ? tryParseJsonArray(je.LinesJSON, Array.isArray(je.Lines) ? je.Lines : [], `deleteAccount:${je.ID || ''}`)
+      : (Array.isArray(je.Lines) ? je.Lines : []);
+    return lines.some(l => String(l.AccountCode || '').trim() === cleanCode);
+  });
+  if (hasJournalRefs) {
+    throw new Error(`لا يمكن حذف الحساب (${cleanCode}) لوجود قيود يومية مرحلة مرتبطة به`);
+  }
+  const prevAccounts = [...(state.accounts || [])];
+  state.accounts = state.accounts.filter(x => String(x.Code) !== cleanCode);
   setCache('accounts', state.accounts);
   if(typeof invalidateAccountStatsCache === 'function') invalidateAccountStatsCache();
-  return apiPost('deleteAccount', {code, role: state.user.role});
+  try {
+    return await apiPost('deleteAccount', {code: cleanCode, role: state.user.role});
+  } catch (err) {
+    state.accounts = prevAccounts;
+    setCache('accounts', state.accounts);
+    if(typeof invalidateAccountStatsCache === 'function') invalidateAccountStatsCache();
+    throw err;
+  }
 }
 
 function getNextJournalEntryNumber(){
@@ -443,7 +467,17 @@ function reconcileHistoricalJournalEntries(){
         }
         const taxAmt = Math.max(0, Number(inv.TaxAmount || 0));
         const netRev = Math.max(0, Math.round((total - taxAmt) * 100) / 100);
-        lines.push({ AccountCode: '4102', AccountName: 'إيرادات مبيعات بضائع وقطع غيار', Debit: 0, Credit: netRev, Notes: `فاتورة مبيعات #${inv.InvoiceNumber || inv.ID}` });
+        const isCctvInv = inv.AccountCode === '4103' ||
+                          inv.ReferenceType === 'مشروع كاميرات' ||
+                          inv.ReferenceType === 'عرض سعر' ||
+                          inv.ReferenceType === 'عقد صيانة' ||
+                          inv.ReferenceType === 'مرحلة مشروع' ||
+                          inv.ReferenceType === 'ProjectMilestone';
+        const invRevCode = isCctvInv ? '4103' : (inv.AccountCode || '4102');
+        const invRevName = (typeof getAccountName === 'function')
+          ? getAccountName(invRevCode, isCctvInv ? 'إيرادات تركيب كاميرات وأنظمة' : 'إيرادات مبيعات بضائع وقطع غيار')
+          : (isCctvInv ? 'إيرادات تركيب كاميرات وأنظمة' : 'إيرادات مبيعات بضائع وقطع غيار');
+        lines.push({ AccountCode: invRevCode, AccountName: invRevName, Debit: 0, Credit: netRev, Notes: `فاتورة مبيعات #${inv.InvoiceNumber || inv.ID}` });
         if (taxAmt > 0) {
           lines.push({ AccountCode: '2104', AccountName: 'ضريبة القيمة المضافة المستحقة (مخرجات)', Debit: 0, Credit: taxAmt, Notes: `ضريبة مخرجات فاتورة #${inv.InvoiceNumber || inv.ID}` });
         }
@@ -779,7 +813,7 @@ function reconcileHistoricalJournalEntries(){
   if (newEntries.length > 0) {
     setCache('journal', state.journalEntries);
     invalidateAccountStatsCache();
-    console.log(`[reconcileHistoricalJournalEntries] Reconciled ${newEntries.length} entries for General Ledger.`);
+    console.info(`[reconcileHistoricalJournalEntries] Reconciled ${newEntries.length} entries for General Ledger.`);
   }
   return state.journalEntries;
 }
@@ -788,7 +822,9 @@ async function loadJournalEntries(){
   const rows = await apiGet('getJournalEntries');
   const mapped = (Array.isArray(rows)?rows:[]).map(e=>({
     ...e,
-    Lines: typeof e.LinesJSON==='string' ? (JSON.parse(e.LinesJSON||'[]')) : (e.Lines||[])
+    Lines: (typeof tryParseJsonArray === 'function')
+      ? tryParseJsonArray(e.LinesJSON, Array.isArray(e.Lines) ? e.Lines : [], `journal:${e.ID || e.EntryNumber || ''}`)
+      : (Array.isArray(e.Lines) ? e.Lines : [])
   }));
   state.journalEntries = mapped.length ? mapped : (getCache('journal', []) || []);
   setCache('journal', state.journalEntries);
@@ -802,17 +838,47 @@ async function saveJournalEntryRemote(entry){
   if(!entry.Date) entry.Date = (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0,10);
   entry.By = state.user ? state.user.name : 'نظام';
 
-  // 1. Balance check (F11-a): Enforce double-entry accounting balance
-  const lines = Array.isArray(entry.Lines) ? entry.Lines : (typeof entry.LinesJSON === 'string' ? JSON.parse(entry.LinesJSON || '[]') : []);
-  const calcDebit = round2(lines.reduce((s, l) => s + Number(l.Debit || 0), 0));
-  const calcCredit = round2(lines.reduce((s, l) => s + Number(l.Credit || 0), 0));
-  if (Math.abs(calcDebit - calcCredit) > 0.005) {
+  // 0. Fiscal period lock date enforcement (Odoo 20)
+  if (typeof isDateInLockedPeriod === 'function' && isDateInLockedPeriod(entry.Date)) {
+    throw new Error(`لا يمكن ترحيل قيد يومية بتاريخ (${entry.Date}) لأنه يقع ضمن فترة مالية مقفلة`);
+  }
+
+  // 0b. Immutability guard: block overwriting an existing posted journal entry (use reverseJournalEntryRemote instead)
+  const existingIdx = (state.journalEntries || []).findIndex(x => String(x.ID) === String(entry.ID));
+  if (existingIdx > -1 && !entry._allowDraftOverwrite) {
+    const existing = state.journalEntries[existingIdx];
+    const exStatus = String(existing.Status || 'posted').toLowerCase();
+    if (exStatus !== 'draft' && exStatus !== 'مسودة') {
+      throw new Error(`القيد (${existing.EntryNumber || existing.ID}) مرحّل وغير قابل للتعديل المباشر؛ يرجى إنشاء قيد عكسي بدلاً من ذلك`);
+    }
+  }
+
+  // 1. Balance & line validation (reuse FinanceEngine.validateJournalEntryLines for negative/dual-sided/empty checks)
+  const lines = (typeof tryParseJsonArray === 'function')
+    ? tryParseJsonArray(entry.LinesJSON, Array.isArray(entry.Lines) ? entry.Lines : [], `saveJE:${entry.EntryNumber || entry.ID}`)
+    : (Array.isArray(entry.Lines) ? entry.Lines : []);
+
+  let calcDebit = round2(lines.reduce((s, l) => s + Number(l.Debit || 0), 0));
+  let calcCredit = round2(lines.reduce((s, l) => s + Number(l.Credit || 0), 0));
+  if (typeof FinanceEngine !== 'undefined' && typeof FinanceEngine.validateJournalEntryLines === 'function') {
+    const check = FinanceEngine.validateJournalEntryLines(lines);
+    if (!check.valid) {
+      const err = `قيد اليومية غير صالح [قيد #${entry.EntryNumber || ''}]: ${check.errors.join(' | ')}`;
+      console.error(`[saveJournalEntryRemote] Rejecting invalid entry:`, err, lines);
+      throw new Error(err);
+    }
+    calcDebit = check.totalDebit;
+    calcCredit = check.totalCredit;
+  } else if (Math.abs(calcDebit - calcCredit) > 0.005) {
     const err = `قيد اليومية غير متوازن: المدين (${calcDebit}) لا يساوي الدائن (${calcCredit}) [قيد #${entry.EntryNumber || ''}]`;
     console.error(`[saveJournalEntryRemote] Rejecting unbalanced entry:`, err, lines);
     throw new Error(err);
   }
   entry.TotalDebit = calcDebit;
   entry.TotalCredit = calcCredit;
+  entry.Lines = lines;
+  entry.LinesJSON = JSON.stringify(lines);
+  if (!entry.Status) entry.Status = 'posted';
 
   // 2. Validate lines: account code presence and reject parent/summary accounts [F11-d]
   for (const l of lines) {
@@ -833,7 +899,7 @@ async function saveJournalEntryRemote(entry){
     }
   }
 
-  const existingIdx = (state.journalEntries || []).findIndex(x => String(x.ID) === String(entry.ID));
+  const prevJournal = [...(state.journalEntries || [])];
   if(existingIdx > -1){
     state.journalEntries[existingIdx] = entry;
   } else {
@@ -841,7 +907,14 @@ async function saveJournalEntryRemote(entry){
   }
   setCache('journal', state.journalEntries);
   invalidateAccountStatsCache();
-  return apiPost('saveJournalEntry', {data: entry, user: entry.By});
+  try {
+    return await apiPost('saveJournalEntry', {data: entry, user: entry.By});
+  } catch (err) {
+    state.journalEntries = prevJournal;
+    setCache('journal', state.journalEntries);
+    invalidateAccountStatsCache();
+    throw err;
+  }
 }
 
 async function recordAutoJournalEntry(desc, refType, refId, lines){
@@ -885,11 +958,58 @@ async function autoPostJournalEntry(opts = {}) {
   return recordAutoJournalEntry(desc, refType, refId, lines);
 }
 
+async function reverseJournalEntryRemote(id, reason = ''){
+  if(!state.user) throw new Error('يجب تسجيل الدخول لعكس قيد اليومية');
+  const orig = (state.journalEntries || []).find(x => String(x.ID) === String(id) || String(x.EntryNumber) === String(id));
+  if (!orig) throw new Error('القيد المحاسبي غير موجود');
+  if (orig.Status === 'reversed' || orig.Status === 'معكوس') {
+    throw new Error(`القيد (${orig.EntryNumber || orig.ID}) تم عكسه مسبقاً`);
+  }
+  const origLines = (typeof tryParseJsonArray === 'function')
+    ? tryParseJsonArray(orig.LinesJSON, Array.isArray(orig.Lines) ? orig.Lines : [], `reverseJE:${orig.ID}`)
+    : (Array.isArray(orig.Lines) ? orig.Lines : []);
+  if (origLines.length < 2) throw new Error('لا توجد سطور صالحة لعكس القيد');
+  const revLines = origLines.map(l => ({
+    AccountCode: l.AccountCode,
+    AccountName: l.AccountName,
+    Debit: Number(l.Credit || 0),
+    Credit: Number(l.Debit || 0),
+    Notes: `عكس سطر قيد #${orig.EntryNumber || orig.ID}${reason ? ' - ' + reason : ''}`
+  }));
+  const revEntry = {
+    ID: 'je_rev_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+    EntryNumber: getNextJournalEntryNumber(),
+    Date: (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0, 10),
+    Description: `قيد عكسي للقيد #${orig.EntryNumber || orig.ID}${reason ? ' — السبب: ' + reason : ''}`,
+    ReferenceType: 'Reversal',
+    ReferenceID: String(orig.ID),
+    Status: 'posted',
+    Lines: revLines,
+    LinesJSON: JSON.stringify(revLines),
+    By: state.user.name
+  };
+  const res = await saveJournalEntryRemote(revEntry);
+  orig.Status = 'reversed';
+  orig.ReversedBy = revEntry.ID;
+  setCache('journal', state.journalEntries);
+  if (typeof recordAuditLog === 'function') {
+    recordAuditLog('عكس قيد يومية', 'الحسابات', `تم عكس القيد #${orig.EntryNumber || orig.ID} بقيد عكسي #${revEntry.EntryNumber}${reason ? ' — السبب: ' + reason : ''}`, orig.ID);
+  }
+  return res;
+}
+if (typeof window !== 'undefined') window.reverseJournalEntryRemote = reverseJournalEntryRemote;
+
 async function deleteJournalEntryRemote(id){
+  if(!state.user) throw new Error('يجب تسجيل الدخول لحذف/عكس قيد اليومية');
+  const existing = (state.journalEntries || []).find(x => String(x.ID) === String(id) || String(x.EntryNumber) === String(id));
+  if (existing && String(existing.Status || 'posted').toLowerCase() !== 'draft' && String(existing.Status || '').toLowerCase() !== 'مسودة') {
+    // Odoo 20 immutability: post a reversing journal entry instead of hard-deleting posted history
+    return reverseJournalEntryRemote(id, 'إلغاء/عكس قيد مرحّل');
+  }
   state.journalEntries = (state.journalEntries || []).filter(x => String(x.ID) !== String(id) && String(x.EntryNumber) !== String(id));
   setCache('journal', state.journalEntries);
   invalidateAccountStatsCache();
-  return apiPost('deleteJournalEntry', { id, role: (state.user ? state.user.role : 'admin') });
+  return apiPost('deleteJournalEntry', { id, role: state.user.role });
 }
 
 /* ---------------- F8: Memoized Account Stats & Balances Engine ---------------- */
@@ -928,7 +1048,9 @@ function _computeAllAccountStats(){
 
   (state.journalEntries || []).forEach(je => {
     const isOpening = je.ReferenceType === 'Opening_Balance';
-    const lines = Array.isArray(je.Lines) ? je.Lines : (typeof je.LinesJSON === 'string' ? JSON.parse(je.LinesJSON || '[]') : []);
+    const lines = (typeof tryParseJsonArray === 'function')
+      ? tryParseJsonArray(je.LinesJSON, Array.isArray(je.Lines) ? je.Lines : [], `stats:${je.ID || je.EntryNumber || ''}`)
+      : (Array.isArray(je.Lines) ? je.Lines : []);
     lines.forEach(l => {
       const c = String(l.AccountCode || '').trim();
       if(!directData.has(c)){
@@ -1140,15 +1262,16 @@ function getCustomerLiveBalance(custName, custPhone){
     }
   });
 
-  // 5. Quotations
+  // 5. Quotations (use canonical ClientName/PaidAmount with fallback to CustomerName/AmountPaid; ignore dummy 0000000000)
   (state.quotations || []).forEach(q => {
-    const qName = String(q.CustomerName || '').trim().toLowerCase();
-    const qPhone = String(q.CustomerPhone || '').trim();
-    const isMatch = (cName && qName === cName) || (cPhone && qPhone === cPhone);
-    const isExecuted = ['تم التنفيذ والتسليم', 'مكتمل', 'موافق عليه'].includes(String(q.Status || '').trim());
+    const qName = String(q.ClientName || q.CustomerName || '').trim().toLowerCase();
+    const qPhone = String(q.ClientPhone || q.CustomerPhone || '').trim();
+    const validPhone = qPhone && qPhone !== '0000000000';
+    const isMatch = (cName && qName === cName) || (cPhone && cPhone !== '0000000000' && validPhone && qPhone === cPhone);
+    const isExecuted = ['تم التنفيذ والتسليم', 'مكتمل'].includes(String(q.Status || '').trim());
     if(isMatch && isExecuted){
       const tot = Number(q.Total || 0);
-      const paid = Number(q.AmountPaid != null ? q.AmountPaid : (q.Deposit != null ? q.Deposit : 0));
+      const paid = Number(q.PaidAmount != null ? q.PaidAmount : (q.AmountPaid != null ? q.AmountPaid : (q.Deposit != null ? q.Deposit : 0)));
       totalDebit += tot;
       totalCredit += paid;
     }
@@ -1157,14 +1280,18 @@ function getCustomerLiveBalance(custName, custPhone){
   return round2(totalDebit - totalCredit);
 }
 
-function getSupplierLiveBalance(supName){
-  if(!supName) return 0;
-  const sName = String(supName).trim().toLowerCase();
+function getSupplierLiveBalance(supName, supId){
+  if(!supName && !supId) return 0;
+  const sName = String(supName || '').trim().toLowerCase();
+  const sId = String(supId || '').trim();
   let totalPurchases = 0;
   let totalPaid = 0;
+  let totalReturns = 0;
 
   (state.purchases || []).forEach(p => {
-    if((p.Supplier || '').trim().toLowerCase() === sName){
+    const matchById = sId && p.SupplierID && String(p.SupplierID).trim() === sId;
+    const matchByName = sName && (p.Supplier || '').trim().toLowerCase() === sName;
+    if(matchById || (!sId && matchByName)){
       const tot = Number(p.Total || 0);
       const paid = Number(p.AmountPaid != null ? p.AmountPaid : tot);
       totalPurchases += tot;
@@ -1172,15 +1299,27 @@ function getSupplierLiveBalance(supName){
     }
   });
 
+  (state.purchaseReturns || []).forEach(pr => {
+    const matchById = sId && pr.SupplierID && String(pr.SupplierID).trim() === sId;
+    const matchByName = sName && (pr.SupplierName || pr.Supplier || '').trim().toLowerCase() === sName;
+    if(matchById || (!sId && matchByName)){
+      const rMeth = String(pr.RefundMethod || '').toLowerCase();
+      // Only credit/account returns reduce open supplier payable
+      if(!rMeth.includes('نقد') && !rMeth.includes('كاش') && !rMeth.includes('بنك') && !rMeth.includes('شبك') && !rMeth.includes('فيزا') && !rMeth.includes('انستاباي')){
+        totalReturns += Number(pr.Total || 0);
+      }
+    }
+  });
+
   (state.expenses || []).forEach(exp => {
-    const isSupplier = (exp.Supplier && exp.Supplier.trim().toLowerCase() === sName) ||
-                       (exp.Category === 'سداد موردين ومشتريات' && (exp.Title || '').toLowerCase().includes(sName));
-    if(isSupplier){
+    const matchById = sId && exp.SupplierID && String(exp.SupplierID).trim() === sId;
+    const matchByExactSupplier = sName && exp.Supplier && exp.Supplier.trim().toLowerCase() === sName;
+    if(matchById || (!exp.SupplierID && matchByExactSupplier)){
       totalPaid += Number(exp.Amount || 0);
     }
   });
 
-  return round2(totalPurchases - totalPaid);
+  return round2(totalPurchases - totalPaid - totalReturns);
 }
 
 async function loadReceipts(params){
@@ -1283,7 +1422,7 @@ function _extractCustomersFromReceipts(){
     deduplicateCustomerDirectory();
     setCache('customers', state.customers);
     setCache('receipts', state.receipts);
-    console.log(`Customers-Receipts Sync: ${added} added to directory, ${syncedToReceipts} synced to receipts`);
+    console.info(`Customers-Receipts Sync: ${added} added to directory, ${syncedToReceipts} synced to receipts`);
   }
 }
 
@@ -1444,47 +1583,58 @@ async function postReceiptDeliveryRevenue(receipt, forcedDeposit, forcedRemainin
 }
 if (typeof window !== 'undefined') window.postReceiptDeliveryRevenue = postReceiptDeliveryRevenue;
 
-async function saveReceiptRemote(d){
-  // Check if new parts need to be deducted
-  const partsToDeduct = Array.isArray(d.partsList) && d.partsList.length > 0 ? d.partsList : [];
-  if(partsToDeduct.length > 0){
-    for(const p of partsToDeduct){
-      const it = (state.inventory||[]).find(x => x.ID === p.itemId);
-      if(it) it.Quantity = Math.max(0, Number(it.Quantity||0) - Number(p.qty||1));
+/**
+ * Idempotent delta spare-parts stock deduction & COGS posting helper.
+ * Deducts ONLY parts not yet marked `isStockDeducted`, using internal `costPrice` (never sell price).
+ */
+async function deductReceiptPartsDelta(receipt){
+  if (!receipt || !Array.isArray(receipt.partsList) || !receipt.partsList.length) {
+    return { deducted: [], totalCost: 0 };
+  }
+  const newlyDeducted = [];
+  let totalCost = 0;
+  for (const p of receipt.partsList) {
+    if (!p || p.isStockDeducted) continue;
+    const itemId = p.itemId || p.id;
+    const qty = Math.max(0, Number(p.qty || 1));
+    if (!itemId || qty <= 0) continue;
+    const invItem = (state.inventory || []).find(x => String(x.ID) === String(itemId));
+    const unitCost = Number(p.costPrice != null ? p.costPrice : (p.purchasePrice != null ? p.purchasePrice : (invItem ? invItem.PurchasePrice : 0))) || 0;
+    if (invItem) {
+      invItem.Quantity = round2(Number(invItem.Quantity || 0) - qty);
     }
+    p.isStockDeducted = true;
+    p.costPrice = unitCost;
+    newlyDeducted.push({ itemId, qty, costPrice: unitCost, name: p.name || (invItem ? invItem.Name : '') });
+    totalCost = round2(totalCost + (unitCost * qty));
+  }
+  if (newlyDeducted.length > 0) {
     setCache('inventory', state.inventory);
+    if (totalCost > 0) {
+      const rNum = receipt.receiptNumber || receipt.id;
+      const refId = `${receipt.id}_parts_${Date.now()}`;
+      await recordAutoJournalEntry(
+        `تكلفة قطع غيار صيانة (إيصال #${rNum})`,
+        'Receipt_Parts',
+        refId,
+        [
+          { AccountCode: '5101', AccountName: 'تكلفة قطع الغيار المستخدمة بالصيانة', Debit: totalCost, Credit: 0, Notes: `تكلفة قطع غيار إيصال #${rNum}` },
+          { AccountCode: '1104', AccountName: 'مخزون البضائع وقطع الغيار', Debit: 0, Credit: totalCost, Notes: `صرف قطع صيانة إيصال #${rNum}` }
+        ]
+      ).catch(e => { console.warn('[deductReceiptPartsDelta] COGS journal error:', e.message); });
+    }
   }
+  return { deducted: newlyDeducted, totalCost };
+}
+if (typeof window !== 'undefined') window.deductReceiptPartsDelta = deductReceiptPartsDelta;
 
-  // Auto Journal Entry for spare parts cost
-  let journalEntry = null;
-  const partsCost = Number(d.partsCost || 0);
-  if(partsCost > 0 && partsToDeduct.length > 0){
-    const rNum = d.receiptNumber || d.id;
-    const jLines = [
-      { AccountCode: '5101', AccountName: 'تكلفة قطع الغيار المستخدمة بالصيانة', Debit: partsCost, Credit: 0, Notes: `تكلفة قطع غيار إيصال #${rNum}` },
-      { AccountCode: '1104', AccountName: 'مخزون البضائع وقطع الغيار', Debit: 0, Credit: partsCost, Notes: `صرف قطع صيانة إيصال #${rNum} (${d.partsUsed||''})` }
-    ];
-    journalEntry = {
-      ID: 'je_' + Date.now() + '_' + Math.floor(Math.random()*1000),
-      EntryNumber: 'JE-' + new Date().getFullYear() + '-' + String(Date.now()).slice(-4),
-      Date: d.date || new Date().toISOString().slice(0, 10),
-      Description: `تكلفة قطع غيار صيانة (إيصال #${rNum})`,
-      ReferenceType: 'Receipt_Parts',
-      ReferenceID: String(d.id),
-      LinesJSON: JSON.stringify(jLines),
-      Lines: jLines,
-      TotalDebit: partsCost,
-      TotalCredit: partsCost,
-      By: state.user ? state.user.name : 'نظام'
-    };
-    if(!state.journalEntries) state.journalEntries = [];
-    state.journalEntries.push(journalEntry);
-    setCache('journal', state.journalEntries);
-  }
-
+async function saveReceiptRemote(d){
+  // NOTE: Do NOT unconditionally deduct inventory or post Receipt_Parts COGS JE on every save/edit!
+  // Spare parts deduction is managed explicitly via deductReceiptPartsDelta() (or 10a/10d delta logic) at costPrice.
   const row = receiptToRow(d);
   const targetId = String(d.id || '');
   const targetNum = String(d.receiptNumber || '');
+  const prevReceipts = [...(state.receipts || [])];
   const idx = state.receipts.findIndex(x => x && (
     (targetId && (String(x.id) === targetId || String(x.receiptNumber) === targetId)) ||
     (targetNum && (String(x.id) === targetNum || String(x.receiptNumber) === targetNum))
@@ -1526,13 +1676,18 @@ async function saveReceiptRemote(d){
     }
   }
 
-  const res = await apiPost('saveReceipt', {
-    data: row,
-    user: state.user?state.user.name:'نظام',
-    partsToDeduct,
-    journalEntry,
-    autoRenumber: true
-  });
+  let res;
+  try {
+    res = await apiPost('saveReceipt', {
+      data: row,
+      user: state.user ? state.user.name : 'نظام',
+      autoRenumber: true
+    });
+  } catch (err) {
+    state.receipts = prevReceipts;
+    setCache('receipts', state.receipts);
+    throw err;
+  }
 
   if(res && res.renumbered && res.newReceiptNumber){
     d.receiptNumber = res.newReceiptNumber;
@@ -1548,8 +1703,9 @@ async function saveReceiptRemote(d){
   return res;
 }
 async function deleteReceiptRemote(id){
+  if(!state.user) throw new Error('يجب تسجيل الدخول لحذف الإيصال');
   const r = state.receipts.find(x => x.id === id || String(x.receiptNumber) === String(id));
-  const partsToRestore = r && Array.isArray(r.partsList) ? r.partsList : [];
+  const partsToRestore = r && Array.isArray(r.partsList) ? r.partsList.filter(p => p && p.isStockDeducted !== false) : [];
 
   // Restore local inventory
   if(partsToRestore.length > 0){
@@ -1562,7 +1718,7 @@ async function deleteReceiptRemote(id){
 
   // Reverse auto journal entry if parts cost was recorded
   let reversalEntry = null;
-  const partsCost = Number(r ? r.partsCost : 0);
+  const partsCost = Number(r ? (r.partsCost || 0) : 0);
   if(partsCost > 0){
     const rNum = r ? (r.receiptNumber || r.id) : id;
     const revLines = [
@@ -1571,8 +1727,8 @@ async function deleteReceiptRemote(id){
     ];
     reversalEntry = {
       ID: 'je_rev_' + Date.now(),
-      EntryNumber: 'REV-JE-' + new Date().getFullYear() + '-' + String(Date.now()).slice(-4),
-      Date: new Date().toISOString().slice(0, 10),
+      EntryNumber: getNextJournalEntryNumber(),
+      Date: (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0, 10),
       Description: `قيد عكسي لإلغاء استهلاك قطع غيار إيصال محذوف #${rNum}`,
       ReferenceType: 'Receipt_Reversal',
       ReferenceID: String(id),
@@ -1580,7 +1736,7 @@ async function deleteReceiptRemote(id){
       Lines: revLines,
       TotalDebit: partsCost,
       TotalCredit: partsCost,
-      By: state.user ? state.user.name : 'نظام'
+      By: state.user.name
     };
     if(!state.journalEntries) state.journalEntries = [];
     state.journalEntries.push(reversalEntry);

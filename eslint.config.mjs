@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import globals from 'globals';
 
 // Dynamically discover all top-level symbols declared across modular files
-const modularJsDir = path.join(process.cwd(), 'app-modular/js');
+const __configDir = path.dirname(fileURLToPath(import.meta.url));
+const modularJsDir = path.join(__configDir, 'app-modular/js');
 const declaredGlobals = {};
 
 function scanDir(dir) {
@@ -84,7 +86,55 @@ declaredGlobals['JsBarcode'] = 'readonly';
   'buildAdvanceDisbursementJournalLines',
   'buildAdvanceRepaymentJournalLines',
   'buildEmployeePurchasePaymentJournalLines',
-  'buildPayrollJournalLines'
+  'buildPayrollJournalLines',
+  'tryParseJsonArray',
+  'isDateInLockedPeriod',
+  'RECEIPT_EXCLUDED_INVOICE_REFS',
+  'ALLOWED_RECEIPT_TRANSITIONS',
+  'UNIFIED_SERIAL_STATUSES',
+  'canTransitionReceiptStatus',
+  'normalizeRefType'
+].forEach((name) => { declaredGlobals[name] = 'writable'; });
+
+// Public API of the UMD engine js/core/11-odoo-search-engine.js & workspace modules 09b/09c/09d.
+[
+  'OdooSearchEngine',
+  'openOdooGlobalSearch',
+  'openOdooAppDrawer',
+  'openOdooBookmarksDrawer',
+  'quickBookmarkCurrentView',
+  'toggleOdooFocusMode',
+  'syncFocusModeUI',
+  'openOdooShortcutsModal',
+  'getPinnedApps',
+  'getOdooBookmarks',
+  'restoreBookmarkSnapshot',
+  'getSavedSearchFavorites',
+  'saveSearchFavorite',
+  'deleteSearchFavorite',
+  'showUndoToast',
+  'getOdooVisibleColumns',
+  'setOdooVisibleColumns',
+  'applyTableColumnVisibility',
+  'renderOdooListControlPanel',
+  'bindOdooListControlPanel',
+  'openOdooSplitDrawer',
+  'closeOdooSplitDrawer',
+  'openReceiptSplitPreview',
+  'openInvoiceSplitPreview',
+  'openCustomerSplitPreview',
+  'openInventorySplitPreview',
+  'openOdooCalendarDrawer',
+  'showInlineReauthBanner',
+  'hideInlineReauthBanner',
+  'openSyncHealthDrawer',
+  'openUserAccountPopover',
+  'openChangeMyPasswordModal',
+  'openSetMyPinModal',
+  'openGenerateRecoveryCodesModal',
+  'openEmergencyRecoveryModal',
+  'lockWorkspace',
+  'renderLockScreen'
 ].forEach((name) => { declaredGlobals[name] = 'writable'; });
 
 export default [
@@ -109,7 +159,16 @@ export default [
     },
     rules: {
       'no-undef': 'error',
-      'no-unused-vars': ['error', { vars: 'all', args: 'none', caughtErrors: 'none' }]
+      'no-unused-vars': ['error', { vars: 'all', args: 'none', caughtErrors: 'none' }],
+      'no-eval': 'error',
+      'no-implied-eval': 'error',
+      'no-new-func': 'error',
+      'no-loss-of-precision': 'error',
+      'no-redeclare': 'warn',
+      'no-empty': ['warn', { allowEmptyCatch: false }],
+      'no-unreachable': 'error',
+      'valid-typeof': 'error',
+      'use-isnan': 'error'
     }
   },
   // 2. Automated Unit Tests (ES Modules / Vitest)
@@ -125,10 +184,18 @@ export default [
     },
     rules: {
       'no-undef': 'error',
-      'no-unused-vars': ['error', { vars: 'all', args: 'none', caughtErrors: 'none' }]
+      'no-unused-vars': ['error', { vars: 'all', args: 'none', caughtErrors: 'none' }],
+      'no-eval': 'error',
+      'no-implied-eval': 'error',
+      'no-loss-of-precision': 'error',
+      'no-redeclare': 'warn',
+      'no-empty': ['warn', { allowEmptyCatch: false }],
+      'no-unreachable': 'error',
+      'valid-typeof': 'error',
+      'use-isnan': 'error'
     }
   },
-  // 3. Modular ERP Core & Modules
+  // 3. Modular ERP Core & Modules (browser-only globals; no Node.js globals leak)
   {
     files: ['app-modular/js/**/*.js'],
     languageOptions: {
@@ -136,13 +203,41 @@ export default [
       sourceType: 'script',
       globals: {
         ...globals.browser,
-        ...globals.node,
         ...declaredGlobals
       }
     },
     rules: {
       'no-undef': 'error',
-      'no-unused-vars': ['error', { vars: 'local', args: 'none', caughtErrors: 'none' }]
+      'no-unused-vars': ['error', { vars: 'local', args: 'none', caughtErrors: 'none' }],
+      'no-eval': 'error',
+      'no-implied-eval': 'error',
+      'no-new-func': 'error',
+      'no-loss-of-precision': 'error',
+      'no-redeclare': 'off',
+      'no-empty': ['warn', { allowEmptyCatch: false }],
+      'no-unreachable': 'error',
+      'valid-typeof': 'error',
+      'use-isnan': 'error'
+    }
+  },
+  // 4. UMD core engines expose CommonJS `module` guard for Vitest/Node imports
+  {
+    files: [
+      'app-modular/js/core/09-finance-engine.js',
+      'app-modular/js/core/10-whatsapp-engine.js',
+      'app-modular/js/core/11-odoo-search-engine.js'
+    ],
+    languageOptions: {
+      globals: {
+        module: 'readonly'
+      }
+    }
+  },
+  // 5. Intentional runtime eval-blocker override
+  {
+    files: ['app-modular/js/core/00-security-hardening.js'],
+    rules: {
+      'no-eval': 'off'
     }
   }
 ];

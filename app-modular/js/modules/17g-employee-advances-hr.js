@@ -27,8 +27,9 @@ async function saveEmployeeAdvanceRemote(adv){
   else state.employeeAdvances.push(adv);
   setCache('employee_advances', state.employeeAdvances);
 
+  if (!state.user) throw new Error('يرجى تسجيل الدخول أولاً');
   try {
-    await apiPost('saveEmployeeAdvance', { data: adv, role: state.user ? state.user.role : 'admin' });
+    await apiPost('saveEmployeeAdvance', { data: adv, role: state.user.role });
   } catch(e){
     if (e && e.isServerError) throw e;
     enqueueOfflineTask('saveEmployeeAdvance', adv);
@@ -42,8 +43,9 @@ async function saveEmployeeAdvanceRepaymentRemote(rep){
   state.employeeAdvanceRepayments.push(rep);
   setCache('employee_advance_repayments', state.employeeAdvanceRepayments);
 
+  if (!state.user) throw new Error('يرجى تسجيل الدخول أولاً');
   try {
-    await apiPost('saveEmployeeAdvanceRepayment', { data: rep, role: state.user ? state.user.role : 'admin' });
+    await apiPost('saveEmployeeAdvanceRepayment', { data: rep, role: state.user.role });
   } catch(e){
     if (e && e.isServerError) throw e;
     enqueueOfflineTask('saveEmployeeAdvanceRepayment', rep);
@@ -57,8 +59,9 @@ async function savePayrollRunRemote(payroll){
   state.payrollRuns.push(payroll);
   setCache('payroll_runs', state.payrollRuns);
 
+  if (!state.user) throw new Error('يرجى تسجيل الدخول أولاً');
   try {
-    await apiPost('savePayrollRun', { data: payroll, role: state.user ? state.user.role : 'admin' });
+    await apiPost('savePayrollRun', { data: payroll, role: state.user.role });
   } catch(e){
     if (e && e.isServerError) throw e;
     enqueueOfflineTask('savePayrollRun', payroll);
@@ -67,6 +70,35 @@ async function savePayrollRunRemote(payroll){
 }
 
 /* ---------------- 2. Core Financial Transactions Execution ---------------- */
+
+function _hrToday(){
+  return (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0, 10);
+}
+
+function _hrTimeNow(){
+  return (typeof localTimeStr === 'function') ? localTimeStr() : new Date().toTimeString().slice(0, 8);
+}
+
+function _hrNormMonth(val){
+  const s = String(val || '').trim();
+  const ym = s.match(/^(\d{4}-\d{2})/);
+  return ym ? ym[1] : s;
+}
+
+function _hrIsLocked(dateStr){
+  if(typeof isDateInLockedPeriod === 'function') return isDateInLockedPeriod(dateStr);
+  const lockDate = state.settings && state.settings.fiscalLockDate;
+  if(!lockDate || !dateStr) return false;
+  return String(dateStr).slice(0,10) <= String(lockDate).slice(0,10);
+}
+
+function _hrSortFifo(advList){
+  return [...advList].sort((a, b) => {
+    const ka = `${cleanDate(a.Date) || a.Date || ''}_${a.Time || ''}_${a.ID || ''}`;
+    const kb = `${cleanDate(b.Date) || b.Date || ''}_${b.Time || ''}_${b.ID || ''}`;
+    return ka.localeCompare(kb);
+  });
+}
 
 /**
  * صرف سلفة جديدة لموظف:
@@ -98,9 +130,11 @@ async function disburseEmployeeAdvanceAction({ employeeName, amount, repaymentTy
     totalInst = Math.max(1, Math.ceil(numAmt / instAmt));
   }
 
-  const now = new Date();
-  const dateStr = (typeof localDateStr === 'function') ? localDateStr() : now.toISOString().slice(0, 10);
-  const timeStr = (typeof localTimeStr === 'function') ? localTimeStr() : now.toTimeString().slice(0, 8);
+  const dateStr = _hrToday();
+  if(_hrIsLocked(dateStr)){
+    throw new Error(`الفترة المالية مقفلة حتى ${state.settings.fiscalLockDate} — لا يمكن صرف سلفة بتاريخ ${dateStr}`);
+  }
+  const timeStr = _hrTimeNow();
 
   const advance = {
     ID: 'adv_' + Date.now() + '_' + Math.floor(Math.random()*1000),
@@ -121,24 +155,29 @@ async function disburseEmployeeAdvanceAction({ employeeName, amount, repaymentTy
     CreatedBy: state.user ? state.user.name : 'نظام'
   };
 
-  // 1. Save advance object
-  await saveEmployeeAdvanceRemote(advance);
+  const prevAdvances = JSON.parse(JSON.stringify(state.employeeAdvances || []));
+  const prevExpenses = JSON.parse(JSON.stringify(state.expenses || []));
+  let queued = false;
 
-  // 2. Double-entry Journal Entry (Dr 1106 / Cr 1101 or 1102)
-  const lines = buildAdvanceDisbursementJournalLines({
-    employeeName: cleanName,
-    amount: numAmt,
-    paymentMethod: advance.PaymentMethod
-  });
-
-  const repLabel = repType === 'monthly_salary' ? 'خصم كامل من الراتب القادم' : (repType === 'installments' ? `أقساط (${totalInst} قسط × ${instAmt} ج.م)` : 'سداد يدوي على دفعات');
-  const journalDesc = `صرف سلفة للموظف (${cleanName}) بمبلغ ${numAmt} ج.م [طريقة السداد: ${repLabel}]`;
-
-  await recordAutoJournalEntry(journalDesc, 'Employee_Advance', advance.ID, lines);
-
-  // 3. Treasury cash outflow entry in state.expenses
   try {
-    await saveExpenseRemote({
+    // 1. Save advance object
+    await saveEmployeeAdvanceRemote(advance);
+
+    // 2. Double-entry Journal Entry (Dr 1106 / Cr 1101 or 1102)
+    const lines = buildAdvanceDisbursementJournalLines({
+      employeeName: cleanName,
+      amount: numAmt,
+      paymentMethod: advance.PaymentMethod
+    });
+
+    const repLabel = repType === 'monthly_salary' ? 'خصم كامل من الراتب القادم' : (repType === 'installments' ? `أقساط (${totalInst} قسط × ${instAmt} ج.م)` : 'سداد يدوي على دفعات');
+    const journalDesc = `صرف سلفة للموظف (${cleanName}) بمبلغ ${numAmt} ج.م [طريقة السداد: ${repLabel}]`;
+
+    const jeRes = await recordAutoJournalEntry(journalDesc, 'Employee_Advance', advance.ID, lines);
+    if(jeRes && (jeRes.queued || jeRes.offline)) queued = true;
+
+    // 3. Treasury cash outflow entry in state.expenses
+    const expRes = await saveExpenseRemote({
       ID: 'exp_adv_' + advance.ID,
       Date: dateStr,
       Title: `صرف سلفة: ${cleanName}`,
@@ -150,24 +189,25 @@ async function disburseEmployeeAdvanceAction({ employeeName, amount, repaymentTy
       Notes: `${advance.Reason} • السداد: ${repLabel}`,
       skipAutoJournal: true
     });
-  } catch(e){
-    console.warn('[disburseEmployeeAdvanceAction] Local cash outflow registered:', e);
-  }
+    if(expRes && (expRes.queued || expRes.offline)) queued = true;
 
-  // 4. Audit Log
-  if(typeof recordAuditLog === 'function'){
-    recordAuditLog('صرف سلفة موظف', 'الموارد البشرية', `تم صرف سلفة للموظف (${cleanName}) بقيمة ${numAmt} ج.م عبر [${advance.PaymentMethod}] - السداد: ${repLabel}`, advance.ID);
-  }
+    // 4. Audit Log
+    if(typeof recordAuditLog === 'function'){
+      recordAuditLog('صرف سلفة موظف', 'الموارد البشرية', `تم صرف سلفة للموظف (${cleanName}) بقيمة ${numAmt} ج.م عبر [${advance.PaymentMethod}] - السداد: ${repLabel}`, advance.ID, queued ? 'في انتظار المزامنة' : 'معتمد');
+    }
 
-  return advance;
+    return { ...advance, queued };
+  } catch(err){
+    state.employeeAdvances = prevAdvances;
+    state.expenses = prevExpenses;
+    setCache('employee_advances', state.employeeAdvances);
+    setCache('expenses', state.expenses);
+    throw err;
+  }
 }
 
 /**
- * سداد سلفة / دفعة نقداً بالخزينة:
- * 1. خصم المبلغ من السلفة النشطة (تحديث RemainingBalance و Status)
- * 2. إضافة سجل سداد في state.employeeAdvanceRepayments
- * 3. ترحيل القيد المالي: مدين 1101 أو 1102 (الخزينة) / دائن 1106 (سلف الموظفين)
- * 4. تسجيل إيداع نقدي بالخزينة
+ * سداد سلفة / دفعة نقداً بالخزينة (مع توزيع FIFO على كافة السلف النشطة ومنع السداد الزائد):
  */
 async function repayEmployeeAdvanceAction({ advanceId, employeeName, amount, paymentMethod, notes }){
   const numAmt = round2(amount);
@@ -175,68 +215,96 @@ async function repayEmployeeAdvanceAction({ advanceId, employeeName, amount, pay
     throw new Error('يرجى تحديد اسم الموظف والمبلغ المسدد بشكل صحيح');
   }
 
+  const dateStr = _hrToday();
+  if(_hrIsLocked(dateStr)){
+    throw new Error(`الفترة المالية مقفلة حتى ${state.settings.fiscalLockDate} — لا يمكن تسجيل سداد بتاريخ ${dateStr}`);
+  }
+  const timeStr = _hrTimeNow();
+
   const cleanName = String(employeeName).trim();
-  const advances = (state.employeeAdvances || []).filter(a => String(a.EmployeeName||'').trim().toLowerCase() === cleanName.toLowerCase() && a.Status !== 'paid');
+  const activeList = _hrSortFifo(
+    (state.employeeAdvances || []).filter(a =>
+      String(a.EmployeeName||'').trim().toLowerCase() === cleanName.toLowerCase() && a.Status !== 'paid'
+    )
+  );
+  const totalOpen = round2(activeList.reduce((s, a) => s + round2(a.RemainingBalance != null ? a.RemainingBalance : a.Amount || 0), 0));
+  if(totalOpen <= 0.005){
+    throw new Error(`لا توجد سلف قائمة على الموظف (${cleanName}) للسداد`);
+  }
+  if(numAmt > totalOpen + 0.005){
+    throw new Error(`المبلغ المدخل (${numAmt.toLocaleString()} ج.م) يتجاوز إجمالي السلف القائمة على الموظف (${totalOpen.toLocaleString()} ج.م)`);
+  }
 
-  let targetAdvance = null;
+  // Order target advance first (if specified), then cascade FIFO across remaining active advances
+  let ordered = activeList;
   if(advanceId){
-    targetAdvance = advances.find(a => String(a.ID) === String(advanceId));
-  }
-  if(!targetAdvance && advances.length > 0){
-    targetAdvance = advances[0]; // Oldest active advance
-  }
-
-  let remainingToApply = numAmt;
-  if(targetAdvance){
-    const currentRem = round2(targetAdvance.RemainingBalance != null ? targetAdvance.RemainingBalance : targetAdvance.Amount || 0);
-    const newRem = Math.max(0, round2(currentRem - remainingToApply));
-    targetAdvance.RemainingBalance = newRem;
-
-    if(targetAdvance.RepaymentType === 'installments' && targetAdvance.InstallmentAmount > 0){
-      targetAdvance.RemainingInstallments = Math.max(0, Math.ceil(newRem / targetAdvance.InstallmentAmount));
+    const chosen = activeList.find(a => String(a.ID) === String(advanceId));
+    if(chosen){
+      ordered = [chosen, ...activeList.filter(a => String(a.ID) !== String(advanceId))];
     }
-
-    if(newRem <= 0.005){
-      targetAdvance.Status = 'paid';
-      targetAdvance.RemainingBalance = 0;
-      targetAdvance.RemainingInstallments = 0;
-    }
-    await saveEmployeeAdvanceRemote(targetAdvance);
   }
 
-  const now = new Date();
-  const dateStr = (typeof localDateStr === 'function') ? localDateStr() : now.toISOString().slice(0, 10);
-  const timeStr = (typeof localTimeStr === 'function') ? localTimeStr() : now.toTimeString().slice(0, 8);
+  const prevAdvances = JSON.parse(JSON.stringify(state.employeeAdvances || []));
+  const prevRepayments = JSON.parse(JSON.stringify(state.employeeAdvanceRepayments || []));
+  const prevExpenses = JSON.parse(JSON.stringify(state.expenses || []));
+  let queued = false;
 
-  const repayment = {
-    ID: 'adv_pay_' + Date.now() + '_' + Math.floor(Math.random()*1000),
-    AdvanceID: targetAdvance ? targetAdvance.ID : '',
-    EmployeeName: cleanName,
-    Amount: numAmt,
-    Date: dateStr,
-    Time: timeStr,
-    Type: 'cash',
-    PaymentMethod: paymentMethod || 'نقدي (الخزينة الرئيسية)',
-    Notes: notes || 'سداد دفعة سلفة نقداً بالخزينة',
-    ShiftID: state.activeShift ? state.activeShift.id : '',
-    CreatedBy: state.user ? state.user.name : 'نظام'
-  };
-
-  await saveEmployeeAdvanceRepaymentRemote(repayment);
-
-  // Journal Entry: Dr 1101 or 1102 / Cr 1106
-  const lines = buildAdvanceRepaymentJournalLines({
-    employeeName: cleanName,
-    amount: numAmt,
-    paymentMethod: repayment.PaymentMethod
-  });
-
-  const journalDesc = `تحصيل سداد سلفة الموظف (${cleanName}) بمبلغ ${numAmt} ج.م [${repayment.PaymentMethod}]`;
-  await recordAutoJournalEntry(journalDesc, 'Advance_Repayment', repayment.ID, lines);
-
-  // Treasury inflow entry in state.expenses (Type: 'in')
   try {
-    await saveExpenseRemote({
+    let remainingToApply = numAmt;
+    let firstUpdatedId = '';
+
+    for(const adv of ordered){
+      if(remainingToApply <= 0.005) break;
+      const currentRem = round2(adv.RemainingBalance != null ? adv.RemainingBalance : adv.Amount || 0);
+      if(currentRem <= 0.005) continue;
+      const applyHere = Math.min(currentRem, remainingToApply);
+      const newRem = Math.max(0, round2(currentRem - applyHere));
+      adv.RemainingBalance = newRem;
+
+      if(adv.RepaymentType === 'installments' && adv.InstallmentAmount > 0){
+        adv.RemainingInstallments = newRem <= 0.005 ? 0 : Math.max(1, Math.ceil(newRem / adv.InstallmentAmount));
+      }
+      if(newRem <= 0.005){
+        adv.Status = 'paid';
+        adv.RemainingBalance = 0;
+        adv.RemainingInstallments = 0;
+      }
+      if(!firstUpdatedId) firstUpdatedId = adv.ID;
+      remainingToApply = round2(remainingToApply - applyHere);
+      const advRes = await saveEmployeeAdvanceRemote(adv);
+      if(advRes && (advRes.queued || advRes.offline)) queued = true;
+    }
+
+    const repayment = {
+      ID: 'adv_pay_' + Date.now() + '_' + Math.floor(Math.random()*1000),
+      AdvanceID: firstUpdatedId,
+      EmployeeName: cleanName,
+      Amount: numAmt,
+      Date: dateStr,
+      Time: timeStr,
+      Type: 'cash',
+      PaymentMethod: paymentMethod || 'نقدي (الخزينة الرئيسية)',
+      Notes: notes || 'سداد دفعة سلفة نقداً بالخزينة',
+      ShiftID: state.activeShift ? state.activeShift.id : '',
+      CreatedBy: state.user ? state.user.name : 'نظام'
+    };
+
+    const repRes = await saveEmployeeAdvanceRepaymentRemote(repayment);
+    if(repRes && (repRes.queued || repRes.offline)) queued = true;
+
+    // Journal Entry: Dr 1101 or 1102 / Cr 1106
+    const lines = buildAdvanceRepaymentJournalLines({
+      employeeName: cleanName,
+      amount: numAmt,
+      paymentMethod: repayment.PaymentMethod
+    });
+
+    const journalDesc = `تحصيل سداد سلفة الموظف (${cleanName}) بمبلغ ${numAmt} ج.م [${repayment.PaymentMethod}]`;
+    const jeRes = await recordAutoJournalEntry(journalDesc, 'Advance_Repayment', repayment.ID, lines);
+    if(jeRes && (jeRes.queued || jeRes.offline)) queued = true;
+
+    // Treasury inflow entry in state.expenses (Type: 'in')
+    const expRes = await saveExpenseRemote({
       ID: 'exp_rep_' + repayment.ID,
       Date: dateStr,
       Title: `سداد سلفة: ${cleanName}`,
@@ -248,20 +316,26 @@ async function repayEmployeeAdvanceAction({ advanceId, employeeName, amount, pay
       Notes: repayment.Notes,
       skipAutoJournal: true
     });
-  } catch(e){}
+    if(expRes && (expRes.queued || expRes.offline)) queued = true;
 
-  if(typeof recordAuditLog === 'function'){
-    recordAuditLog('سداد سلفة موظف', 'الموارد البشرية', `تم تحصيل سداد سلفة من الموظف (${cleanName}) بمبلغ ${numAmt} ج.م عبر [${repayment.PaymentMethod}]`, repayment.ID);
+    if(typeof recordAuditLog === 'function'){
+      recordAuditLog('سداد سلفة موظف', 'الموارد البشرية', `تم تحصيل سداد سلفة من الموظف (${cleanName}) بمبلغ ${numAmt} ج.م عبر [${repayment.PaymentMethod}]`, repayment.ID, queued ? 'في انتظار المزامنة' : 'معتمد');
+    }
+
+    return { ...repayment, queued };
+  } catch(err){
+    state.employeeAdvances = prevAdvances;
+    state.employeeAdvanceRepayments = prevRepayments;
+    state.expenses = prevExpenses;
+    setCache('employee_advances', state.employeeAdvances);
+    setCache('employee_advance_repayments', state.employeeAdvanceRepayments);
+    setCache('expenses', state.expenses);
+    throw err;
   }
-
-  return repayment;
 }
 
 /**
- * سداد مشتريات موظف بالآجل نقداً بالخزينة:
- * 1. تسجيل حركة سداد مشتريات في state.employeeAdvanceRepayments (Type: 'purchase_repayment_cash')
- * 2. ترحيل القيد المالي: مدين 1101 أو 1102 (الخزينة) / دائن 1107 (مشتريات الموظفين بالآجل)
- * 3. تسجيل إيداع باليومية والخزينة
+ * سداد مشتريات موظف بالآجل نقداً بالخزينة (مع سقف صارم لمنع الرصيد السالب):
  */
 async function repayEmployeePurchasesAction({ employeeName, amount, paymentMethod, notes }){
   const numAmt = round2(amount);
@@ -269,40 +343,56 @@ async function repayEmployeePurchasesAction({ employeeName, amount, paymentMetho
     throw new Error('يرجى تحديد اسم الموظف والمبلغ المسدد بشكل صحيح');
   }
 
+  const dateStr = _hrToday();
+  if(_hrIsLocked(dateStr)){
+    throw new Error(`الفترة المالية مقفلة حتى ${state.settings.fiscalLockDate} — لا يمكن تسجيل سداد بتاريخ ${dateStr}`);
+  }
+  const timeStr = _hrTimeNow();
+
   const cleanName = String(employeeName).trim();
-  const now = new Date();
-  const dateStr = (typeof localDateStr === 'function') ? localDateStr() : now.toISOString().slice(0, 10);
-  const timeStr = (typeof localTimeStr === 'function') ? localTimeStr() : now.toTimeString().slice(0, 8);
+  const balances = computeEmployeeBalances(cleanName, state);
+  if(balances.purchasesBalance <= 0.005){
+    throw new Error(`لا توجد مشتريات آجلة قائمة على الموظف (${cleanName})`);
+  }
+  if(numAmt > balances.purchasesBalance + 0.005){
+    throw new Error(`المبلغ المدخل (${numAmt.toLocaleString()} ج.م) يتجاوز رصيد مشتريات الموظف (${balances.purchasesBalance.toLocaleString()} ج.م)`);
+  }
 
-  const repayment = {
-    ID: 'emp_pur_rep_' + Date.now() + '_' + Math.floor(Math.random()*1000),
-    AdvanceID: '',
-    EmployeeName: cleanName,
-    Amount: numAmt,
-    Date: dateStr,
-    Time: timeStr,
-    Type: 'purchase_repayment_cash',
-    PaymentMethod: paymentMethod || 'نقدي (الخزينة الرئيسية)',
-    Notes: notes || 'سداد مشتريات موظف بالآجل نقداً',
-    ShiftID: state.activeShift ? state.activeShift.id : '',
-    CreatedBy: state.user ? state.user.name : 'نظام'
-  };
+  const prevRepayments = JSON.parse(JSON.stringify(state.employeeAdvanceRepayments || []));
+  const prevExpenses = JSON.parse(JSON.stringify(state.expenses || []));
+  let queued = false;
 
-  await saveEmployeeAdvanceRepaymentRemote(repayment);
-
-  // Journal Entry: Dr 1101 or 1102 / Cr 1107
-  const lines = buildEmployeePurchasePaymentJournalLines({
-    employeeName: cleanName,
-    amount: numAmt,
-    paymentMethod: repayment.PaymentMethod
-  });
-
-  const journalDesc = `تحصيل سداد مشتريات الموظف (${cleanName}) بالآجل بمبلغ ${numAmt} ج.م [${repayment.PaymentMethod}]`;
-  await recordAutoJournalEntry(journalDesc, 'Employee_Purchase_Repayment', repayment.ID, lines);
-
-  // Treasury inflow
   try {
-    await saveExpenseRemote({
+    const repayment = {
+      ID: 'emp_pur_rep_' + Date.now() + '_' + Math.floor(Math.random()*1000),
+      AdvanceID: '',
+      EmployeeName: cleanName,
+      Amount: numAmt,
+      Date: dateStr,
+      Time: timeStr,
+      Type: 'purchase_repayment_cash',
+      PaymentMethod: paymentMethod || 'نقدي (الخزينة الرئيسية)',
+      Notes: notes || 'سداد مشتريات موظف بالآجل نقداً',
+      ShiftID: state.activeShift ? state.activeShift.id : '',
+      CreatedBy: state.user ? state.user.name : 'نظام'
+    };
+
+    const repRes = await saveEmployeeAdvanceRepaymentRemote(repayment);
+    if(repRes && (repRes.queued || repRes.offline)) queued = true;
+
+    // Journal Entry: Dr 1101 or 1102 / Cr 1107
+    const lines = buildEmployeePurchasePaymentJournalLines({
+      employeeName: cleanName,
+      amount: numAmt,
+      paymentMethod: repayment.PaymentMethod
+    });
+
+    const journalDesc = `تحصيل سداد مشتريات الموظف (${cleanName}) بالآجل بمبلغ ${numAmt} ج.م [${repayment.PaymentMethod}]`;
+    const jeRes = await recordAutoJournalEntry(journalDesc, 'Employee_Purchase_Repayment', repayment.ID, lines);
+    if(jeRes && (jeRes.queued || jeRes.offline)) queued = true;
+
+    // Treasury inflow
+    const expRes = await saveExpenseRemote({
       ID: 'exp_purrep_' + repayment.ID,
       Date: dateStr,
       Title: `سداد مشتريات موظف: ${cleanName}`,
@@ -314,39 +404,37 @@ async function repayEmployeePurchasesAction({ employeeName, amount, paymentMetho
       Notes: repayment.Notes,
       skipAutoJournal: true
     });
-  } catch(e){}
+    if(expRes && (expRes.queued || expRes.offline)) queued = true;
 
-  if(typeof recordAuditLog === 'function'){
-    recordAuditLog('سداد مشتريات موظف بالآجل', 'الموارد البشرية', `تم تحصيل سداد مشتريات من الموظف (${cleanName}) بمبلغ ${numAmt} ج.م نقداً`, repayment.ID);
+    if(typeof recordAuditLog === 'function'){
+      recordAuditLog('سداد مشتريات موظف بالآجل', 'الموارد البشرية', `تم تحصيل سداد مشتريات من الموظف (${cleanName}) بمبلغ ${numAmt} ج.م نقداً`, repayment.ID, queued ? 'في انتظار المزامنة' : 'معتمد');
+    }
+
+    return { ...repayment, queued };
+  } catch(err){
+    state.employeeAdvanceRepayments = prevRepayments;
+    state.expenses = prevExpenses;
+    setCache('employee_advance_repayments', state.employeeAdvanceRepayments);
+    setCache('expenses', state.expenses);
+    throw err;
   }
-
-  return repayment;
 }
 
 /**
- * اعتماد وصرف مسير الرواتب الشهري الشامل:
- * 1. استقطاع أقساط السلف المجدولة والمشتريات الآجلة آلياً
- * 2. ترحيل القيد المحاسبي المركب المتوازن:
- *    - مدين: 5203 (رواتب ومكافآت الموظفين) بإجمالي الاستحقاق
- *    - دائن: 1106 (سلف الموظفين) بأقساط السلف
- *    - دائن: 1107 (مشتريات الموظفين) باستقطاع المشتريات
- *    - دائن: 4201 (جزاءات وخصومات إدارية) إن وجدت
- *    - دائن: 1101 أو 1102 (الخزينة) بصافي المرتبات المنصرفة
- * 3. تسجيل المنصرف بالخزينة لحركة صافي الرواتب
- * 4. حفظ المسير في state.payrollRuns
+ * اعتماد وصرف مسير الرواتب الشهري الشامل (مع Snapshot و Rollback كامل):
  */
 async function executeMonthlyPayrollAction({ month, employeesData, paymentMethod, notes }){
   if(!month || !Array.isArray(employeesData) || employeesData.length === 0){
     throw new Error('يرجى تحديد شهر المسير وبيانات الموظفين بشكل صحيح');
   }
-  const normMonth = (val) => {
-    const s = String(val || '').trim();
-    const ym = s.match(/^(\d{4}-\d{2})/);
-    return ym ? ym[1] : s;
-  };
-  const targetMonthNorm = normMonth(month);
-  if((state.payrollRuns || []).some(p => normMonth(p.Month) === targetMonthNorm)){
+  const targetMonthNorm = _hrNormMonth(month);
+  if((state.payrollRuns || []).some(p => _hrNormMonth(p.Month) === targetMonthNorm)){
     throw new Error(`تم اعتماد مسير رواتب لشهر (${month}) مسبقاً ولا يمكن تكراره`);
+  }
+
+  const dateStr = _hrToday();
+  if(_hrIsLocked(dateStr)){
+    throw new Error(`الفترة المالية مقفلة حتى ${state.settings.fiscalLockDate} — لا يمكن اعتماد مسير رواتب بتاريخ ${dateStr}`);
   }
 
   // Pre-validate all rows so no sub-ledger is mutated if any row has invalid/negative values
@@ -362,148 +450,159 @@ async function executeMonthlyPayrollAction({ month, employeesData, paymentMethod
     }
   }
 
-  let totalGross = 0;
-  let totalAdvancesDeducted = 0;
-  let totalPurchasesDeducted = 0;
-  let totalPenalties = 0;
-  let totalNetPaid = 0;
+  const prevAdvances = JSON.parse(JSON.stringify(state.employeeAdvances || []));
+  const prevRepayments = JSON.parse(JSON.stringify(state.employeeAdvanceRepayments || []));
+  const prevPayrolls = JSON.parse(JSON.stringify(state.payrollRuns || []));
+  const prevExpenses = JSON.parse(JSON.stringify(state.expenses || []));
+  let queued = false;
 
-  const processedEmployees = [];
-  const now = new Date();
-  const dateStr = (typeof localDateStr === 'function') ? localDateStr() : now.toISOString().slice(0, 10);
-  const payMethod = paymentMethod || 'نقدي (الخزينة الرئيسية)';
+  try {
+    let totalGross = 0;
+    let totalAdvancesDeducted = 0;
+    let totalPurchasesDeducted = 0;
+    let totalPenalties = 0;
+    let totalNetPaid = 0;
 
-  for(const emp of employeesData){
-    const cleanName = String(emp.employeeName).trim();
-    const base = round2(emp.baseSalary || 0);
-    const bonus = round2(emp.bonus || 0);
-    const gross = round2(base + bonus);
-    const rawPenalty = round2(emp.penalties || 0);
-    const rawPur = round2(emp.purchaseDeduction || 0);
-    const rawAdv = round2(emp.advanceDeduction || 0);
+    const processedEmployees = [];
+    const payMethod = paymentMethod || 'نقدي (الخزينة الرئيسية)';
 
-    // Clamp deductions against gross pay and active advance balances BEFORE mutating sub-ledgers
-    const penalty = Math.min(gross, rawPenalty);
-    const purDeduct = Math.min(round2(gross - penalty), rawPur);
-    const activeAdvances = (state.employeeAdvances || []).filter(a => String(a.EmployeeName||'').trim().toLowerCase() === cleanName.toLowerCase() && a.Status !== 'paid');
-    const totalActiveAdv = round2(activeAdvances.reduce((s, a) => s + round2(a.RemainingBalance != null ? a.RemainingBalance : a.Amount || 0), 0));
-    const advDeduct = Math.min(totalActiveAdv, round2(gross - penalty - purDeduct), rawAdv);
-    const net = Math.max(0, round2(gross - penalty - advDeduct - purDeduct));
+    for(const emp of employeesData){
+      const cleanName = String(emp.employeeName).trim();
+      const base = round2(emp.baseSalary || 0);
+      const bonus = round2(emp.bonus || 0);
+      const gross = round2(base + bonus);
+      const rawPenalty = round2(emp.penalties || 0);
+      const rawPur = round2(emp.purchaseDeduction || 0);
+      const rawAdv = round2(emp.advanceDeduction || 0);
 
-    totalGross += gross;
-    totalPenalties += penalty;
-    totalAdvancesDeducted += advDeduct;
-    totalPurchasesDeducted += purDeduct;
-    totalNetPaid += net;
+      // Clamp deductions against gross pay and active advance/purchase balances
+      const penalty = Math.min(gross, rawPenalty);
+      const empBal = computeEmployeeBalances(cleanName, state);
+      const purDeduct = Math.min(empBal.purchasesBalance, round2(gross - penalty), rawPur);
+      const activeAdvances = _hrSortFifo(
+        (state.employeeAdvances || []).filter(a => String(a.EmployeeName||'').trim().toLowerCase() === cleanName.toLowerCase() && a.Status !== 'paid')
+      );
+      const totalActiveAdv = round2(activeAdvances.reduce((s, a) => s + round2(a.RemainingBalance != null ? a.RemainingBalance : a.Amount || 0), 0));
+      const advDeduct = Math.min(totalActiveAdv, round2(gross - penalty - purDeduct), rawAdv);
+      const net = Math.max(0, round2(gross - penalty - advDeduct - purDeduct));
 
-    // Apply Advance Deduction to employee's active advances
-    if(advDeduct > 0){
-      let remToDeduct = advDeduct;
-      for(const adv of activeAdvances){
-        if(remToDeduct <= 0) break;
-        const curRem = round2(adv.RemainingBalance != null ? adv.RemainingBalance : adv.Amount || 0);
-        const deductThis = Math.min(curRem, remToDeduct);
-        adv.RemainingBalance = round2(curRem - deductThis);
-        if(adv.RepaymentType === 'installments' && adv.InstallmentAmount > 0){
-          adv.RemainingInstallments = Math.max(0, Math.ceil(adv.RemainingBalance / adv.InstallmentAmount));
+      totalGross += gross;
+      totalPenalties += penalty;
+      totalAdvancesDeducted += advDeduct;
+      totalPurchasesDeducted += purDeduct;
+      totalNetPaid += net;
+
+      // Apply Advance Deduction to employee's active advances (FIFO)
+      if(advDeduct > 0){
+        let remToDeduct = advDeduct;
+        for(const adv of activeAdvances){
+          if(remToDeduct <= 0.005) break;
+          const curRem = round2(adv.RemainingBalance != null ? adv.RemainingBalance : adv.Amount || 0);
+          const deductThis = Math.min(curRem, remToDeduct);
+          adv.RemainingBalance = round2(curRem - deductThis);
+          if(adv.RepaymentType === 'installments' && adv.InstallmentAmount > 0){
+            adv.RemainingInstallments = adv.RemainingBalance <= 0.005 ? 0 : Math.max(1, Math.ceil(adv.RemainingBalance / adv.InstallmentAmount));
+          }
+          if(adv.RemainingBalance <= 0.005){
+            adv.Status = 'paid';
+            adv.RemainingBalance = 0;
+            adv.RemainingInstallments = 0;
+          }
+          remToDeduct = round2(remToDeduct - deductThis);
+          const advRes = await saveEmployeeAdvanceRemote(adv);
+          if(advRes && (advRes.queued || advRes.offline)) queued = true;
         }
-        if(adv.RemainingBalance <= 0.005){
-          adv.Status = 'paid';
-          adv.RemainingBalance = 0;
-          adv.RemainingInstallments = 0;
-        }
-        remToDeduct = round2(remToDeduct - deductThis);
-        await saveEmployeeAdvanceRemote(adv);
+
+        const repRes = await saveEmployeeAdvanceRepaymentRemote({
+          ID: 'adv_pay_payroll_' + Date.now() + '_' + Math.floor(Math.random()*1000),
+          AdvanceID: '',
+          EmployeeName: cleanName,
+          Amount: advDeduct,
+          Date: dateStr,
+          Type: 'payroll_deduction',
+          PaymentMethod: `استقطاع من راتب شهر [${targetMonthNorm}]`,
+          Notes: `استقطاع قسط سلفة من مسير رواتب شهر [${targetMonthNorm}]`,
+          ShiftID: state.activeShift ? state.activeShift.id : '',
+          CreatedBy: state.user ? state.user.name : 'نظام'
+        });
+        if(repRes && (repRes.queued || repRes.offline)) queued = true;
       }
 
-      // Record repayment record
-      await saveEmployeeAdvanceRepaymentRemote({
-        ID: 'adv_pay_payroll_' + Date.now() + '_' + Math.floor(Math.random()*1000),
-        AdvanceID: '',
-        EmployeeName: cleanName,
-        Amount: advDeduct,
-        Date: dateStr,
-        Type: 'payroll_deduction',
-        PaymentMethod: `استقطاع من راتب شهر [${month}]`,
-        Notes: `استقطاع قسط سلفة من مسير رواتب شهر [${month}]`,
-        ShiftID: state.activeShift ? state.activeShift.id : '',
-        CreatedBy: state.user ? state.user.name : 'نظام'
+      // Apply Purchase Deduction
+      if(purDeduct > 0){
+        const purRes = await saveEmployeeAdvanceRepaymentRemote({
+          ID: 'pur_pay_payroll_' + Date.now() + '_' + Math.floor(Math.random()*1000),
+          AdvanceID: '',
+          EmployeeName: cleanName,
+          Amount: purDeduct,
+          Date: dateStr,
+          Type: 'payroll_purchase_deduction',
+          PaymentMethod: `استقطاع من راتب شهر [${targetMonthNorm}]`,
+          Notes: `استقطاع مشتريات آجل من مسير رواتب شهر [${targetMonthNorm}]`,
+          ShiftID: state.activeShift ? state.activeShift.id : '',
+          CreatedBy: state.user ? state.user.name : 'نظام'
+        });
+        if(purRes && (purRes.queued || purRes.offline)) queued = true;
+      }
+
+      processedEmployees.push({
+        employeeName: cleanName,
+        baseSalary: base,
+        bonus: bonus,
+        grossSalary: gross,
+        penalties: penalty,
+        advanceDeduction: advDeduct,
+        purchaseDeduction: purDeduct,
+        netSalary: net
       });
     }
 
-    // Apply Purchase Deduction
-    if(purDeduct > 0){
-      await saveEmployeeAdvanceRepaymentRemote({
-        ID: 'pur_pay_payroll_' + Date.now() + '_' + Math.floor(Math.random()*1000),
-        AdvanceID: '',
-        EmployeeName: cleanName,
-        Amount: purDeduct,
-        Date: dateStr,
-        Type: 'payroll_purchase_deduction',
-        PaymentMethod: `استقطاع من راتب شهر [${month}]`,
-        Notes: `استقطاع مشتريات آجل من مسير رواتب شهر [${month}]`,
-        ShiftID: state.activeShift ? state.activeShift.id : '',
-        CreatedBy: state.user ? state.user.name : 'نظام'
-      });
-    }
+    totalGross = round2(totalGross);
+    totalPenalties = round2(totalPenalties);
+    totalAdvancesDeducted = round2(totalAdvancesDeducted);
+    totalPurchasesDeducted = round2(totalPurchasesDeducted);
+    totalNetPaid = round2(totalNetPaid);
 
-    processedEmployees.push({
-      employeeName: cleanName,
-      baseSalary: base,
-      bonus: bonus,
-      grossSalary: gross,
-      penalties: penalty,
-      advanceDeduction: advDeduct,
-      purchaseDeduction: purDeduct,
-      netSalary: net
+    // 1. Build and post balanced compound journal entry
+    const journalLines = buildPayrollJournalLines({
+      month: targetMonthNorm,
+      totalGross: totalGross,
+      totalAdvancesDeducted: totalAdvancesDeducted,
+      totalPurchasesDeducted: totalPurchasesDeducted,
+      totalPenalties: totalPenalties,
+      totalNetPaid: totalNetPaid,
+      paymentMethod: payMethod
     });
-  }
 
-  totalGross = round2(totalGross);
-  totalPenalties = round2(totalPenalties);
-  totalAdvancesDeducted = round2(totalAdvancesDeducted);
-  totalPurchasesDeducted = round2(totalPurchasesDeducted);
-  totalNetPaid = round2(totalNetPaid);
+    const payrollRun = {
+      ID: 'payrun_' + targetMonthNorm.replace('-', '_') + '_' + Date.now(),
+      Month: targetMonthNorm,
+      Date: dateStr,
+      TotalGross: totalGross,
+      TotalPenalties: totalPenalties,
+      TotalAdvancesDeducted: totalAdvancesDeducted,
+      TotalPurchasesDeducted: totalPurchasesDeducted,
+      TotalNetPaid: totalNetPaid,
+      EmployeesCount: processedEmployees.length,
+      PaymentMethod: payMethod,
+      Notes: notes || `مسير رواتب شهر ${targetMonthNorm}`,
+      EmployeesJSON: JSON.stringify(processedEmployees),
+      ProcessedBy: state.user ? state.user.name : 'نظام'
+    };
 
-  // 1. Build and post balanced compound journal entry
-  const journalLines = buildPayrollJournalLines({
-    month: month,
-    totalGross: totalGross,
-    totalAdvancesDeducted: totalAdvancesDeducted,
-    totalPurchasesDeducted: totalPurchasesDeducted,
-    totalPenalties: totalPenalties,
-    totalNetPaid: totalNetPaid,
-    paymentMethod: payMethod
-  });
+    const prRes = await savePayrollRunRemote(payrollRun);
+    if(prRes && (prRes.queued || prRes.offline)) queued = true;
 
-  const payrollRun = {
-    ID: 'payrun_' + month.replace('-', '_') + '_' + Date.now(),
-    Month: month,
-    Date: dateStr,
-    TotalGross: totalGross,
-    TotalPenalties: totalPenalties,
-    TotalAdvancesDeducted: totalAdvancesDeducted,
-    TotalPurchasesDeducted: totalPurchasesDeducted,
-    TotalNetPaid: totalNetPaid,
-    EmployeesCount: processedEmployees.length,
-    PaymentMethod: payMethod,
-    Notes: notes || `مسير رواتب شهر ${month}`,
-    EmployeesJSON: JSON.stringify(processedEmployees),
-    ProcessedBy: state.user ? state.user.name : 'نظام'
-  };
+    const journalDesc = `مسير وصرف رواتب شهر [${targetMonthNorm}] لعدد (${processedEmployees.length}) موظف بإجمالي استحقاق ${totalGross} ج.م وصافي منصرف ${totalNetPaid} ج.م`;
+    const jeRes = await recordAutoJournalEntry(journalDesc, 'Payroll_Run', payrollRun.ID, journalLines);
+    if(jeRes && (jeRes.queued || jeRes.offline)) queued = true;
 
-  await savePayrollRunRemote(payrollRun);
-
-  const journalDesc = `مسير وصرف رواتب شهر [${month}] لعدد (${processedEmployees.length}) موظف بإجمالي استحقاق ${totalGross} ج.م وصافي منصرف ${totalNetPaid} ج.م`;
-  await recordAutoJournalEntry(journalDesc, 'Payroll_Run', payrollRun.ID, journalLines);
-
-  // 2. Treasury outflow entry for net paid cash
-  if(totalNetPaid > 0){
-    try {
-      await saveExpenseRemote({
+    // 2. Treasury outflow entry for net paid cash
+    if(totalNetPaid > 0){
+      const expRes = await saveExpenseRemote({
         ID: 'exp_payroll_' + payrollRun.ID,
         Date: dateStr,
-        Title: `صرف مسير رواتب شهر [${month}]`,
+        Title: `صرف مسير رواتب شهر [${targetMonthNorm}]`,
         Amount: totalNetPaid,
         Category: 'رواتب',
         Type: 'out',
@@ -512,14 +611,25 @@ async function executeMonthlyPayrollAction({ month, employeesData, paymentMethod
         Notes: `صافي رواتب ${processedEmployees.length} موظف بعد خصم السلف (${totalAdvancesDeducted} ج.م) والمشتريات (${totalPurchasesDeducted} ج.م)`,
         skipAutoJournal: true
       });
-    } catch(e){}
-  }
+      if(expRes && (expRes.queued || expRes.offline)) queued = true;
+    }
 
-  if(typeof recordAuditLog === 'function'){
-    recordAuditLog('اعتماد وصرف مسير رواتب', 'الموارد البشرية', `تم اعتماد مسير رواتب شهر [${month}] بإجمالي ${totalGross} ج.م وصافي ${totalNetPaid} ج.م لعدد (${processedEmployees.length}) موظف`, payrollRun.ID);
-  }
+    if(typeof recordAuditLog === 'function'){
+      recordAuditLog('اعتماد وصرف مسير رواتب', 'الموارد البشرية', `تم اعتماد مسير رواتب شهر [${targetMonthNorm}] بإجمالي ${totalGross} ج.م وصافي ${totalNetPaid} ج.م لعدد (${processedEmployees.length}) موظف`, payrollRun.ID, queued ? 'في انتظار المزامنة' : 'معتمد');
+    }
 
-  return payrollRun;
+    return { ...payrollRun, queued };
+  } catch(err){
+    state.employeeAdvances = prevAdvances;
+    state.employeeAdvanceRepayments = prevRepayments;
+    state.payrollRuns = prevPayrolls;
+    state.expenses = prevExpenses;
+    setCache('employee_advances', state.employeeAdvances);
+    setCache('employee_advance_repayments', state.employeeAdvanceRepayments);
+    setCache('payroll_runs', state.payrollRuns);
+    setCache('expenses', state.expenses);
+    throw err;
+  }
 }
 
 /* ---------------- 3. UI Modals & Actions ---------------- */
@@ -697,7 +807,7 @@ function openDisburseAdvanceModal(preselectedEmployee = '', onDone = null){
     btn.textContent = 'جارٍ تسجيل وصرف السلفة...';
 
     try {
-      await disburseEmployeeAdvanceAction({
+      const advRes = await disburseEmployeeAdvanceAction({
         employeeName: name,
         amount: amount,
         repaymentType: repayType,
@@ -706,7 +816,11 @@ function openDisburseAdvanceModal(preselectedEmployee = '', onDone = null){
         paymentMethod: payMethod
       });
 
-      showToast(`تم صرف سلفة للموظف (${name}) بقيمة ${amount.toLocaleString()} ج.م وترحيل القيد بنجاح`, 'success');
+      if(advRes && advRes.queued){
+        showToast(`حُفظت سلفة (${name}) في طابور المزامنة وستُرفع عند عودة الاتصال`, 'warning');
+      } else {
+        showToast(`تم صرف سلفة للموظف (${name}) بقيمة ${amount.toLocaleString()} ج.م وترحيل القيد بنجاح`, 'success');
+      }
       overlay.remove();
       if(typeof onDone === 'function') onDone();
       else if(state.currentSection === 'users') {
@@ -821,7 +935,7 @@ function openRepayAdvanceModal(advanceId = '', employeeName = '', onDone = null)
     if(!Number.isFinite(amt) || amt <= 0){ showToast('يرجى إدخال مبلغ سداد صحيح أكبر من صفر', 'error'); return; }
 
     try {
-      await repayEmployeeAdvanceAction({
+      const repRes = await repayEmployeeAdvanceAction({
         advanceId: adv.ID,
         employeeName: adv.EmployeeName,
         amount: amt,
@@ -829,7 +943,11 @@ function openRepayAdvanceModal(advanceId = '', employeeName = '', onDone = null)
         notes: notes
       });
 
-      showToast(`تم استلام مبلغ ${amt.toLocaleString()} ج.م من الموظف (${adv.EmployeeName}) وتوريده للخزينة بنجاح`, 'success');
+      if(repRes && repRes.queued){
+        showToast(`حُفظ سداد (${adv.EmployeeName}) في طابور المزامنة وسيُرفع عند عودة الاتصال`, 'warning');
+      } else {
+        showToast(`تم استلام مبلغ ${amt.toLocaleString()} ج.م من الموظف (${adv.EmployeeName}) وتوريده للخزينة بنجاح`, 'success');
+      }
       overlay.remove();
       if(typeof onDone === 'function') onDone();
       else if(state.currentSection === 'finance' && state.financeTab === 'advances') {
@@ -913,14 +1031,18 @@ function openRepayEmployeePurchasesModal(employeeName = '', onDone = null){
     if(!Number.isFinite(amt) || amt <= 0){ showToast('يرجى إدخال مبلغ سداد صحيح أكبر من صفر', 'error'); return; }
 
     try {
-      await repayEmployeePurchasesAction({
+      const purRes = await repayEmployeePurchasesAction({
         employeeName: employeeName,
         amount: amt,
         paymentMethod: method,
         notes: notes
       });
 
-      showToast(`تم سداد مبلغ ${amt.toLocaleString()} ج.م من مشتريات الموظف (${employeeName}) وتوريده بنجاح`, 'success');
+      if(purRes && purRes.queued){
+        showToast(`حُفظ سداد مشتريات (${employeeName}) في طابور المزامنة`, 'warning');
+      } else {
+        showToast(`تم سداد مبلغ ${amt.toLocaleString()} ج.م من مشتريات الموظف (${employeeName}) وتوريده بنجاح`, 'success');
+      }
       overlay.remove();
       if(typeof onDone === 'function') onDone();
     } catch(e){
@@ -1001,7 +1123,7 @@ function openEmployeeStatementModal(employeeName){
 
       if(isEmpCredit && empAmt > 0){
         ledger.push({
-          date: cleanDate(s.Date) || s.Date || '2026-01-01',
+          date: cleanDate(s.Date) || s.Date || _hrToday(),
           time: s.Time || '',
           type: 'مشتريات بالآجل (POS)',
           icon: '🛒',
@@ -1010,6 +1132,41 @@ function openEmployeeStatementModal(employeeName){
           debit: empAmt,
           credit: 0
         });
+
+        // Deduct POS returns for employee credit purchases so statement aligns with GL 1107
+        const saleReturns = (state.returns || []).filter(ret => String(ret.SaleID) === String(s.ID));
+        if(saleReturns.length > 0){
+          saleReturns.forEach(ret => {
+            const retAmt = round2(ret.RefundAmount || 0);
+            if(retAmt > 0){
+              ledger.push({
+                date: cleanDate(ret.Date) || cleanDate(s.Date) || _hrToday(),
+                time: ret.Time || '',
+                type: 'مرتجع مشتريات موظف (POS)',
+                icon: '↩️',
+                ref: ret.CreditNoteNumber || ('#' + String(s.ID).slice(-8) + '-RET'),
+                desc: `إرجاع أصناف: ${ret.ItemsSummary || ret.Reason || ''}`,
+                debit: 0,
+                credit: Math.min(empAmt, retAmt)
+              });
+            }
+          });
+        } else if(s.IsReturned || s.IsPartiallyReturned){
+          const retDet = s.ReturnDetails || {};
+          const retAmt = round2(retDet.totalRefund != null ? retDet.totalRefund : (s.IsReturned ? empAmt : 0));
+          if(retAmt > 0){
+            ledger.push({
+              date: cleanDate(retDet.returnDate || s.Date) || _hrToday(),
+              time: '',
+              type: 'مرتجع مشتريات موظف (POS)',
+              icon: '↩️',
+              ref: retDet.voucherNumber || ('#' + String(s.ID).slice(-8) + '-RET'),
+              desc: `إرجاع أصناف: ${retDet.reason || ''}`,
+              debit: 0,
+              credit: Math.min(empAmt, retAmt)
+            });
+          }
+        }
       }
     }
   });
@@ -1188,7 +1345,7 @@ function openEmployeeStatementPrint(data){
           <div style="background:#047857;color:#fff;font-size:13px;font-weight:900;padding:4px 14px;border-radius:4px;display:inline-block;">
             كشف حساب موظف
           </div>
-          <div style="font-size:11px;color:#64748b;margin-top:4px;">تاريخ الاستخراج: <b>${new Date().toISOString().slice(0,10)}</b></div>
+          <div style="font-size:11px;color:#64748b;margin-top:4px;">تاريخ الاستخراج: <b>${_hrToday()}</b></div>
         </div>
       </div>
 
@@ -1264,8 +1421,7 @@ function openMonthlyPayrollModal(onDone = null){
   overlay.id = 'monthlyPayrollModalOverlay';
   overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.65);backdrop-filter:blur(4px);z-index:12000;display:flex;align-items:center;justify-content:center;padding:16px;';
 
-  const now = new Date();
-  const currentMonthStr = now.toISOString().slice(0, 7); // YYYY-MM
+  const currentMonthStr = _hrToday().slice(0, 7); // YYYY-MM
   const usersList = (state.users || []).filter(u => u.Name !== 'admin');
 
   // Pre-calculate suggested deductions for each employee
@@ -1453,7 +1609,7 @@ function openMonthlyPayrollModal(onDone = null){
     const payMethod = overlay.querySelector('#payrollPayoutMethodSelect').value;
 
     if(!month){ showToast('يرجى تحديد الشهر', 'error'); return; }
-    if((state.payrollRuns || []).some(p => String(p.Month) === String(month))){
+    if((state.payrollRuns || []).some(p => _hrNormMonth(p.Month) === _hrNormMonth(month))){
       showToast(`تم اعتماد مسير رواتب لشهر (${month}) مسبقاً ولا يمكن تكراره`, 'error');
       return;
     }
@@ -1499,14 +1655,18 @@ function openMonthlyPayrollModal(onDone = null){
     btn.textContent = 'جارٍ اعتماد المسير وترحيل القيود...';
 
     try {
-      await executeMonthlyPayrollAction({
+      const prRes = await executeMonthlyPayrollAction({
         month: month,
         employeesData: collected,
         paymentMethod: payMethod,
         notes: `مسير رواتب شهر ${month}`
       });
 
-      showToast(`تم اعتماد وصرف مسير رواتب شهر (${month}) وترحيل القيود المحاسبية بنجاح`, 'success');
+      if(prRes && prRes.queued){
+        showToast(`حُفظ مسير رواتب شهر (${month}) في طابور المزامنة`, 'warning');
+      } else {
+        showToast(`تم اعتماد وصرف مسير رواتب شهر (${month}) وترحيل القيود المحاسبية بنجاح`, 'success');
+      }
       overlay.remove();
       if(typeof onDone === 'function') onDone();
       else if(state.currentSection === 'finance') {
@@ -1631,10 +1791,18 @@ function renderAdvancesTab(container){
       ${allAdvances.length === 0 ? `
         <div class="empty">لا توجد أي سلف مسجلة حالياً. اضغط على "صرف سلفة جديدة" بالأعلى لتسجيل سلفة.</div>
       ` : `
-        <div class="table-wrap">
+        <div class="table-control-bar" id="advTableControlBar" role="toolbar" aria-label="شريط التحكم في جدول السلف">
+          <div class="tcb-status" id="advTcbStatus">اضغط على أي سلفة لتفعيل أزرار التحكم</div>
+          <div class="tcb-actions">
+            <button type="button" class="btn btn-xs btn-blue" data-tcb-advact="repay" disabled>${getSvgIcon('creditCard', 12)} سداد دفعة</button>
+            <button type="button" class="btn btn-xs btn-ghost" data-tcb-advact="statement" disabled>${getSvgIcon('fileText', 12)} كشف الحساب</button>
+          </div>
+        </div>
+        <div class="table-wrap table-selectable table-compact-fit">
           <table>
             <thead>
               <tr>
+                <th class="tcb-check-col" aria-label="تحديد"></th>
                 <th>#</th>
                 <th>الموظف</th>
                 <th>تاريخ الصرف</th>
@@ -1644,7 +1812,6 @@ function renderAdvancesTab(container){
                 <th>الأقساط المتبقية</th>
                 <th>طريقة الصرف</th>
                 <th>الحالة</th>
-                <th>الإجراءات</th>
               </tr>
             </thead>
             <tbody>
@@ -1653,7 +1820,8 @@ function renderAdvancesTab(container){
                 const rem = round2(a.RemainingBalance != null ? a.RemainingBalance : a.Amount || 0);
 
                 return `
-                  <tr>
+                  <tr class="selectable-row" data-select-advid="${escapeHtml(a.ID)}" data-select-emp="${escapeHtml(a.EmployeeName)}" data-select-paid="${isPaid ? '1' : '0'}">
+                    <td class="tcb-check-col"><input type="radio" class="tcb-radio" name="selectedAdvRow" value="${escapeHtml(a.ID)}" aria-label="تحديد سلفة ${escapeHtml(a.EmployeeName)}"></td>
                     <td class="mono font-bold" style="color:var(--ink-secondary);font-size:11px;">${allAdvances.length - idx}</td>
                     <td>
                       <div style="font-weight:900;color:var(--ink);">${escapeHtml(a.EmployeeName)}</div>
@@ -1676,16 +1844,6 @@ function renderAdvancesTab(container){
                         ${isPaid ? 'مسددة بالكامل ✓' : 'قائمة / جارية'}
                       </span>
                     </td>
-                    <td class="row-actions">
-                      ${!isPaid ? `
-                        <button class="btn btn-xs btn-blue" data-advact="repay" data-advid="${a.ID}">
-                          ${getSvgIcon('creditCard', 12)} سداد دفعة
-                        </button>
-                      ` : ''}
-                      <button class="btn btn-xs btn-ghost" data-advact="statement" data-emp="${escapeHtml(a.EmployeeName)}">
-                        ${getSvgIcon('fileText', 12)} كشف الحساب
-                      </button>
-                    </td>
                   </tr>
                 `;
               }).join('')}
@@ -1696,13 +1854,39 @@ function renderAdvancesTab(container){
     </div>
   `;
 
-  container.querySelectorAll('[data-advact="repay"]').forEach(btn => {
-    btn.onclick = () => openRepayAdvanceModal(btn.dataset.advid, '', () => renderEmployeeAdvancesPage(document.getElementById('main')));
+  let selectedAdv = null;
+  const advStatusEl = container.querySelector('#advTcbStatus');
+  const advRepayBtn = container.querySelector('[data-tcb-advact="repay"]');
+  const advStmtBtn = container.querySelector('[data-tcb-advact="statement"]');
+  container.querySelectorAll('tr[data-select-advid]').forEach(tr => {
+    tr.onclick = () => {
+      selectedAdv = { id: tr.dataset.selectAdvid, emp: tr.dataset.selectEmp, paid: tr.dataset.selectPaid === '1' };
+      container.querySelectorAll('tr[data-select-advid]').forEach(r => {
+        const m = r === tr;
+        r.classList.toggle('selected-row', m);
+        const rad = r.querySelector('input.tcb-radio');
+        if(rad) rad.checked = m;
+      });
+      if(advStatusEl){
+        advStatusEl.className = 'tcb-status has-selection';
+        advStatusEl.innerHTML = `<span>المحدد:</span><span class="tcb-selected-chip">${escapeHtml(selectedAdv.emp)}</span>`;
+      }
+      if(advRepayBtn) advRepayBtn.disabled = selectedAdv.paid;
+      if(advStmtBtn) advStmtBtn.disabled = false;
+    };
   });
-
-  container.querySelectorAll('[data-advact="statement"]').forEach(btn => {
-    btn.onclick = () => openEmployeeStatementModal(btn.dataset.emp);
-  });
+  if(advRepayBtn){
+    advRepayBtn.onclick = () => {
+      if(selectedAdv && !selectedAdv.paid){
+        openRepayAdvanceModal(selectedAdv.id, '', () => renderEmployeeAdvancesPage(document.getElementById('main')));
+      }
+    };
+  }
+  if(advStmtBtn){
+    advStmtBtn.onclick = () => {
+      if(selectedAdv) openEmployeeStatementModal(selectedAdv.emp);
+    };
+  }
 }
 
 function renderPurchasesTab(container){
@@ -1719,10 +1903,18 @@ function renderPurchasesTab(container){
         </div>
       </div>
 
-      <div class="table-wrap">
+      <div class="table-control-bar" id="purchTableControlBar" role="toolbar" aria-label="شريط التحكم في جدول مشتريات الموظفين">
+        <div class="tcb-status" id="purchTcbStatus">اضغط على أي موظف لتفعيل أزرار التحكم</div>
+        <div class="tcb-actions">
+          <button type="button" class="btn btn-xs btn-primary" data-tcb-purchact="repay" disabled style="background:#9d174d;border-color:#831843;">سداد مشتريات</button>
+          <button type="button" class="btn btn-xs btn-ghost" data-tcb-purchact="statement" disabled>كشف الحساب</button>
+        </div>
+      </div>
+      <div class="table-wrap table-selectable table-compact-fit">
         <table>
           <thead>
             <tr>
+              <th class="tcb-check-col" aria-label="تحديد"></th>
               <th>الموظف</th>
               <th>المسمى الوظيفي</th>
               <th>الراتب الأساسي</th>
@@ -1730,7 +1922,6 @@ function renderPurchasesTab(container){
               <th>المسحوب حالياً (مديونية)</th>
               <th>المتاح للشراء</th>
               <th>نسبة الاستهلاك</th>
-              <th>الإجراءات</th>
             </tr>
           </thead>
           <tbody>
@@ -1742,11 +1933,12 @@ function renderPurchasesTab(container){
               const pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : (used > 0 ? 100 : 0);
 
               return `
-                <tr>
+                <tr class="selectable-row" data-select-purchemp="${escapeHtml(u.Name)}" data-select-used="${used > 0 ? '1' : '0'}">
+                  <td class="tcb-check-col"><input type="radio" class="tcb-radio" name="selectedPurchEmpRow" value="${escapeHtml(u.Name)}" aria-label="تحديد ${escapeHtml(u.Name)}"></td>
                   <td>
                     <div style="font-weight:900;color:var(--ink);">${escapeHtml(u.Name)}</div>
                   </td>
-                  <td><span class="status-badge st-check" style="font-size:10.5px;">${u.Role}</span></td>
+                  <td><span class="status-badge st-check" style="font-size:10.5px;">${escapeHtml(u.Role)}</span></td>
                   <td class="mono font-bold">${b.salary.toLocaleString()} ج.م</td>
                   <td class="mono font-bold" style="color:#0284c7;">${limit.toLocaleString()} ج.م</td>
                   <td class="mono font-bold" style="color:${used>0?'#9d174d':'var(--ink)'};">${used.toLocaleString()} ج.م</td>
@@ -1759,16 +1951,6 @@ function renderPurchasesTab(container){
                       <span class="mono" style="font-size:10.5px;min-width:28px;">${pct}%</span>
                     </div>
                   </td>
-                  <td class="row-actions">
-                    ${used > 0 ? `
-                      <button class="btn btn-xs btn-primary" data-purchact="repay" data-emp="${escapeHtml(u.Name)}" style="background:#9d174d;border-color:#831843;">
-                        سداد مشتريات
-                      </button>
-                    ` : ''}
-                    <button class="btn btn-xs btn-ghost" data-purchact="statement" data-emp="${escapeHtml(u.Name)}">
-                      كشف الحساب
-                    </button>
-                  </td>
                 </tr>
               `;
             }).join('')}
@@ -1778,13 +1960,39 @@ function renderPurchasesTab(container){
     </div>
   `;
 
-  container.querySelectorAll('[data-purchact="repay"]').forEach(btn => {
-    btn.onclick = () => openRepayEmployeePurchasesModal(btn.dataset.emp, () => renderEmployeeAdvancesPage(document.getElementById('main')));
+  let selectedPurchEmp = null;
+  const pStatusEl = container.querySelector('#purchTcbStatus');
+  const pRepayBtn = container.querySelector('[data-tcb-purchact="repay"]');
+  const pStmtBtn = container.querySelector('[data-tcb-purchact="statement"]');
+  container.querySelectorAll('tr[data-select-purchemp]').forEach(tr => {
+    tr.onclick = () => {
+      selectedPurchEmp = { emp: tr.dataset.selectPurchemp, hasUsed: tr.dataset.selectUsed === '1' };
+      container.querySelectorAll('tr[data-select-purchemp]').forEach(r => {
+        const m = r === tr;
+        r.classList.toggle('selected-row', m);
+        const rad = r.querySelector('input.tcb-radio');
+        if(rad) rad.checked = m;
+      });
+      if(pStatusEl){
+        pStatusEl.className = 'tcb-status has-selection';
+        pStatusEl.innerHTML = `<span>المحدد:</span><span class="tcb-selected-chip">${escapeHtml(selectedPurchEmp.emp)}</span>`;
+      }
+      if(pRepayBtn) pRepayBtn.disabled = !selectedPurchEmp.hasUsed;
+      if(pStmtBtn) pStmtBtn.disabled = false;
+    };
   });
-
-  container.querySelectorAll('[data-purchact="statement"]').forEach(btn => {
-    btn.onclick = () => openEmployeeStatementModal(btn.dataset.emp);
-  });
+  if(pRepayBtn){
+    pRepayBtn.onclick = () => {
+      if(selectedPurchEmp && selectedPurchEmp.hasUsed){
+        openRepayEmployeePurchasesModal(selectedPurchEmp.emp, () => renderEmployeeAdvancesPage(document.getElementById('main')));
+      }
+    };
+  }
+  if(pStmtBtn){
+    pStmtBtn.onclick = () => {
+      if(selectedPurchEmp) openEmployeeStatementModal(selectedPurchEmp.emp);
+    };
+  }
 }
 
 function renderPayrollArchiveTab(container){

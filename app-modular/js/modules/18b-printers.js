@@ -588,7 +588,8 @@ function attachPrintersSettingsEvents(main){
     prn.receiptPrinter.name = getChosenPrinterName('Receipt', 'receipt');
     prn.receiptPrinter.paperSize = document.getElementById('prnReceiptSize').value;
     prn.receiptPrinter.fontScale = document.getElementById('prnReceiptFontScale').value;
-    prn.receiptPrinter.cutterFeedMm = Number(document.getElementById('prnReceiptCutterFeed').value) || 10;
+    const cutterFeedRaw = Number(document.getElementById('prnReceiptCutterFeed').value);
+    prn.receiptPrinter.cutterFeedMm = Number.isFinite(cutterFeedRaw) ? Math.max(0, cutterFeedRaw) : 4;
     prn.receiptPrinter.footerText = document.getElementById('prnReceiptFooter').value.trim();
     prn.receiptPrinter.autoPrint = document.getElementById('prnReceiptAutoPrint').checked;
     prn.receiptPrinter.showLogo = document.getElementById('prnReceiptShowLogo').checked;
@@ -650,15 +651,25 @@ function attachPrintersSettingsEvents(main){
     try {
       localStorage.setItem('microerp_printers_settings', JSON.stringify(prn));
       localStorage.setItem('microerp_known_printers', JSON.stringify(getKnownWindowsPrinters()));
-    } catch(e){}
+    } catch(e){
+      console.warn('[printers] localStorage save failed:', e);
+    }
 
     try {
-      await saveSettingRemote('printers', JSON.stringify(prn));
-      await saveSettingRemote('pos', JSON.stringify(state.settings.pos));
-      await saveSettingRemote('knownWindowsPrinters', JSON.stringify(getKnownWindowsPrinters()));
-      showToast('تم حفظ وتطبيق كافة إعدادات وأسماء الطابعات بنجاح', 'success');
+      const r1 = await saveSettingRemote('printers', JSON.stringify(prn));
+      const r2 = await saveSettingRemote('pos', JSON.stringify(state.settings.pos));
+      const r3 = await saveSettingRemote('knownWindowsPrinters', JSON.stringify(getKnownWindowsPrinters()));
+      const results = [r1, r2, r3];
+      if(results.some(r => r && r.ok === false && !r.queued && !r.offline)){
+        showToast('تم حفظ إعدادات الطابعات محلياً، لكن تعذرت المزامنة مع السحابة', 'warning');
+      } else if(results.some(r => r && (r.queued || r.offline))){
+        showToast('تم حفظ إعدادات الطابعات محلياً وحُفظت في طابور المزامنة', 'warning');
+      } else {
+        showToast('تم حفظ وتطبيق كافة إعدادات وأسماء الطابعات بنجاح', 'success');
+      }
     } catch(e) {
-      showToast('تم حفظ إعدادات وأسماء الطابعات محلياً بنجاح', 'success');
+      console.warn('[printers] remote save failed:', e);
+      showToast('تم حفظ إعدادات الطابعات محلياً فقط (تعذرت المزامنة السحابية)', 'warning');
     }
     renderPrintersSettings(main);
   };
@@ -825,7 +836,9 @@ function executeTestLaserPrint(){
   document.body.appendChild(mount);
   document.body.classList.add('printing-voucher');
 
+  let cleanupTimer = null;
   const cleanupLaser = ()=>{
+    if(cleanupTimer){ clearTimeout(cleanupTimer); cleanupTimer = null; }
     if(mount && mount.parentNode) mount.remove();
     document.body.classList.remove('printing-voucher');
     if(laserStyle && laserStyle.parentNode) laserStyle.remove();
@@ -835,7 +848,7 @@ function executeTestLaserPrint(){
 
   setTimeout(()=>{
     window.print();
-    setTimeout(cleanupLaser, 800);
+    cleanupTimer = setTimeout(cleanupLaser, 30000);
   }, 150);
 }
 

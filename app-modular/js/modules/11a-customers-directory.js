@@ -12,14 +12,17 @@ function normalizeSearchText(str){
     .trim();
 }
 
+window.normalizeSearchText = normalizeSearchText;
+
 function highlightSpotlightMatch(originalText, query){
   if(!originalText) return '';
-  if(!query || !query.trim()) return escapeHtml(originalText);
+  const raw = String(originalText);
+  if(!query || !query.trim()) return escapeHtml(raw);
   const qClean = normalizeSearchText(query);
-  if(!qClean) return escapeHtml(originalText);
+  if(!qClean) return escapeHtml(raw);
 
   const tokens = qClean.split(/\s+/).filter(Boolean);
-  if(!tokens.length) return escapeHtml(originalText);
+  if(!tokens.length) return escapeHtml(raw);
 
   try {
     const pattern = tokens.map(tok => {
@@ -32,10 +35,21 @@ function highlightSpotlightMatch(originalText, query){
       }
       return p;
     }).join('|');
-    const regex = new RegExp(`(${pattern})`, 'gi');
-    return escapeHtml(originalText).replace(regex, '<mark class="spotlight-mark" style="background:#fef08a;color:#854d0e;padding:0 2px;border-radius:2px;font-weight:900;">$1</mark>');
+    const regex = new RegExp(pattern, 'gi');
+    // Match against raw text FIRST, then escape each chunk separately so HTML entities are never split
+    let out = '';
+    let lastIndex = 0;
+    let m;
+    while((m = regex.exec(raw)) !== null){
+      if(m[0].length === 0){ regex.lastIndex++; continue; }
+      out += escapeHtml(raw.slice(lastIndex, m.index));
+      out += '<mark class="spotlight-mark" style="background:#fef08a;color:#854d0e;padding:0 2px;border-radius:2px;font-weight:900;">' + escapeHtml(m[0]) + '</mark>';
+      lastIndex = m.index + m[0].length;
+    }
+    out += escapeHtml(raw.slice(lastIndex));
+    return out;
   } catch(e) {
-    return escapeHtml(originalText);
+    return escapeHtml(raw);
   }
 }
 
@@ -51,10 +65,13 @@ function filterCustomersSpotlight(allCusts, searchStr){
     const cPhone = extractCustomerPhone(c) || '';
     const cNotes = c.notes || c.Notes || c.email || c.address || '';
     
+    const isValidRealPhone = cPhone && cPhone !== '0000000000';
     const clientReceipts = (state.receipts||[]).filter(r => {
       const rName = extractCustomerName(r);
       const rPhone = extractCustomerPhone(r);
-      return (rName && rName.toLowerCase() === cName.toLowerCase()) || (cPhone && rPhone === cPhone);
+      const phoneMatch = isValidRealPhone && rPhone && rPhone !== '0000000000' && rPhone === cPhone;
+      const nameMatch = rName && rName.toLowerCase() === cName.toLowerCase();
+      return nameMatch || phoneMatch;
     });
 
     const normName = normalizeSearchText(cName);
@@ -103,6 +120,9 @@ function filterCustomersSpotlight(allCusts, searchStr){
 /* ---------------- Customer Directory & Phone Management Hub ---------------- */
 function renderCustomersPage(main){
   if(!state.custSearch) state.custSearch = '';
+  if(!state.custFilter) state.custFilter = 'all';
+  if(state.custGroupBy === undefined) state.custGroupBy = '';
+  if(!state._custPager) state._custPager = { page: 1, pageSize: 35 };
 
   // Auto reconcile
   recoverAndSyncAllCustomerPhones(false);
@@ -111,22 +131,195 @@ function renderCustomersPage(main){
   const withPhones = allCusts.filter(c => c.phone && c.phone.trim() !== '' && c.phone !== '0000000000');
   const missingPhones = allCusts.filter(c => !c.phone || c.phone.trim() === '' || c.phone === '0000000000');
 
-  const filtered = filterCustomersSpotlight(allCusts, state.custSearch);
+  let filtered = filterCustomersSpotlight(allCusts, state.custSearch);
+
+  // Odoo 20 Facet Filters
+  if(state.custFilter === 'debtors'){
+    filtered = filtered.filter(c => {
+      const cn = extractCustomerName(c) || '';
+      const cp = extractCustomerPhone(c) || '';
+      const bal = typeof getCustomerLiveBalance === 'function' ? getCustomerLiveBalance(cn, cp !== '0000000000' ? cp : '') : Number(c.Debt || c.debt || 0);
+      return bal > 0.01;
+    });
+  } else if(state.custFilter === 'no_phone'){
+    filtered = filtered.filter(c => !c.phone || !c.phone.trim() || c.phone === '0000000000');
+  } else if(state.custFilter === 'has_devices'){
+    filtered = filtered.filter(c => {
+      const cn = (extractCustomerName(c) || '').toLowerCase();
+      const cp = extractCustomerPhone(c) || '';
+      return (state.receipts || []).some(r => (extractCustomerName(r) || '').toLowerCase() === cn || (cp && cp !== '0000000000' && extractCustomerPhone(r) === cp));
+    });
+  }
+
+  const pager = state._custPager;
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pager.pageSize));
+  if(pager.page > totalPages) pager.page = totalPages;
+  if(pager.page < 1) pager.page = 1;
+  const startIdx = (pager.page - 1) * pager.pageSize;
+  const endIdx = Math.min(filtered.length, startIdx + pager.pageSize);
+  const pageSlice = filtered.slice(startIdx, endIdx);
+
+  const CUST_COLS = [
+    { key: 'name', label: 'اسم العميل' },
+    { key: 'phone', label: 'الهاتف والاتصال' },
+    { key: 'devices', label: 'أجهزة الصيانة' },
+    { key: 'balance', label: 'الرصيد المالي' },
+    { key: 'notes', label: 'البريد / الملاحظات' }
+  ];
+  const visCols = (typeof getOdooVisibleColumns === 'function') ? getOdooVisibleColumns('customers_list', CUST_COLS) : {};
+  const colStyle = (k) => (visCols[k] === false ? 'display:none;' : '');
+
+  const fltLabels = { all: 'الكل', debtors: 'لديهم مديونية', no_phone: 'بدون هاتف', has_devices: 'لديهم أجهزة صيانة' };
+  const gbLabels = { '': 'بدون تجميع', balance: 'حسب حالة الرصيد', title: 'حسب اللقب' };
+  const activeFacets = [];
+  if(state.custFilter !== 'all') activeFacets.push({ key: 'flt', label: fltLabels[state.custFilter] || state.custFilter });
+  if(state.custGroupBy) activeFacets.push({ key: 'gb', label: 'تجميع: ' + (gbLabels[state.custGroupBy] || state.custGroupBy), isGroup: true });
+
+  const renderCustRow = (c) => {
+    const cTitle = extractCustomerTitle(c);
+    const cName = extractCustomerName(c) || 'عميل';
+    const cPhone = extractCustomerPhone(c);
+    const isWalkIn = cPhone === '0000000000' || cName === 'عميل زائر';
+    const isValidRealPhone = cPhone && cPhone !== '0000000000';
+    const clientReceipts = (state.receipts||[]).filter(r => {
+      const rName = extractCustomerName(r);
+      const rPhone = extractCustomerPhone(r);
+      const phoneMatch = isValidRealPhone && rPhone && rPhone !== '0000000000' && rPhone === cPhone;
+      const nameMatch = rName && rName.toLowerCase() === cName.toLowerCase();
+      return nameMatch || phoneMatch;
+    });
+    const isSelectedCust = String(cName) === String(state.selectedCustomerId);
+    const liveBal = typeof getCustomerLiveBalance === 'function' ? getCustomerLiveBalance(cName, isValidRealPhone ? cPhone : '') : 0;
+
+    return `
+      <tr class="selectable-row ${isSelectedCust ? 'selected-row' : ''}" data-cust-name="${escapeHtml(cName)}" data-cust-phone="${escapeHtml(cPhone||'')}" style="cursor:pointer;">
+        <td data-col-key="name" style="${colStyle('name')}">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            ${isSelectedCust ? `<span class="selected-badge-indicator">${getSvgIcon('check', 11)}</span>` : ''}
+            ${cTitle ? `<span class="badge" style="background:var(--paper2);color:var(--primary);font-size:11px;font-weight:700;border:1px solid var(--line);padding:1px 6px;border-radius:4px;white-space:nowrap;">${escapeHtml(cTitle)}</span>` : ''}
+            ${isWalkIn ? `<span class="badge" style="background:var(--paper3);color:var(--ink-secondary);font-size:10px;border:1px solid var(--line);padding:1px 5px;">زائر/نقدي</span>` : ''}
+            <span style="font-weight:800;font-size:13.5px;color:var(--ink);">${highlightSpotlightMatch(cName, state.custSearch)}</span>
+            <button type="button" class="btn btn-ghost btn-xs cust-split-btn" data-cust-split="${escapeHtml(cName)}" title="معاينة ملف العميل 360°" style="padding:1px 5px;margin-right:auto;color:var(--ink-secondary);">${getSvgIcon('eye', 12)}</button>
+          </div>
+        </td>
+        <td data-col-key="phone" style="${colStyle('phone')}">
+          ${isValidRealPhone ? `
+            <div style="display:inline-flex;align-items:center;gap:6px;">
+              <span class="mono font-bold" style="font-size:13px;direction:ltr;unicode-bidi:isolate;">${highlightSpotlightMatch(cPhone, state.custSearch)}</span>
+              <a href="tel:${escapeHtml(cPhone)}" class="btn btn-ghost btn-xs" style="padding:2px 6px;" title="اتصال هاتفي" onclick="event.stopPropagation();">${getSvgIcon("phone", 13)}</a>
+              <a href="https://wa.me/${escapeHtml(normalizePhoneForWa(cPhone))}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-xs" style="padding:2px 6px;color:#22c55e;" title="محادثة واتساب" onclick="event.stopPropagation();">${getSvgIcon("message", 13)}</a>
+            </div>
+          ` : (isWalkIn ? `<span style="color:var(--ink-secondary);font-size:11.5px;">عميل نقدي بدون هاتف</span>` : `
+            <button class="btn btn-ghost btn-xs edit-cust-quick-phone-btn" data-cust-name="${escapeHtml(cName)}" data-cust-title="${escapeHtml(cTitle||'')}" style="color:var(--amber-text);border-color:var(--amber);font-weight:700;" title="إضافة رقم هاتف للعميل">
+              ${getSvgIcon("alert", 12)} إضافة رقم الهاتف
+            </button>
+          `)}
+        </td>
+        <td data-col-key="devices" style="text-align:center;${colStyle('devices')}">
+          ${clientReceipts.length > 0 ? `
+            <button class="btn btn-ghost btn-xs view-cust-receipts-btn" data-cust-name="${escapeHtml(cName)}" style="font-weight:800;color:var(--primary);" title="استعراض أجهزة العميل بالأرشيف">
+              ${getSvgIcon("maintenance", 12)} ${clientReceipts.length} جهاز
+            </button>
+          ` : `<span style="color:var(--ink-secondary);font-size:11px;">-</span>`}
+        </td>
+        <td data-col-key="balance" style="text-align:center;${colStyle('balance')}">
+          ${liveBal > 0 ? `
+            <span class="badge" style="background:#fee2e2;color:#991b1b;font-weight:800;font-size:11px;" title="مستحق على العميل (مدين)">مدين: ${liveBal.toLocaleString()} ج.م</span>
+          ` : liveBal < 0 ? `
+            <span class="badge" style="background:#dcfce7;color:#166534;font-weight:800;font-size:11px;" title="رصيد لصالح العميل (دائن)">دائن: ${Math.abs(liveBal).toLocaleString()} ج.م</span>
+          ` : `
+            <span class="badge" style="background:var(--paper2);color:var(--ink-secondary);font-size:11px;">خالص (0)</span>
+          `}
+        </td>
+        <td data-col-key="notes" style="font-size:11.5px;color:var(--ink-secondary);${colStyle('notes')}">
+          ${highlightSpotlightMatch(c.email || c.address || '-', state.custSearch)}
+        </td>
+      </tr>
+    `;
+  };
+
+  let tbodyHtml = '';
+  if(state.custGroupBy){
+    const map = new Map();
+    pageSlice.forEach(c => {
+      let gk = 'أخرى';
+      if(state.custGroupBy === 'title') gk = extractCustomerTitle(c) || 'بدون لقب';
+      else if(state.custGroupBy === 'balance'){
+        const cn = extractCustomerName(c) || '';
+        const cp = extractCustomerPhone(c) || '';
+        const bal = typeof getCustomerLiveBalance === 'function' ? getCustomerLiveBalance(cn, cp !== '0000000000' ? cp : '') : Number(c.Debt || 0);
+        gk = bal > 0.01 ? 'عملاء مدينون (عليهم مستحقات)' : (bal < -0.01 ? 'عملاء دائنون (لهم رصيد)' : 'حساب خالص (0)');
+      }
+      if(!map.has(gk)) map.set(gk, []);
+      map.get(gk).push(c);
+    });
+    map.forEach((items, gk) => {
+      tbodyHtml += `<tr class="odoo-group-row"><td colspan="5">${escapeHtml(gk)} <span class="badge mono" style="background:var(--primary-light);color:var(--primary-text);margin-right:6px;">${items.length}</span></td></tr>`;
+      tbodyHtml += items.map(renderCustRow).join('');
+    });
+  } else {
+    tbodyHtml = pageSlice.map(renderCustRow).join('');
+  }
+
+  const fcpConfig = {
+    idPrefix: 'custFcp',
+    viewKey: 'customers_list',
+    icon: 'users',
+    title: 'دليل وسجل العملاء (CRM)',
+    countText: `${filtered.length} عميل`,
+    breadcrumb: [
+      { label: 'المركز الرئيسي', onClick: () => { state.currentSection = null; render(); } },
+      { label: 'الصيانة', onClick: () => { state.tab = 'dashboard'; renderMain(); } },
+      { label: 'دليل العملاء' }
+    ],
+    primaryAction: { id: 'addNewCustModalBtn', label: 'عميل جديد', icon: 'plus' },
+    menuActions: [
+      { id: 'custRecoverBtn', key: 'recover', icon: 'refresh', label: 'فحص واسترداد الأرقام المفقودة', onClick: () => { recoverAndSyncAllCustomerPhones(true); renderCustomersPage(main); } },
+      { id: 'exportCustsExcelBtn', key: 'export', icon: 'download', label: 'تصدير CSV (Excel)', onClick: () => exportCustomersToExcel(allCusts) }
+    ],
+    searchInputId: 'custSearchInput',
+    searchValue: state.custSearch,
+    searchPlaceholder: 'بحث فوري Spotlight (اسم، أجزاء حروف مثل: مح عل، هاتف، أو جهاز)...',
+    clearBtnId: 'resetCustSearchBtn',
+    activeFacets: activeFacets,
+    filterOptions: [
+      { key: 'all', label: 'كل العملاء', active: state.custFilter === 'all' },
+      { key: 'debtors', label: 'لديهم مديونية مستحقة', active: state.custFilter === 'debtors' },
+      { key: 'has_devices', label: 'لديهم أجهزة صيانة', active: state.custFilter === 'has_devices' },
+      { key: 'no_phone', label: 'عملاء بدون رقم هاتف', active: state.custFilter === 'no_phone' }
+    ],
+    groupByOptions: [
+      { key: '', label: 'بدون تجميع' },
+      { key: 'balance', label: 'تجميع حسب حالة الرصيد' },
+      { key: 'title', label: 'تجميع حسب اللقب' }
+    ],
+    activeGroupBy: state.custGroupBy,
+    columns: CUST_COLS,
+    pager: { page: pager.page, totalPages, start: startIdx, end: endIdx, total: filtered.length },
+    onFilterSelect: (k) => { state.custFilter = k; pager.page = 1; renderCustomersPage(main); },
+    onGroupBySelect: (k) => { state.custGroupBy = k; renderCustomersPage(main); },
+    onRemoveFacet: (k) => {
+      if(k === 'flt') state.custFilter = 'all';
+      if(k === 'gb') state.custGroupBy = '';
+      pager.page = 1;
+      renderCustomersPage(main);
+    },
+    onPageChange: (p) => { pager.page = p; renderCustomersPage(main); },
+    getFavoriteSnapshot: () => ({ filter: state.custFilter, q: state.custSearch, groupBy: state.custGroupBy }),
+    onApplyFavorite: (fav) => {
+      if(fav && fav.filter){
+        state.custFilter = fav.filter.filter || 'all';
+        state.custSearch = fav.filter.q || '';
+        state.custGroupBy = fav.filter.groupBy || '';
+      }
+      pager.page = 1;
+      renderCustomersPage(main);
+    },
+    onRerender: () => renderCustomersPage(main)
+  };
 
   main.innerHTML = `
-    <div class="top-header">
-      <div>
-        <h2 class="page-title">${getSvgIcon("users", 20)} دليل وسجل هواتف العملاء</h2>
-        <div class="subtitle mono" style="font-size:12px;color:var(--ink-secondary);">${allCusts.length} عميل مسجل ${state.custSearch ? `(مطابق للبحث: <b>${filtered.length}</b>)` : ''}</div>
-      </div>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        <button class="btn btn-ghost btn-sm" id="custRecoverBtn" style="color:var(--primary);font-weight:800;">
-          ${getSvgIcon("refresh", 14)} فحص واسترداد الأرقام المفقودة
-        </button>
-        <button class="btn btn-ghost btn-sm" id="exportCustsExcelBtn">${getSvgIcon("download", 14)} تصدير CSV (Excel)</button>
-        <button class="btn btn-primary btn-sm" id="addNewCustModalBtn">${getSvgIcon("plus", 14)} إضافة عميل جديد</button>
-      </div>
-    </div>
+    ${typeof renderOdooListControlPanel === 'function' ? renderOdooListControlPanel(fcpConfig) : ''}
 
     <!-- KPI Metric Cards -->
     <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(180px, 1fr));gap:10px;margin-bottom:14px;">
@@ -144,135 +337,72 @@ function renderCustomersPage(main){
       </div>
     </div>
 
-    <!-- Search Box (Spotlight Search Style) -->
-    <div class="card" style="padding:12px;margin-bottom:14px;background:var(--paper2);border:1.5px solid var(--primary);">
-      <div style="display:flex;gap:10px;align-items:center;">
-        <span style="display:inline-flex;align-items:center;color:var(--ink-secondary);">${getSvgIcon("search", 16)}</span>
-        <input id="custSearchInput" value="${escapeHtml(state.custSearch)}" placeholder="بحث فوري بنمط Spotlight (اكتب أجزاء من الاسم أو الحروف مثل: مح عل، أو رقم الهاتف، أو الجهاز)..." style="flex:1;font-weight:700;font-size:13.5px;" autofocus>
-        ${state.custSearch ? `<button class="btn btn-ghost btn-sm" id="resetCustSearchBtn">مسح البحث</button>` : ''}
-      </div>
-      <div style="font-size:11px;color:var(--ink-secondary);margin-top:6px;display:flex;justify-content:space-between;">
-        <span>يدعم البحث بالهمزة وبدونها (أ/إ/آ)، التاء والهاء (ة/ه)، وأجزاء الكلمات المتفرقة.</span>
-        ${state.custSearch ? `<span class="mono" style="font-weight:800;color:var(--primary);">${filtered.length} نتيجة</span>` : ''}
-      </div>
-    </div>
-
     <div id="unifiedSelectionTopSlot"></div>
 
     <!-- Customers Table -->
-    ${filtered.length === 0 ? '<div class="card empty" style="padding:30px;text-align:center;">لا يوجد عملاء مطابقين لبحث Spotlight.</div>' : `
+    ${pageSlice.length === 0 ? '<div class="card empty" style="padding:30px;text-align:center;">لا يوجد عملاء مطابقين لبحث Spotlight أو الفلتر المختار.</div>' : `
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th style="text-align:right;width:28%;">اسم العميل</th>
-              <th style="text-align:right;width:22%;">رقم الهاتف والاتصال</th>
-              <th style="text-align:center;width:12%;">أجهزة الصيانة</th>
-              <th style="text-align:center;width:16%;">الرصيد المالي</th>
-              <th style="text-align:right;width:22%;">البريد / الملاحظات</th>
+              <th data-col-key="name" style="text-align:right;width:28%;${colStyle('name')}">اسم العميل</th>
+              <th data-col-key="phone" style="text-align:right;width:22%;${colStyle('phone')}">رقم الهاتف والاتصال</th>
+              <th data-col-key="devices" style="text-align:center;width:12%;${colStyle('devices')}">أجهزة الصيانة</th>
+              <th data-col-key="balance" style="text-align:center;width:16%;${colStyle('balance')}">الرصيد المالي</th>
+              <th data-col-key="notes" style="text-align:right;width:22%;${colStyle('notes')}">البريد / الملاحظات</th>
             </tr>
           </thead>
-          <tbody>
-            ${filtered.map(c => {
-              const cTitle = extractCustomerTitle(c);
-              const cName = extractCustomerName(c) || 'عميل';
-              const cPhone = extractCustomerPhone(c);
-              const clientReceipts = (state.receipts||[]).filter(r => {
-                const rName = extractCustomerName(r);
-                const rPhone = extractCustomerPhone(r);
-                return (rName && rName.toLowerCase() === cName.toLowerCase()) || (cPhone && rPhone === cPhone);
-              });
-              const isSelectedCust = String(cName) === String(state.selectedCustomerId);
-              const liveBal = typeof getCustomerLiveBalance === 'function' ? getCustomerLiveBalance(cName, cPhone) : 0;
-
-              return `
-                <tr class="selectable-row ${isSelectedCust ? 'selected-row' : ''}" data-cust-name="${escapeHtml(cName)}" data-cust-phone="${escapeHtml(cPhone||'')}" style="cursor:pointer;">
-                  <td>
-                    <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                      ${isSelectedCust ? `<span class="selected-badge-indicator">${getSvgIcon('check', 11)}</span>` : ''}
-                      ${cTitle ? `<span class="badge" style="background:var(--paper2);color:var(--primary);font-size:11px;font-weight:700;border:1px solid var(--line);padding:1px 6px;border-radius:4px;white-space:nowrap;">${escapeHtml(cTitle)}</span>` : ''}
-                      <span style="font-weight:800;font-size:13.5px;color:var(--ink);">${highlightSpotlightMatch(cName, state.custSearch)}</span>
-                    </div>
-                  </td>
-                  <td>
-                    ${cPhone && cPhone !== '0000000000' ? `
-                      <div style="display:inline-flex;align-items:center;gap:6px;">
-                        <span class="mono font-bold" style="font-size:13px;direction:ltr;">${highlightSpotlightMatch(cPhone, state.custSearch)}</span>
-                        <a href="tel:${cPhone}" class="btn btn-ghost btn-xs" style="padding:2px 6px;" title="اتصال هاتفي" onclick="event.stopPropagation();">${getSvgIcon("phone", 13)}</a>
-                        <a href="https://wa.me/${normalizePhoneForWa(cPhone)}" target="_blank" class="btn btn-ghost btn-xs" style="padding:2px 6px;color:#22c55e;" title="محادثة واتساب" onclick="event.stopPropagation();">${getSvgIcon("message", 13)}</a>
-                      </div>
-                    ` : `
-                      <button class="btn btn-ghost btn-xs edit-cust-quick-phone-btn" data-cust-name="${escapeHtml(cName)}" data-cust-title="${escapeHtml(cTitle||'')}" style="color:var(--amber-text);border-color:var(--amber);font-weight:700;" title="إضافة رقم هاتف للعميل">
-                        ${getSvgIcon("alert", 12)} إضافة رقم الهاتف
-                      </button>
-                    `}
-                  </td>
-                  <td style="text-align:center;">
-                    ${clientReceipts.length > 0 ? `
-                      <button class="btn btn-ghost btn-xs view-cust-receipts-btn" data-cust-name="${escapeHtml(cName)}" style="font-weight:800;color:var(--primary);" title="استعراض أجهزة العميل بالأرشيف">
-                        ${getSvgIcon("maintenance", 12)} ${clientReceipts.length} جهاز
-                      </button>
-                    ` : `<span style="color:var(--ink-secondary);font-size:11px;">-</span>`}
-                  </td>
-                  <td style="text-align:center;">
-                    ${liveBal > 0 ? `
-                      <span class="badge" style="background:#fee2e2;color:#991b1b;font-weight:800;font-size:11px;" title="مستحق على العميل (مدين)">مدين: ${liveBal.toLocaleString()} ج.م</span>
-                    ` : liveBal < 0 ? `
-                      <span class="badge" style="background:#dcfce7;color:#166534;font-weight:800;font-size:11px;" title="رصيد لصالح العميل (دائن)">دائن: ${Math.abs(liveBal).toLocaleString()} ج.م</span>
-                    ` : `
-                      <span class="badge" style="background:var(--paper2);color:var(--ink-secondary);font-size:11px;">خالص (0)</span>
-                    `}
-                  </td>
-                  <td style="font-size:11.5px;color:var(--ink-secondary);">
-                    ${highlightSpotlightMatch(c.email || c.address || '-', state.custSearch)}
-                  </td>
-                </tr>
-              `;
-            }).join('')}
-          </tbody>
+          <tbody>${tbodyHtml}</tbody>
         </table>
       </div>
     `}
   `;
 
-  // Attach search events with seamless cursor & focus preservation
+  if(typeof bindOdooListControlPanel === 'function') bindOdooListControlPanel(main, fcpConfig);
+
+  // Attach search events with debounce to avoid full re-render on every keystroke
   const sInput = document.getElementById('custSearchInput');
   if(sInput){
     sInput.oninput = (e)=>{
       state.custSearch = e.target.value;
+      pager.page = 1;
       const start = e.target.selectionStart;
       const end = e.target.selectionEnd;
-      renderCustomersPage(main);
-      const reInput = document.getElementById('custSearchInput');
-      if(reInput){
-        reInput.focus();
-        try { reInput.setSelectionRange(start, end); } catch(err){}
-      }
+      if(window._custSearchDebounceTimer) clearTimeout(window._custSearchDebounceTimer);
+      window._custSearchDebounceTimer = setTimeout(() => {
+        renderCustomersPage(main);
+        const reInput = document.getElementById('custSearchInput');
+        if(reInput){
+          reInput.focus();
+          try { reInput.setSelectionRange(start, end); } catch(err){ console.warn('[customers] cursor restore:', err); }
+        }
+      }, 180);
     };
   }
   const resetBtn = document.getElementById('resetCustSearchBtn');
   if(resetBtn){
     resetBtn.onclick = ()=>{
       state.custSearch = '';
+      state.custFilter = 'all';
+      state.custGroupBy = '';
+      pager.page = 1;
       renderCustomersPage(main);
       const reInput = document.getElementById('custSearchInput');
       if(reInput) reInput.focus();
     };
   }
 
-  // Deep Recovery Button
-  document.getElementById('custRecoverBtn').onclick = ()=>{
-    recoverAndSyncAllCustomerPhones(true);
-    renderCustomersPage(main);
-  };
-
   // Add New Customer Modal Button
-  document.getElementById('addNewCustModalBtn').onclick = ()=>openEditCustomerModal(null);
-
-  // Export Excel
-  document.getElementById('exportCustsExcelBtn').onclick = ()=>exportCustomersToExcel(allCusts);
+  const addCustBtn = document.getElementById('addNewCustModalBtn');
+  if(addCustBtn) addCustBtn.onclick = ()=>openEditCustomerModal(null);
 
   // Bound event handlers for customer rows and action buttons
+  main.querySelectorAll('.cust-split-btn').forEach(btn => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      if(typeof openCustomerSplitPreview === 'function') openCustomerSplitPreview(btn.dataset.custSplit, filtered);
+    };
+  });
   main.querySelectorAll('tr.selectable-row').forEach(tr => {
     tr.onclick = (e) => {
       handleCustomerRowClick(tr.dataset.custName, tr.dataset.custPhone, e);
@@ -381,33 +511,41 @@ function openEditCustomerModal(c, targetReceiptId='', targetReceiptNum=''){
     const saveBtn = document.getElementById('saveCustModalBtn');
     if(saveBtn){ saveBtn.disabled = true; saveBtn.textContent = 'جارٍ الحفظ والمزامنة...'; }
 
-    // 1. Save customer to directory (remotely and locally)
-    await saveCustomerRemote({ title, name, phone, email }, oldName);
+    // 1. Save customer to directory server-first (abort local mutations on hard error)
+    let custSaveRes = null;
+    try {
+      custSaveRes = await saveCustomerRemote({ title, name, phone, email }, oldName);
+    } catch(custErr){
+      if(saveBtn){ saveBtn.disabled = false; saveBtn.textContent = 'حفظ ومزامنة البيانات'; }
+      showToast('تعذر حفظ بيانات العميل: ' + (custErr.message || custErr), 'error');
+      return;
+    }
 
-    // 2. Identify and update all receipts that belong to this customer
+    // 2. Identify and update ONLY receipts strictly matching this customer (NO fuzzy Levenshtein reassignment!)
     const updatedReceipts = [];
     const nameNorm = typeof normalizeCustomerSearchName === 'function' ? normalizeCustomerSearchName(name) : name.toLowerCase();
     const oldNameNorm = (oldName && typeof normalizeCustomerSearchName === 'function') ? normalizeCustomerSearchName(oldName) : (oldName ? oldName.toLowerCase() : '');
+    const isRealOldPhone = oldPhone && oldPhone !== '0000000000';
+    const isRealNewPhone = phone && phone !== '0000000000';
 
     (state.receipts || []).forEach(r => {
       const rName = extractCustomerName(r);
       const rPhone = extractCustomerPhone(r);
       const rNameNorm = typeof normalizeCustomerSearchName === 'function' ? normalizeCustomerSearchName(rName) : (rName||'').toLowerCase();
 
-      // Check if target receipt explicitly matches
+      // Explicit target receipt always matches
       const isTargetReceipt = (targetReceiptId && (r.id === targetReceiptId || r.ID === targetReceiptId)) ||
                               (targetReceiptNum && (r.receiptNumber === targetReceiptNum || r.ReceiptNumber === targetReceiptNum));
 
-      // Check name match: raw or normalized (including phonetic twins like مضطفي/مصطفي)
+      // Exact normalized name match only (prevents hijacking distinct Arabic names like حسن/حسين)
       const nameMatch = rName && (
         rName.toLowerCase() === name.toLowerCase() ||
         (oldName && rName.toLowerCase() === oldName.toLowerCase()) ||
         rNameNorm === nameNorm ||
-        (oldNameNorm && rNameNorm === oldNameNorm) ||
-        (typeof getLevenshteinDistance === 'function' && rNameNorm.length >= 4 && getLevenshteinDistance(rNameNorm, nameNorm) <= 1)
+        (oldNameNorm && rNameNorm === oldNameNorm)
       );
 
-      const phoneMatch = !oldPhone || !rPhone || rPhone === oldPhone || (phone && rPhone === phone);
+      const phoneMatch = !isRealOldPhone || !rPhone || rPhone === '0000000000' || rPhone === oldPhone || (isRealNewPhone && rPhone === phone);
 
       if(isTargetReceipt || (nameMatch && phoneMatch)){
         if(!r.customer) r.customer = { title, name, phone, email };
@@ -458,16 +596,26 @@ function openEditCustomerModal(c, targetReceiptId='', targetReceiptNum=''){
     deduplicateCustomerDirectory();
     setCache('customers', state.customers);
 
-    // 4. CRITICAL: Persist each updated receipt to Google Sheets!
+    // 4. Persist each updated receipt & track failures/queued honestly
+    let failedReceipts = 0;
+    let queuedReceipts = (custSaveRes && (custSaveRes.queued || custSaveRes.offline)) ? 1 : 0;
     for(const ur of updatedReceipts){
       try {
-        await saveReceiptRemote(ur);
+        const urRes = await saveReceiptRemote(ur);
+        if(urRes && (urRes.queued || urRes.offline)) queuedReceipts++;
       } catch(eReceipt){
+        failedReceipts++;
         console.warn('Sync receipt to cloud warning:', eReceipt);
       }
     }
 
-    showToast(`تم حفظ وتحديث بيانات (${name}) وتحديث ${updatedReceipts.length} إيصال بنجاح`, 'success');
+    if(failedReceipts > 0){
+      showToast(`تم حفظ العميل (${name}) لكن تعذرت مزامنة ${failedReceipts} إيصال — راجع الاتصال`, 'warning');
+    } else if(queuedReceipts > 0){
+      showToast(`تم حفظ بيانات (${name}) و${updatedReceipts.length} إيصال في طابور المزامنة`, 'warning');
+    } else {
+      showToast(`تم حفظ وتحديث بيانات (${name}) وتحديث ${updatedReceipts.length} إيصال بنجاح`, 'success');
+    }
     overlay.remove();
 
     // Re-render UI immediately
@@ -549,9 +697,8 @@ function promptDeliveryRemainingPayment(r, remaining, onProceed){
         <label style="font-size:11.5px;font-weight:800;color:var(--ink);display:flex;align-items:center;gap:5px;margin-bottom:6px;">${getSvgIcon("creditCard", 14)} طريقة التحصيل / السداد:</label>
         <div class="pos-pay-grid" id="delPromptPayGrid">
           ${getActivePaymentMethods().map(pm => `
-            <div class="pos-pay-btn ${pm.id==='cash'?'selected':''}" data-delpm="${pm.id}">
-              
-              <span>${pm.name}</span>
+            <div class="pos-pay-btn ${pm.id==='cash'?'selected':''}" data-delpm="${escapeHtml(pm.id)}" role="button" tabindex="0">
+              <span>${escapeHtml(pm.name)}</span>
             </div>
           `).join('')}
         </div>
@@ -647,9 +794,8 @@ function promptPaymentDeliveryStatus(r, amt, onProceed){
         <label style="font-size:11.5px;font-weight:800;color:var(--ink);display:flex;align-items:center;gap:5px;margin-bottom:6px;">${getSvgIcon("creditCard", 14)} اختر طريقة التحصيل:</label>
         <div class="pos-pay-grid" id="statusPromptPayGrid">
           ${getActivePaymentMethods().filter(p=>p.id!=='credit').map(pm => `
-            <div class="pos-pay-btn ${pm.id==='cash'?'selected':''}" data-statuspm="${pm.id}">
-              
-              <span>${pm.name}</span>
+            <div class="pos-pay-btn ${pm.id==='cash'?'selected':''}" data-statuspm="${escapeHtml(pm.id)}" role="button" tabindex="0">
+              <span>${escapeHtml(pm.name)}</span>
             </div>
           `).join('')}
         </div>
@@ -862,12 +1008,12 @@ function openQuickStatusModal(rawR){
       <label style="margin-bottom:8px;font-size:12.5px;">اختر الحالة الجديدة للجهاز:</label>
       <div style="display:flex;flex-direction:column;gap:7px;margin-bottom:16px;">
         ${STATUSES.map(s=>`
-          <button class="btn btn-ghost" data-setstatus="${s.v}" style="justify-content:space-between;padding:10px 14px;text-align:right;${r.status===s.v?'border-color:var(--primary);background:var(--primary-light);font-weight:800;':''}">
+          <button class="btn btn-ghost" data-setstatus="${escapeHtml(s.v)}" style="justify-content:space-between;padding:10px 14px;text-align:right;${r.status===s.v?'border-color:var(--primary);background:var(--primary-light);font-weight:800;':''}">
             <div style="display:flex;align-items:center;gap:8px;">
-              <span style="font-size:16px;">${s.icon}</span>
+              <span style="font-size:16px;">${escapeHtml(s.icon)}</span>
               <div>
-                <div style="font-size:13px;color:var(--ink);">${s.v}</div>
-                <div style="font-size:10.5px;color:var(--ink-secondary);font-weight:normal;">${s.desc}</div>
+                <div style="font-size:13px;color:var(--ink);">${escapeHtml(s.v)}</div>
+                <div style="font-size:10.5px;color:var(--ink-secondary);font-weight:normal;">${escapeHtml(s.desc)}</div>
               </div>
             </div>
             ${r.status===s.v ? '<span style="color:var(--primary);font-size:11.5px;">(الحالية)</span>' : ''}
@@ -878,7 +1024,7 @@ function openQuickStatusModal(rawR){
       <div class="field"><label>الفني المسؤول</label>
         <select id="quickTechSelect">
           <option value="">-- بدون تحديد --</option>
-          ${state.technicians.map(t=>`<option ${t===r.technician?'selected':''}>${t}</option>`).join('')}
+          ${state.technicians.map(t=>`<option ${t===r.technician?'selected':''}>${escapeHtml(t)}</option>`).join('')}
         </select>
       </div>
 
@@ -912,8 +1058,14 @@ function openQuickStatusModal(rawR){
 
   let isQuickStatusBusy = false;
 
-  function applyQuickStatusChange(statusToSet, techToSet, shouldSendWa){
+  async function applyQuickStatusChange(statusToSet, techToSet, shouldSendWa){
+    const prevStatus = r.status;
+    const prevTech = r.technician;
+    const prevCompletedAt = r.completedAt;
     r.status = statusToSet;
+    if(statusToSet === 'مكتمل' && prevStatus !== 'مكتمل'){
+      r.completedAt = new Date().toISOString();
+    }
     if(statusToSet === 'تم التسليم' && Array.isArray(r.devices)){
       r.devices.forEach(d => {
         d.status = 'تم التسليم';
@@ -926,6 +1078,22 @@ function openQuickStatusModal(rawR){
     r.updatedAt = new Date().toISOString();
     r._localModifiedAt = Date.now();
 
+    let saveRes = null;
+    try {
+      if(statusToSet === 'تم التسليم' && typeof postReceiptDeliveryRevenue === 'function'){
+        const totalCostDue = (typeof getReceiptTotalDue === 'function') ? getReceiptTotalDue(r) : (Number(r.cost||0)+Number(r.partsCost||0)+Number(r.otherAccountAmount||0));
+        const depBefore = Math.min(totalCostDue, Number(r.deposit || 0));
+        await postReceiptDeliveryRevenue(r, depBefore, Math.max(0, totalCostDue - depBefore));
+      }
+      saveRes = await saveReceiptRemote(r);
+    } catch(e){
+      r.status = prevStatus;
+      r.technician = prevTech;
+      r.completedAt = prevCompletedAt;
+      showToast('تعذر حفظ تغيير الحالة: ' + (e.message || e), 'error');
+      return;
+    }
+
     // Ensure state.receipts is accurately updated
     const targetId = String(r.id || '');
     const targetNum = String(r.receiptNumber || '');
@@ -933,25 +1101,19 @@ function openQuickStatusModal(rawR){
       (targetId && (String(x.id) === targetId || String(x.receiptNumber) === targetId)) ||
       (targetNum && (String(x.id) === targetNum || String(x.receiptNumber) === targetNum))
     ));
-    if(idx > -1) {
-      state.receipts[idx] = r;
-    } else if(Array.isArray(state.receipts)) {
-      state.receipts.push(r);
-    }
+    if(idx > -1) state.receipts[idx] = r;
+    else if(Array.isArray(state.receipts)) state.receipts.push(r);
 
-    // Persist immediately to cache and localStorage
     setCache('receipts', state.receipts);
     if(typeof safeLocalStorageSet === 'function'){
       safeLocalStorageSet('microerp_cache_receipts', state.receipts);
     }
-    // Lock this status against background overwrite for 3 minutes
     if(typeof markReceiptOptimisticallyUpdated === 'function'){
       markReceiptOptimisticallyUpdated(r.id || r.receiptNumber, statusToSet);
     }
 
     recordAuditLog('تغيير حالة جهاز', 'صيانة', `تم تغيير حالة الجهاز للإيصال #${r.receiptNumber} إلى "${statusToSet}" للعميل (${r.customer ? r.customer.name : extractCustomerName(r)})`, r.id);
 
-    // Instant UI feedback (0ms)
     overlay.remove();
     if(typeof window.updateReceiptStatusDOM === 'function'){
       window.updateReceiptStatusDOM(r.id || r.receiptNumber, statusToSet);
@@ -962,22 +1124,28 @@ function openQuickStatusModal(rawR){
       renderMain();
     }
 
-    showToast(`✅ تم تحديث حالة الإيصال #${r.receiptNumber} إلى "${statusToSet}" بنجاح`, 'success');
+    if(saveRes && (saveRes.queued || saveRes.offline)){
+      showToast(`تم تحديث حالة الإيصال #${r.receiptNumber} إلى "${statusToSet}" في طابور المزامنة`, 'warning');
+    } else {
+      showToast(`✅ تم تحديث حالة الإيصال #${r.receiptNumber} إلى "${statusToSet}" بنجاح`, 'success');
+    }
 
     if(shouldSendWa){
       setTimeout(()=>sendWhatsappByStatus(r, statusToSet), 400);
     }
-
-    // Background network save (silent & reliable)
-    saveReceiptRemote(r).catch(e => {
-      console.warn('Background status save error:', e);
-    });
   }
 
   overlay.querySelectorAll('[data-setstatus]').forEach(btn=>{
     btn.onclick = async ()=>{
       if(isQuickStatusBusy) return;
       const newStatus = btn.dataset.setstatus;
+      const _canTransition = (typeof window !== 'undefined' && typeof window.canTransitionReceiptStatus === 'function')
+        ? window.canTransitionReceiptStatus
+        : ((typeof FinanceEngine !== 'undefined' && typeof FinanceEngine.canTransitionReceiptStatus === 'function') ? FinanceEngine.canTransitionReceiptStatus : null);
+      if(newStatus !== r.status && _canTransition && !_canTransition(r.status, newStatus)){
+        showToast(`انتقال غير مسموح به من «${r.status}» إلى «${newStatus}» حسب سياسة الصيانة`, 'warning');
+        return;
+      }
       if(newStatus === 'تسليم جزئي'){
         overlay.remove();
         if(typeof window.openDeliverDeviceModalDirect === 'function'){
@@ -987,15 +1155,15 @@ function openQuickStatusModal(rawR){
       }
       const newTech = overlay.querySelector('#quickTechSelect').value;
       const sendWa = overlay.querySelector('#sendWaAfterStatus').checked;
-      const remaining = (typeof getReceiptRemaining === 'function') ? getReceiptRemaining(r) : Math.max(0, (Number(r.cost||0) + Number(r.partsCost||0) + Number(r.otherAccountAmount||0)) - Number(r.deposit||0) + Number(r.refunded||0));
+      const remaining = (typeof getReceiptRemaining === 'function') ? getReceiptRemaining(r) : Math.max(0, (Number(r.cost||0) + Number(r.partsCost||0) + Number(r.otherAccountAmount||0)) - Math.max(0, Number(r.deposit||0) - Number(r.refunded||0)));
 
-      // إذا كان الانتقال إلى "الصيانة" بدون توثيق موافقة العميل
-      if(newStatus === 'الصيانة' && (!r.customerApproval || !r.customerApproval.approved)){
+      // منع الانتقال إلى الصيانة/مكتمل/تم التسليم بدون توثيق موافقة العميل
+      if((newStatus === 'الصيانة' || newStatus === 'مكتمل' || newStatus === 'تم التسليم') && (!r.customerApproval || !r.customerApproval.approved)){
         openCustomerApprovalModal(r, async (approval)=>{
           recordAuditLog('اعتماد موافقة العميل', 'صيانة', `تم تسجيل موافقة العميل (${approval.approverName}) عبر [${approval.channel}] بتكلفة ${approval.approvedCost} ج.م للإيصال #${r.receiptNumber}`, r.id);
-          applyQuickStatusChange('الصيانة', newTech, sendWa);
+          await applyQuickStatusChange(newStatus, newTech, sendWa);
         }, ()=>{
-          showToast('تم إلغاء الانتقال إلى الصيانة لعدم توثيق موافقة العميل', 'warning');
+          showToast(`تم إلغاء الانتقال إلى «${newStatus}» لعدم توثيق موافقة العميل`, 'warning');
         });
         return;
       }
@@ -1005,6 +1173,13 @@ function openQuickStatusModal(rawR){
         isQuickStatusBusy = true;
         overlay.querySelectorAll('[data-setstatus]').forEach(b => b.disabled = true);
         promptDeliveryRemainingPayment(r, remaining, async (shouldPay, payMethodName)=>{
+          const prevStatus = r.status;
+          const prevDeposit = Number(r.deposit || 0);
+          const prevPaid = r.paid;
+          const totalCostDue = (typeof getReceiptTotalDue === 'function') ? getReceiptTotalDue(r) : (Number(r.cost||0) + Number(r.partsCost||0) + Number(r.otherAccountAmount||0));
+          const depositBefore = Math.min(totalCostDue, prevDeposit);
+          const remainingDebt = Math.max(0, totalCostDue - depositBefore);
+
           if(newTech) r.technician = newTech;
           r.status = 'تم التسليم';
           if(Array.isArray(r.devices)){
@@ -1014,21 +1189,36 @@ function openQuickStatusModal(rawR){
               if(!d.deliveredBy) d.deliveredBy = (state.user && state.user.name) || 'نظام';
             });
           }
+          if(shouldPay){
+            r.deposit = prevDeposit + remaining;
+            r.paid = true;
+          }
           r.updatedBy = (state.user && state.user.name) || 'نظام';
           r.updatedAt = new Date().toISOString();
           r._localModifiedAt = Date.now();
-          recordAuditLog('تسليم جهاز', 'صيانة', `تم تسليم الجهاز للإيصال #${r.receiptNumber} للعميل (${r.customer.name})` + (shouldPay ? ` مع سداد كامل المتبقي (${remaining} ج.م) بواسطة [${payMethodName||'نقدي'}]` : ' (المتبقي آجل)'), r.id);
 
-          const totalCostDue = (typeof getReceiptTotalDue === 'function') ? getReceiptTotalDue(r) : (Number(r.cost||0) + Number(r.partsCost||0) + Number(r.otherAccountAmount||0));
-          const depositBefore = Math.min(totalCostDue, Number(r.deposit || 0));
-          const remainingDebt = Math.max(0, totalCostDue - depositBefore);
-          
-          if(shouldPay){
-            r.deposit = Number(r.deposit||0) + remaining;
-            r.paid = true;
+          let anyQueued = false;
+          try {
+            // Post revenue recognition (Dr 2102 deposit / Dr 1103 AR / Cr 4101 revenue) — single source of AR truth
+            await postReceiptDeliveryRevenue(r, depositBefore, remainingDebt);
+            if(shouldPay){
+              const pRes = await savePaymentRemote(r.id, remaining, 'سداد المتبقي عند التسليم', payMethodName || 'نقدي (كاش)');
+              if(pRes && (pRes.queued || pRes.offline)) anyQueued = true;
+              if(typeof refreshPayments === 'function') await refreshPayments();
+            }
+            const rRes = await saveReceiptRemote(r);
+            if(rRes && (rRes.queued || rRes.offline)) anyQueued = true;
+          } catch(e){
+            r.status = prevStatus;
+            r.deposit = prevDeposit;
+            r.paid = prevPaid;
+            isQuickStatusBusy = false;
+            showToast('تعذر حفظ التسليم: ' + (e.message || e), 'error');
+            return;
           }
 
-          // Ensure state.receipts updated immediately
+          recordAuditLog('تسليم جهاز', 'صيانة', `تم تسليم الجهاز للإيصال #${r.receiptNumber} للعميل (${r.customer.name})` + (shouldPay ? ` مع سداد كامل المتبقي (${remaining} ج.م) بواسطة [${payMethodName||'نقدي'}]` : ' (المتبقي آجل)'), r.id);
+
           const targetId = String(r.id || '');
           const targetNum = String(r.receiptNumber || '');
           const idx = (state.receipts || []).findIndex(x => x && (
@@ -1042,7 +1232,6 @@ function openQuickStatusModal(rawR){
             markReceiptOptimisticallyUpdated(r.id || r.receiptNumber, 'تم التسليم');
           }
 
-          // Close modal & update UI immediately
           overlay.remove();
           if(typeof window.updateReceiptStatusDOM === 'function'){
             window.updateReceiptStatusDOM(r.id || r.receiptNumber, 'تم التسليم');
@@ -1053,37 +1242,19 @@ function openQuickStatusModal(rawR){
             renderMain();
           }
 
-          showToast(shouldPay ? `✅ تم سداد ${remaining.toLocaleString()} ج.م وتسليم الجهاز بنجاح` : '✅ تم تسليم الجهاز بنجاح (المتبقي آجل)', 'success');
+          if(anyQueued){
+            showToast('تم تسجيل التسليم في طابور المزامنة (بانتظار الاتصال)', 'warning');
+          } else {
+            showToast(shouldPay ? `✅ تم سداد ${remaining.toLocaleString()} ج.م وتسليم الجهاز بنجاح` : '✅ تم تسليم الجهاز بنجاح (المتبقي آجل)', 'success');
+          }
           if(sendWa){
             setTimeout(()=>sendWhatsappByStatus(r, 'تم التسليم'), 400);
           }
-
-          // Background financial entries & sync
-          (async () => {
-            try {
-              await postReceiptDeliveryRevenue(r, depositBefore, remainingDebt);
-              if(shouldPay){
-                await savePaymentRemote(r.id, remaining, 'سداد المتبقي عند التسليم', payMethodName || 'نقدي (كاش)');
-                await refreshPayments();
-              } else {
-                const custName = r.customer ? r.customer.name : '';
-                const custPhone = r.customer ? r.customer.phone : '';
-                const cust = (state.customers || []).find(c => (custName && (c.name||'').trim().toLowerCase() === custName.trim().toLowerCase()) || (custPhone && c.phone === custPhone));
-                if(cust){
-                  cust.Debt = Number(cust.Debt || cust.debt || 0) + remaining;
-                  await saveCustomerRemote(cust);
-                }
-              }
-              await saveReceiptRemote(r);
-            } catch(e){
-              console.warn('Background delivery persistence error:', e);
-            }
-          })();
         });
         return;
       }
 
-      applyQuickStatusChange(newStatus, newTech, sendWa);
+      await applyQuickStatusChange(newStatus, newTech, sendWa);
     };
   });
 }

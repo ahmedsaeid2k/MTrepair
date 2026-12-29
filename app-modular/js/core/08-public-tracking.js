@@ -213,7 +213,7 @@ async function renderPublicTrackingPortal(receiptNum = ''){
               const st = item.status || 'قيد الفحص';
               const stInfo = STATUSES.find(s => s.v === st) || { cls: 'st-check', icon: '' };
               return `
-                <div class="card" style="display:flex;justify-content:space-between;align-items:center;padding:12px 14px;background:var(--paper2);border:1px solid var(--line);border-radius:var(--radius-sm);cursor:pointer;transition:transform 0.15s ease;" onclick="renderPublicTrackingPortal('${escapeHtml(item.receiptNumber)}')">
+                <div class="card" style="display:flex;justify-content:space-between;align-items:center;padding:12px 14px;background:var(--paper2);border:1px solid var(--line);border-radius:var(--radius-sm);cursor:pointer;transition:transform 0.15s ease;" onclick="renderPublicTrackingPortal('${escapeJsString(item.receiptNumber)}')">
                   <div>
                     <div style="display:flex;align-items:center;gap:6px;">
                       <b class="mono" style="font-size:13px;color:var(--primary);">#${escapeHtml(item.receiptNumber)}</b>
@@ -577,7 +577,7 @@ async function renderPublicTrackingPortal(receiptNum = ''){
 
         <!-- Action Buttons -->
         <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;" class="tracking-no-print">
-          <a href="https://wa.me/${waPhone}?text=${encodeURIComponent(`السلام عليكم، بخصوص جهاز (${dCat} ${dBrand} ${dModel}) إيصال رقم #${r.receiptNumber}.. أود الاستفسار عن حالة الصيانة.`)}" target="_blank" class="btn btn-whatsapp btn-sm">
+          <a href="https://wa.me/${waPhone}?text=${encodeURIComponent(`السلام عليكم، بخصوص جهاز (${String((r.device && r.device.category) || 'جهاز')} ${String(r.device ? (r.device.brand === 'أخرى' ? (r.device.brandOther || '') : (r.device.brand || '')) : '')} ${String((r.device && r.device.model) || '')}) إيصال رقم #${String(r.receiptNumber || '')}.. أود الاستفسار عن حالة الصيانة.`)}" target="_blank" rel="noopener noreferrer" class="btn btn-whatsapp btn-sm">
             ${WA_ICON} محادثة فورية عبر واتساب
           </a>
           ${shopPhone ? `<a href="tel:${shopPhone}" class="btn btn-ghost btn-sm" style="border:1px solid var(--line);">${getSvgIcon('phone', 13)} اتصال بالفرع</a>` : ''}

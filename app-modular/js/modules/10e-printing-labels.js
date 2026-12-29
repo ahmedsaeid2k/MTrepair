@@ -116,7 +116,9 @@ function openReceiptPrint(rawR, kind){
       : '<span style="background:#047857;color:#fff;font-size:8px;font-weight:900;padding:1px 6px;border-radius:3px;">نسخة المركز</span>';
 
     const otherAmt = Number(r.otherAccountAmount || 0);
-    const remaining = Number(r.cost||0)+Number(r.partsCost||0)+otherAmt-Number(r.deposit||0)+Number(r.refunded||0);
+    const remaining = (typeof getReceiptRemaining === 'function')
+      ? getReceiptRemaining(r)
+      : Math.max(0, (Number(r.cost||0)+Number(r.partsCost||0)+otherAmt) - Math.max(0, Number(r.deposit||0)-Number(r.refunded||0)));
     const customerFullName = escapeHtml((typeof formatCustomerFullName === 'function') ? formatCustomerFullName(r) : (r.customer?.name || extractCustomerName(r) || 'عميل'));
     const dCat = escapeHtml((r.device && r.device.category) || 'جهاز');
     const dBrand = escapeHtml(r.device ? (r.device.brand==='أخرى'?r.device.brandOther:r.device.brand) : '');
@@ -135,7 +137,7 @@ function openReceiptPrint(rawR, kind){
         <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1.5px solid #0f172a;padding-bottom:1.5px;margin-bottom:1.5px;">
           <div>
             <div style="display:flex;align-items:center;gap:3px;">
-              ${state.settings.logoUrl ? `<img src="${state.settings.logoUrl}" style="max-height:16px;max-width:36px;object-fit:contain;">` : ''}
+              ${state.settings.logoUrl ? (()=>{ const _safeLogo = (typeof safeImageUrl === 'function') ? safeImageUrl(state.settings.logoUrl) : ''; return _safeLogo ? `<img src="${_safeLogo}" style="max-height:16px;max-width:36px;object-fit:contain;">` : ''; })() : ''}
               <b style="font-size:9.5px;font-weight:900;color:#0f172a;">${escapeHtml(state.settings.shopName || 'صيانة ميكروتك')}</b>
             </div>
             <div style="font-size:7px;color:#475569;margin-top:0.5px;">إيصال صيانة معتمد ${state.settings.phone ? '• ' + escapeHtml(state.settings.phone) : ''}</div>
@@ -149,7 +151,7 @@ function openReceiptPrint(rawR, kind){
         <div style="display:flex;justify-content:space-between;align-items:center;background:#f8fafc;border:1px solid #cbd5e1;border-radius:3px;padding:1.5px 3px;margin-bottom:1.5px;">
           <div>
             <div style="display:flex;align-items:center;gap:3px;">
-              <b class="mono" style="font-size:10.5px;font-weight:900;color:#0f172a;">#${r.receiptNumber}</b>
+              <b class="mono" style="font-size:10.5px;font-weight:900;color:#0f172a;">#${escapeHtml(String(r.receiptNumber || ''))}</b>
               <span style="font-size:7px;color:#475569;">${cleanDate(r.date)} ${rTime ? rTime : ''}</span>
             </div>
             <svg id="${barcodeId}" style="margin-top:1px;"></svg>
@@ -186,7 +188,7 @@ function openReceiptPrint(rawR, kind){
                 const c = escapeHtml(dv.category || 'جهاز');
                 const b = escapeHtml(dv.brand === 'أخرى' ? dv.brandOther : (dv.brand || ''));
                 const m = escapeHtml(dv.model || '');
-                const p = dv.password ? ` [كلمة السر: ${escapeHtml(dv.password)}]` : '';
+                const p = (!isCust && dv.password) ? ` [كلمة السر: ${escapeHtml(dv.password)}]` : (isCust && dv.password ? ' [كلمة السر: محفوظة بالمركز]' : '');
                 const f = (Array.isArray(dv.faults) ? dv.faults.join('، ') : String(dv.faults || '')) || '';
                 const n = dv.faultNotes ? ` (${escapeHtml(dv.faultNotes)})` : '';
                 const fStr = escapeHtml(f) + n;
@@ -225,7 +227,7 @@ function openReceiptPrint(rawR, kind){
               <td style="padding:1px 2px;background:#f1f5f9;font-weight:bold;border:1px solid #cbd5e1;">الملحقات</td>
               <td style="padding:1px 2px;border:1px solid #cbd5e1;">${dAccessories}</td>
               <td style="padding:1px 2px;background:#f1f5f9;font-weight:bold;border:1px solid #cbd5e1;">الباسورد</td>
-              <td class="mono" style="padding:1px 2px;border:1px solid #cbd5e1;font-weight:bold;color:#b45309;">${dPass ? dPass : 'بدون'}</td>
+              <td class="mono" style="padding:1px 2px;border:1px solid #cbd5e1;font-weight:bold;color:#b45309;">${isCust ? (dPass ? 'محفوظ بالمركز' : 'بدون') : (dPass ? dPass : 'بدون')}</td>
             </tr>
             <tr>
               <td style="padding:1px 2px;background:#f1f5f9;font-weight:bold;border:1px solid #cbd5e1;">العطل</td>
@@ -243,7 +245,7 @@ function openReceiptPrint(rawR, kind){
         <!-- Spare Parts Info if any -->
         ${(Array.isArray(r.partsList) && r.partsList.length > 0) ? `
           <div style="font-size:6.5px;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:2px;padding:1.5px 3px;margin-bottom:1.5px;color:#5b21b6;">
-            <b>قطع الغيار المستبدلة:</b> ${r.partsList.map(p => `${escapeHtml(p.name||'قطعة')} (${p.qty||1}) [${p.warrantyDays ? p.warrantyDays+'يوم' : 'بدون ضمان'}]`).join(' • ')}
+            <b>قطع الغيار المستبدلة:</b> ${r.partsList.map(p => `${escapeHtml(p.name||'قطعة')} (${Number(p.qty||1)}) [${escapeHtml(p.qualityTier||'فرز أول')} • ${p.warrantyDays ? p.warrantyDays+' يوم' : 'بدون ضمان'}]`).join(' • ')}
           </div>
         ` : ''}
 
@@ -278,9 +280,11 @@ function openReceiptPrint(rawR, kind){
             <span><b>توثيق مصور:</b> تم حفظ (${r.photos.length}) صور لحالة وفحص الجهاز عند الاستلام في النظام.</span>
           </div>
         ` : ''}
-        <div style="font-size:6px;color:#475569;line-height:1.2;border-top:1px dashed #cbd5e1;padding-top:1px;margin-bottom:1.5px;">
-          • المركز غير مسؤول عن الجهاز بعد 30 يوماً من إخطار الجاهزية.<br>
-          • هذا الإيصال هو الوثيقة الرسمية والوحيدة المعتمدة لاستلام الجهاز.
+        <div style="font-size:5.5px;color:#475569;line-height:1.18;border-top:1px dashed #cbd5e1;padding-top:1px;margin-bottom:1.5px;">
+          • يُبلَّغ العميل بالتكلفة قبل الإصلاح؛ وعند الرفض تُستحق رسوم الفحص (إن وُجدت).<br>
+          • المركز غير مسؤول عن فقدان البيانات أو حسابات iCloud/Google؛ يُرجى النسخ الاحتياطي مسبقاً.<br>
+          • الضمان يشمل العطل/القطعة المذكورة فقط ولا يشمل الكسر أو السوائل أو سوء الاستخدام.<br>
+          • لا يُسلم الجهاز إلا بالإيصال أو إثبات الهوية، والمركز غير مسؤول بعد 30 يوماً من إخطار الجاهزية.
         </div>
         <div style="display:flex;justify-content:space-between;align-items:flex-end;font-size:7px;color:#334155;border-top:1px solid #cbd5e1;padding-top:1.5px;">
           ${isCust ? `
@@ -316,10 +320,16 @@ function openReceiptPrint(rawR, kind){
     try{
       JsBarcode('#printBarcode_1', r.receiptNumber, {format:'CODE128', width:0.85, height:13, displayValue:false, margin:0});
       JsBarcode('#printBarcode_2', r.receiptNumber, {format:'CODE128', width:0.85, height:13, displayValue:false, margin:0});
-    }catch(e){}
+    }catch(e){
+      console.warn('A5 JsBarcode failed:', e);
+      if(typeof showToast === 'function') showToast('تعذر توليد باركود الإيصال للطباعة', 'warning');
+    }
   }
 
+  let _a5Cleaned = false;
   const cleanupA5 = ()=>{
+    if(_a5Cleaned) return;
+    _a5Cleaned = true;
     if(mount && mount.parentNode) mount.remove();
     document.body.classList.remove('printing-a5-receipt');
     if(a5Style && a5Style.parentNode) a5Style.remove();
@@ -328,8 +338,15 @@ function openReceiptPrint(rawR, kind){
   window.addEventListener('afterprint', cleanupA5);
 
   setTimeout(()=>{
-    window.print();
-    setTimeout(cleanupA5, 800);
+    try {
+      window.print();
+    } catch(err){
+      console.error('openReceiptPrint failed:', err);
+      if(typeof showToast === 'function') showToast('تعذر فتح نافذة الطباعة: ' + (err.message || err), 'error');
+      cleanupA5();
+      return;
+    }
+    setTimeout(cleanupA5, 15000);
   }, 150);
 }
 
@@ -409,6 +426,14 @@ function renderStickerBarcodeSVG(target, barcodeVal, dim, format = 'CODE128'){
       });
     } catch(e2){
       console.warn('JsBarcode render fallback failed:', e2);
+      const tgt = (typeof target === 'string') ? document.querySelector(target) : target;
+      if(tgt && tgt.parentNode){
+        const warnSpan = document.createElement('span');
+        warnSpan.style.cssText = 'font-size:6.5px;color:#000;font-weight:900;border:1px dashed #000;padding:0.5mm 1mm;';
+        warnSpan.textContent = 'خطأ باركود';
+        tgt.parentNode.replaceChild(warnSpan, tgt);
+      }
+      if(typeof showToast === 'function') showToast('تعذر توليد رمز الباركود على الملصق', 'warning');
     }
   }
 }
@@ -532,7 +557,7 @@ function generateReceiptStickerHTML(r, dim, svgId, customOpts){
     showCustomerName: prn.showCustomerName !== false,
     showPhone: prn.showPhone !== false,
     showDevice: prn.showDevice !== false,
-    showPassword: prn.showPassword !== false,
+    showPassword: prn.showPassword === true,
     showFaults: prn.showFaults !== false,
     showPrice: prn.showPrice === true,
     showDate: prn.showDate !== false,
@@ -826,7 +851,7 @@ function executeDirectStickerPrint(cfg, dim, copies = 1, rotation = 0, offsetX =
     showCustomerName: savedSettings.showCustomerName !== false,
     showPhone: savedSettings.showPhone !== false,
     showDevice: savedSettings.showDevice !== false,
-    showPassword: savedSettings.showPassword !== false,
+    showPassword: savedSettings.showPassword === true,
     showFaults: savedSettings.showFaults !== false,
     showPrice: savedSettings.showPrice === true,
     showDate: savedSettings.showDate !== false,
@@ -974,7 +999,13 @@ function executeDirectStickerPrint(cfg, dim, copies = 1, rotation = 0, offsetX =
   iframe.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;border:none;visibility:hidden;';
   document.body.appendChild(iframe);
 
-  const iDoc = iframe.contentDocument || iframe.contentWindow.document;
+  const iWin = iframe.contentWindow;
+  const iDoc = iframe.contentDocument || (iWin ? iWin.document : null);
+  if(!iDoc || !iWin){
+    if(iframe.parentNode) iframe.remove();
+    if(typeof showToast === 'function') showToast('تعذر تهيئة إطار الطباعة الحرارية (تم الحظر من المتصفح)', 'error');
+    return;
+  }
   iDoc.open();
   iDoc.write(iframeHtml);
   iDoc.close();
@@ -994,18 +1025,29 @@ function executeDirectStickerPrint(cfg, dim, copies = 1, rotation = 0, offsetX =
     });
   }
 
-  // ── Step 6: print and cleanup ──
+  // ── Step 6: print and cleanup (never fall back to printing the entire ERP page) ──
+  let _stickerCleaned = false;
+  const cleanupSticker = () => {
+    if(_stickerCleaned) return;
+    _stickerCleaned = true;
+    try { iWin.removeEventListener('afterprint', cleanupSticker); } catch(e){}
+    if(iframe && iframe.parentNode) iframe.remove();
+  };
+  try { iWin.addEventListener('afterprint', cleanupSticker); } catch(e){}
+
   setTimeout(() => {
     try {
-      iframe.contentWindow.focus();
-      iframe.contentWindow.print();
+      iWin.focus();
+      iWin.print();
     } catch(e) {
-      console.warn('iframe print failed, falling back to window.print()', e);
-      window.print();
+      console.error('iframe sticker print failed:', e);
+      if(typeof showToast === 'function'){
+        showToast('تعذرت الطباعة المباشرة للملصق — افتح نافذة المعاينة لإعادة المحاولة', 'error');
+      }
+      cleanupSticker();
+      return;
     }
-    setTimeout(() => {
-      if(iframe && iframe.parentNode) iframe.remove();
-    }, 2000);
+    setTimeout(cleanupSticker, 15000);
   }, 300);
 }
 
@@ -1035,7 +1077,7 @@ function openStickerPrintModal(opts){
   let showCustomerName = savedSettings.showCustomerName !== false;
   let showPhone = savedSettings.showPhone !== false;
   let showDevice = savedSettings.showDevice !== false;
-  let showPassword = savedSettings.showPassword !== false;
+  let showPassword = savedSettings.showPassword === true;
   let showFaults = savedSettings.showFaults !== false;
   let showPrice = savedSettings.showPrice === true;
   let showDate = savedSettings.showDate !== false;
@@ -1440,11 +1482,11 @@ function openStickerPrintModal(opts){
       if(preset === 'smart_qr'){
         currentSizeKey = '40x20';
         currentBarcodeMode = 'qr';
-        showShopName = true; showCustomerName = true; showPhone = true; showDevice = true; showPassword = true; showFaults = true; showDate = true; showBorder = false;
+        showShopName = true; showCustomerName = true; showPhone = true; showDevice = true; showPassword = false; showFaults = true; showDate = true; showBorder = false;
       } else if(preset === 'bold_text'){
         currentSizeKey = '40x20';
         currentBarcodeMode = 'none';
-        showShopName = true; showCustomerName = true; showPhone = true; showDevice = true; showPassword = true; showFaults = true; showDate = true; showBorder = false;
+        showShopName = true; showCustomerName = true; showPhone = true; showDevice = true; showPassword = false; showFaults = true; showDate = true; showBorder = false;
       } else if(preset === 'barcode128'){
         currentSizeKey = '40x20';
         currentBarcodeMode = 'barcode';
@@ -1581,7 +1623,10 @@ function openStickerPrintModal(opts){
       localStorage.setItem('microerp_printers_settings', JSON.stringify(state.settings.printers));
       setCache('settings', state.settings);
       if(typeof saveSettingRemote === 'function'){
-        saveSettingRemote('printers', JSON.stringify(state.settings.printers)).catch(()=>{});
+        saveSettingRemote('printers', JSON.stringify(state.settings.printers)).catch(err => {
+          console.warn('Failed syncing printer settings:', err);
+          if(typeof showToast === 'function') showToast('تم حفظ إعدادات الطابعة محلياً فقط — تعذرت المزامنة السحابية', 'warning');
+        });
       }
     } catch(e){}
 
@@ -1608,7 +1653,7 @@ function openStickerPrint(rawR, forceModal = false){
       showCustomerName: prnSettings.showCustomerName !== false,
       showPhone: prnSettings.showPhone !== false,
       showDevice: prnSettings.showDevice !== false,
-      showPassword: prnSettings.showPassword !== false,
+      showPassword: prnSettings.showPassword === true,
       showFaults: prnSettings.showFaults !== false,
       showPrice: prnSettings.showPrice === true,
       showDate: prnSettings.showDate !== false,

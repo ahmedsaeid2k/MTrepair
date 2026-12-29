@@ -35,6 +35,15 @@ async function init(){
         if(typeof trySilentReauth === 'function') await trySilentReauth();
       }
 
+      // Flush offline sync queue BEFORE bootstrap so unsynced edits are not overwritten
+      if(typeof syncOfflineQueue === 'function'){
+        try {
+          await syncOfflineQueue(false);
+        } catch(qErr){
+          console.warn('[init] Pre-bootstrap syncOfflineQueue failed:', qErr);
+        }
+      }
+
       let bOk = await fetchBootstrapData();
       if(!bOk){
         // Retry once before falling back to individual requests
@@ -43,37 +52,47 @@ async function init(){
         bOk = await fetchBootstrapData();
       }
       if(!bOk){
-        // Final fallback: individual requests (but limited to essential data only)
+        // Final fallback: individual requests (keep cached data on rejection/empty error)
         console.warn('[init] Bootstrap retry failed, loading essential data individually');
-        [state.receipts, state.customers, state.payments, state.inventory] = await Promise.all([
+        const essResults = await Promise.allSettled([
           loadReceipts(), loadCustomers(), loadPayments(), loadInventory()
         ]);
+        const essKeys = ['receipts', 'customers', 'payments', 'inventory'];
+        essResults.forEach((res, idx) => {
+          if(res.status === 'fulfilled' && Array.isArray(res.value) && res.value.length > 0){
+            state[essKeys[idx]] = res.value;
+          } else if(res.status === 'rejected'){
+            console.warn('[init] Essential loader failed:', essKeys[idx], res.reason);
+          }
+        });
         // Load remaining data non-blocking
-        Promise.all([
-          loadUsers(), loadTechnicians(), loadSettings(), loadSales(), 
-          loadQuotations(), loadServices(), loadPurchases(), loadSuppliers(), 
+        Promise.allSettled([
+          loadUsers(), loadTechnicians(), loadSettings(), loadSales(),
+          loadQuotations(), loadServices(), loadPurchases(), loadSuppliers(),
           loadExpenses(), loadAccounts(), loadJournalEntries(), loadInvoices()
-        ]).then(([users,techs,settings,sales,quots,services,purch,suppl,exp,acc,je,inv]) => {
-          if(users) state.users = users;
-          if(techs) state.technicians = techs;
-          if(settings) state.settings = settings;
-          if(sales) state.sales = sales;
-          if(quots) state.quotations = quots;
-          if(services) state.services = services;
-          if(purch) state.purchases = purch;
-          if(suppl) state.suppliers = suppl;
-          if(exp) state.expenses = exp;
-          if(acc) state.accounts = acc;
-          if(je) state.journalEntries = je;
-          if(inv) state.invoices = inv;
-          recoverAndSyncAllCustomerPhones(false, true);
-          render();
-        }).catch(()=>{});
+        ]).then((results) => {
+          const restKeys = ['users','technicians','settings','sales','quotations','services','purchases','suppliers','expenses','accounts','journalEntries','invoices'];
+          let updated = false;
+          results.forEach((res, idx) => {
+            if(res.status === 'fulfilled' && res.value != null){
+              const val = res.value;
+              if(restKeys[idx] === 'settings' && (typeof val !== 'object' || Array.isArray(val))) return;
+              state[restKeys[idx]] = val;
+              updated = true;
+            } else if(res.status === 'rejected'){
+              console.warn('[init] Background loader failed:', restKeys[idx], res.reason);
+            }
+          });
+          if(updated){
+            recoverAndSyncAllCustomerPhones(false, true);
+            render();
+          }
+        }).catch(err => console.warn('[init] Background batch error:', err));
       }
       recoverAndSyncAllCustomerPhones(false, true);
       if(state.user) normalizeUserSections(state.user);
       render();
-      syncOfflineQueue();
+      updateSyncStatusPill();
     } catch(e) {
       console.warn('Init background fetch failed, keeping local cache:', e);
     }
@@ -84,12 +103,12 @@ async function init(){
     syncMissingReceiptsFromCloud().then(added => {
       if (added > 0) {
         recoverAndSyncAllCustomerPhones(false, true);
-        console.log(`[init] Reconciled ${added} missing receipts from cloud.`);
+        console.info(`[init] Reconciled ${added} missing receipts from cloud.`);
         if (typeof renderMain === 'function' && state.currentSection === 'maintenance') {
           renderMain();
         }
       }
-    }).catch(()=>{});
+    }).catch(err => console.warn('[init] syncMissingReceiptsFromCloud failed:', err));
   }
 
   // Smart multi-device cloud synchronization (Every 3 min, throttled and paused when tab is hidden)
@@ -101,7 +120,7 @@ async function init(){
         await syncOfflineQueue();
       }
       if(state.user && navigator.onLine && typeof syncMissingReceiptsFromCloud === 'function'){
-        syncMissingReceiptsFromCloud().catch(()=>{});
+        syncMissingReceiptsFromCloud().catch(err => console.warn('[sync] periodic syncMissingReceiptsFromCloud failed:', err));
       }
       // Pull fresh data from cloud
       if(!state.draft){
@@ -179,11 +198,14 @@ function canUserAccessSection(sec, user = state.user){
 
 function normalizeUserSections(u){
   if(!u) return;
-  const allSections = ['maintenance', 'pos', 'invoices', 'cameras', 'cameras_projects', 'cameras_visits', 'cameras_contracts', 'cashdrawer', 'daily', 'finance', 'inventory', 'barcode', 'audit', 'users', 'settings'];
+  const allAdminSections = ['maintenance', 'pos', 'invoices', 'cameras', 'cameras_projects', 'cameras_visits', 'cameras_contracts', 'cashdrawer', 'daily', 'finance', 'inventory', 'barcode', 'audit', 'users', 'settings'];
 
   const role = String(u.role || '').toLowerCase();
-  if(role === 'admin' || !!u.superuser || !!u.Superuser){
-    u.sections = allSections;
+  if(role === 'admin'){
+    u.sections = allAdminSections;
+  } else if(!!u.superuser || !!u.Superuser){
+    // Superuser gets all operational & audit/users sections, NEVER 'settings' (strictly admin-only)
+    u.sections = allAdminSections.filter(s => s !== 'settings');
   } else {
     let secs = Array.isArray(u.sections) ? u.sections : String(u.sections||'').split(',').map(s=>s.trim()).filter(Boolean);
     // Settings is strictly forbidden for non-admin accounts
@@ -193,10 +215,277 @@ function normalizeUserSections(u){
   }
 }
 
+/* ---------------- Unified Fixed Top Taskbar ---------------- */
+function getActiveTopbarGroup(){
+  const sec = state.currentSection;
+  if(!sec) return 'hub';
+  if(sec === 'maintenance'){
+    if(state.tab === 'users' || state.tab === 'audit' || state.tab === 'settings') return 'admin';
+    if(state.tab === 'invoices') return 'sales';
+    if(state.tab === 'inventory') return 'inventory';
+    return 'maintenance';
+  }
+  if(sec === 'pos' || sec === 'invoices' || sec === 'cameras') return 'sales';
+  if(sec === 'inventory' || sec === 'barcode') return 'inventory';
+  if(sec === 'finance' || sec === 'cashdrawer' || sec === 'daily') return 'finance';
+  if(sec === 'audit' || sec === 'users' || sec === 'settings') return 'admin';
+  return 'hub';
+}
+
+function getUnifiedTopbarSubtitle(){
+  const sec = state.currentSection;
+  if(!sec) return 'نظام إدارة المؤسسة الموحد';
+  if(sec === 'maintenance'){
+    const tabLabels = {
+      dashboard: 'قسم الصيانة • لوحة التحكم',
+      new: 'قسم الصيانة • استلام جهاز',
+      archive: 'قسم الصيانة • الأرشيف',
+      customers: 'قسم الصيانة • العملاء',
+      invoices: 'الفواتير وعروض الأسعار',
+      analytics: 'قسم الصيانة • التقارير',
+      inventory: 'قطع غيار الصيانة',
+      audit: 'الرقابة وسجل العمليات',
+      users: 'المستخدمين والصلاحيات',
+      settings: 'مركز الإعدادات'
+    };
+    return tabLabels[state.tab] || 'قسم الصيانة';
+  }
+  return (SECTION_INFO[sec] && SECTION_INFO[sec].label) || 'نظام إدارة المؤسسة الموحد';
+}
+
+function buildUnifiedTopbarHtml(){
+  const rawLogo = state.settings && state.settings.logoUrl;
+  const safeLogo = rawLogo
+    ? (typeof safeImageUrl === 'function' ? safeImageUrl(rawLogo) : escapeHtml(rawLogo))
+    : '';
+  const shopName = escapeHtml((state.settings && state.settings.shopName) || 'MicroTech ERP');
+  const subtitle = escapeHtml(getUnifiedTopbarSubtitle());
+  const activeGroup = getActiveTopbarGroup();
+  const pendingAuthsCount = (state.authRequests || []).filter(r => r.status === 'pending').length;
+  const userName = (state.user && state.user.name) || 'U';
+  const userRoleLabel = (state.user && state.user.role === 'admin') ? 'مدير عام' : 'موظف';
+
+  const isFocusOn = !!(state && state._odooFocusMode);
+  const bmCount = (typeof getOdooBookmarks === 'function') ? getOdooBookmarks().length : 0;
+  const appGridIcon = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="3" y="3" width="4.5" height="4.5" rx="1"/><rect x="9.75" y="3" width="4.5" height="4.5" rx="1"/><rect x="16.5" y="3" width="4.5" height="4.5" rx="1"/><rect x="3" y="9.75" width="4.5" height="4.5" rx="1"/><rect x="9.75" y="9.75" width="4.5" height="4.5" rx="1"/><rect x="16.5" y="9.75" width="4.5" height="4.5" rx="1"/><rect x="3" y="16.5" width="4.5" height="4.5" rx="1"/><rect x="9.75" y="16.5" width="4.5" height="4.5" rx="1"/><rect x="16.5" y="16.5" width="4.5" height="4.5" rx="1"/></svg>';
+
+  return `
+    <header class="unified-topbar" id="unifiedTopbar" role="banner" aria-label="شريط المهام العلوي">
+      <div class="utb-start">
+        <button type="button" class="utb-apps-btn" id="unifiedAppSwitcherBtn" title="تطبيقات النظام (Alt+A)" aria-label="تطبيقات النظام">
+          ${appGridIcon}
+        </button>
+        <button type="button" class="utb-icon-btn" id="unifiedMenuBtn" title="إظهار / طي القائمة الجانبية (Ctrl+B)" aria-label="إظهار أو طي القائمة الجانبية">
+          ${getSvgIcon('menu', 16)}
+        </button>
+        <button type="button" class="utb-brand" id="unifiedBrandHome" title="الرجوع إلى المركز الرئيسي">
+          <span class="utb-brand-logo">
+            ${safeLogo ? `<img src="${escapeHtml(safeLogo)}" alt="" style="width:100%;height:100%;object-fit:contain;">` : getSvgIcon('logo', 18)}
+          </span>
+          <span class="utb-brand-text">
+            <span class="utb-brand-name">${shopName}</span>
+            <span class="utb-brand-sub" id="unifiedTopbarSubtitle">${subtitle}</span>
+          </span>
+        </button>
+      </div>
+
+      <nav class="utb-nav" aria-label="أقسام النظام الرئيسية">
+        <button type="button" class="utb-pill ${activeGroup==='hub'?'active':''}" data-utb-group="hub">${getSvgIcon('dashboard', 13)}<span>الرئيسية</span></button>
+        ${canUserAccessSection('maintenance') ? `<button type="button" class="utb-pill ${activeGroup==='maintenance'?'active':''}" data-utb-group="maintenance">${getSvgIcon('maintenance', 13)}<span>الصيانة</span></button>` : ''}
+        ${(canUserAccessSection('pos') || canUserAccessSection('invoices') || canUserAccessSection('cameras')) ? `<button type="button" class="utb-pill ${activeGroup==='sales'?'active':''}" data-utb-group="sales">${getSvgIcon('pos', 13)}<span>المبيعات</span></button>` : ''}
+        ${(canUserAccessSection('inventory') || canUserAccessSection('barcode')) ? `<button type="button" class="utb-pill ${activeGroup==='inventory'?'active':''}" data-utb-group="inventory">${getSvgIcon('inventory', 13)}<span>المخزن</span></button>` : ''}
+        ${(canUserAccessSection('finance') || canUserAccessSection('cashdrawer') || canUserAccessSection('daily')) ? `<button type="button" class="utb-pill ${activeGroup==='finance'?'active':''}" data-utb-group="finance">${getSvgIcon('finance', 13)}<span>المالية</span></button>` : ''}
+        ${(canUserAccessSection('audit') || canUserAccessSection('users') || canUserAccessSection('settings')) ? `<button type="button" class="utb-pill ${activeGroup==='admin'?'active':''}" data-utb-group="admin">${getSvgIcon('audit', 13)}<span>الإدارة</span></button>` : ''}
+      </nav>
+
+      <div class="utb-end">
+        <button type="button" class="utb-search-omnibar" id="unifiedSearchBtn" title="محرك البحث الشامل والأوامر (Ctrl+K أو /)" aria-label="محرك البحث الشامل">
+          ${getSvgIcon('search', 14)}
+          <span class="utb-search-placeholder">بحث شامل...</span>
+          <span class="utb-kbd-group">
+            <span class="utb-kbd">⌘K</span>
+            <span class="utb-kbd">/</span>
+          </span>
+        </button>
+        <button type="button" class="utb-icon-btn" id="unifiedCalendarBtn" title="تقويم الجدولة ومواعيد التسليم والزيارات (Alt+C)" aria-label="التقويم والجدولة">
+          ${getSvgIcon('calendar', 15)}
+        </button>
+        <button type="button" class="utb-icon-btn" id="unifiedBookmarksBtn" title="المفضلة والاختصارات المحفوظة (Alt+B)" aria-label="المفضلة">
+          ${getSvgIcon('star', 15)}
+          ${bmCount > 0 ? `<span class="utb-badge mono" style="background:#d97706;">${bmCount}</span>` : ''}
+        </button>
+        <button type="button" class="utb-icon-btn ${isFocusOn ? 'active-toggle' : ''}" id="unifiedFocusBtn" title="وضع التركيز الكامل (Shift+F)" aria-label="وضع التركيز">
+          ${getSvgIcon('layers', 15)}
+        </button>
+        <div id="unifiedSyncPill" class="sync-pill online synced" data-sync-pill="unified" role="button" tabindex="0" title="حالة المزامنة السحابية">
+          <span class="sync-dot"></span><span>متصل ومتزامن</span>
+        </div>
+        ${canUserAccessSection('audit') ? `
+          <button type="button" class="utb-icon-btn" id="unifiedNotifBtn" title="مركز التنبيهات وتصاريح الحذف" aria-label="التنبيهات والتصاريح">
+            ${getSvgIcon('bell', 15)}
+            ${pendingAuthsCount > 0 ? `<span class="utb-badge mono">${pendingAuthsCount}</span>` : ''}
+          </button>
+        ` : ''}
+        <button type="button" class="utb-icon-btn" id="unifiedThemeBtn" title="تبديل المظهر الفاتح/الليلي" aria-label="تبديل المظهر">
+          ${state.theme === 'dark' ? getSvgIcon('sun', 15) : getSvgIcon('moon', 15)}
+        </button>
+        <button type="button" class="utb-user-btn" id="unifiedUserBtn" title="${escapeHtml(userName)} (${escapeHtml(userRoleLabel)})">
+          <span class="utb-user-avatar">${escapeHtml(String(userName).slice(0, 2).toUpperCase())}</span>
+          <span class="utb-user-name">${escapeHtml(userName)}</span>
+        </button>
+        <button type="button" class="utb-icon-btn danger" id="unifiedLogoutBtn" title="تسجيل الخروج" aria-label="تسجيل الخروج">
+          ${getSvgIcon('logout', 15)}
+        </button>
+      </div>
+    </header>
+  `;
+}
+
+function updateUnifiedTopbarActivePill(){
+  const bar = document.getElementById('unifiedTopbar');
+  if(!bar) return;
+  const activeGroup = getActiveTopbarGroup();
+  bar.querySelectorAll('.utb-pill[data-utb-group]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.utbGroup === activeGroup);
+  });
+  const subEl = document.getElementById('unifiedTopbarSubtitle');
+  if(subEl) subEl.textContent = getUnifiedTopbarSubtitle();
+}
+
+function attachUnifiedTopbarHandlers(scopeEl){
+  const root = (scopeEl && typeof scopeEl.querySelector === 'function') ? scopeEl : document;
+  const bar = (root.id === 'unifiedTopbar' ? root : (root.querySelector ? root.querySelector('#unifiedTopbar') : null))
+    || document.getElementById('unifiedTopbar');
+  if(!bar) return;
+
+  const menuBtn = bar.querySelector('#unifiedMenuBtn');
+  if(menuBtn){
+    menuBtn.onclick = () => {
+      if(state.currentSection === null){
+        toggleDockExpanded();
+      } else if(typeof toggleSidebar === 'function'){
+        toggleSidebar();
+      }
+    };
+  }
+
+  const brandHome = bar.querySelector('#unifiedBrandHome');
+  if(brandHome){
+    brandHome.onclick = async () => {
+      if(typeof confirmDiscardDirtyChanges === 'function' && !(await confirmDiscardDirtyChanges())) return;
+      state.currentSection = null;
+      render();
+    };
+  }
+
+  bar.querySelectorAll('.utb-pill[data-utb-group]').forEach(btn => {
+    btn.onclick = async () => {
+      const grp = btn.dataset.utbGroup;
+      let targetSec = null;
+      if(grp === 'hub') targetSec = null;
+      else if(grp === 'maintenance') targetSec = 'maintenance';
+      else if(grp === 'sales'){
+        targetSec = canUserAccessSection('pos') ? 'pos' : (canUserAccessSection('invoices') ? 'invoices' : 'cameras');
+      } else if(grp === 'inventory'){
+        targetSec = canUserAccessSection('inventory') ? 'inventory' : 'barcode';
+      } else if(grp === 'finance'){
+        targetSec = canUserAccessSection('finance') ? 'finance' : (canUserAccessSection('cashdrawer') ? 'cashdrawer' : 'daily');
+      } else if(grp === 'admin'){
+        targetSec = canUserAccessSection('audit') ? 'audit' : (canUserAccessSection('users') ? 'users' : 'settings');
+      }
+
+      if(targetSec && !canUserAccessSection(targetSec)){
+        showToast('ليس لديك صلاحية للوصول لهذا القسم', 'error');
+        return;
+      }
+      if(targetSec === state.currentSection && !(targetSec === 'maintenance' && (state.tab === 'users' || state.tab === 'audit' || state.tab === 'settings' || state.tab === 'invoices' || state.tab === 'inventory'))){
+        return;
+      }
+      if(typeof confirmDiscardDirtyChanges === 'function' && !(await confirmDiscardDirtyChanges())) return;
+      if(targetSec === 'maintenance') state.tab = 'dashboard';
+      state.currentSection = targetSec;
+      render();
+    };
+  });
+
+  const appSwitcherBtn = bar.querySelector('#unifiedAppSwitcherBtn');
+  if(appSwitcherBtn) appSwitcherBtn.onclick = () => (typeof openOdooAppDrawer === 'function' ? openOdooAppDrawer() : openAppSwitcherModal());
+
+  const searchBtn = bar.querySelector('#unifiedSearchBtn');
+  if(searchBtn) searchBtn.onclick = () => openCommandPalette();
+
+  const calBtn = bar.querySelector('#unifiedCalendarBtn');
+  if(calBtn) calBtn.onclick = () => { if(typeof openOdooCalendarDrawer === 'function') openOdooCalendarDrawer(); };
+
+  const bmBtn = bar.querySelector('#unifiedBookmarksBtn');
+  if(bmBtn) bmBtn.onclick = () => { if(typeof openOdooBookmarksDrawer === 'function') openOdooBookmarksDrawer(); };
+
+  const focusBtn = bar.querySelector('#unifiedFocusBtn');
+  if(focusBtn) focusBtn.onclick = () => { if(typeof toggleOdooFocusMode === 'function') toggleOdooFocusMode(); };
+
+  const notifBtn = bar.querySelector('#unifiedNotifBtn');
+  if(notifBtn) notifBtn.onclick = () => openNotificationCenterModal();
+
+  if(typeof syncFocusModeUI === 'function') syncFocusModeUI();
+
+  const themeBtn = bar.querySelector('#unifiedThemeBtn');
+  if(themeBtn){
+    themeBtn.onclick = () => {
+      applyTheme(state.theme === 'dark' ? 'light' : 'dark');
+      render();
+    };
+  }
+
+  const userBtn = bar.querySelector('#unifiedUserBtn');
+  if(userBtn){
+    userBtn.onclick = (e) => {
+      e.stopPropagation();
+      if(typeof openUserAccountPopover === 'function'){
+        openUserAccountPopover();
+      } else if(canUserAccessSection('settings')){
+        state.currentSection = 'settings';
+        render();
+      } else {
+        showToast(`المستخدم الحالي: ${state.user ? state.user.name : ''}`, 'info');
+      }
+    };
+  }
+
+  const logoutBtn = bar.querySelector('#unifiedLogoutBtn');
+  if(logoutBtn) logoutBtn.onclick = logout;
+
+  if(typeof updateSyncStatusPill === 'function') updateSyncStatusPill();
+}
+
+function mountUnifiedTopbar(app){
+  if(typeof document !== 'undefined' && document.body && document.body.classList){
+    document.body.classList.add('has-unified-topbar');
+  }
+  if(!app) return;
+  const existing = (typeof app.querySelector === 'function') ? app.querySelector('#unifiedTopbar') : null;
+  if(existing) existing.remove();
+  if(typeof app.insertAdjacentHTML === 'function'){
+    app.insertAdjacentHTML('afterbegin', buildUnifiedTopbarHtml());
+  }
+  attachUnifiedTopbarHandlers(app);
+}
+
 /* ---------------- Render Root ---------------- */
 function render(){
   const app = document.getElementById('app');
-  if(!state.user){ app.innerHTML = loginScreen(); attachLogin(); return; }
+  if(!state.user){
+    if(typeof hideInlineReauthBanner === 'function') hideInlineReauthBanner();
+    if(typeof document !== 'undefined' && document.body && document.body.classList){
+      document.body.classList.remove('has-unified-topbar');
+    }
+    app.innerHTML = loginScreen();
+    attachLogin();
+    return;
+  }
+  if(state.isLocked && typeof renderLockScreen === 'function'){
+    renderLockScreen();
+    return;
+  }
 
   // Check and display banner if an incomplete intake draft exists
   if(typeof checkAndShowDraftBootBanner === 'function'){
@@ -218,19 +507,23 @@ function render(){
     return renderSectionPicker(app);
   }
 
-  if(state.currentSection==='maintenance') return renderMaintenanceApp(app);
-  if(state.currentSection==='pos') return renderPosApp(app);
-  if(state.currentSection==='inventory') return renderInventoryHubApp(app);
-  if(state.currentSection==='cameras') return renderCamerasApp(app);
-  if(state.currentSection==='barcode') return renderBarcodeStudioApp(app);
-  if(state.currentSection==='cashdrawer') return renderCashDrawerSectionApp(app);
-  if(state.currentSection==='daily') return renderDailyJournalSectionApp(app);
-  if(state.currentSection==='invoices') return renderInvoicesSectionApp(app);
-  if(state.currentSection==='finance') return renderFinanceSectionApp(app);
-  if(state.currentSection==='audit') return renderAuditSectionApp(app);
-  if(state.currentSection==='users') return renderUsersSectionApp(app);
-  if(state.currentSection==='settings') return renderSettingsSectionApp(app);
-  renderSectionPicker(app);
+  let res;
+  if(state.currentSection==='maintenance') res = renderMaintenanceApp(app);
+  else if(state.currentSection==='pos') res = renderPosApp(app);
+  else if(state.currentSection==='inventory') res = renderInventoryHubApp(app);
+  else if(state.currentSection==='cameras') res = renderCamerasApp(app);
+  else if(state.currentSection==='barcode') res = renderBarcodeStudioApp(app);
+  else if(state.currentSection==='cashdrawer') res = renderCashDrawerSectionApp(app);
+  else if(state.currentSection==='daily') res = renderDailyJournalSectionApp(app);
+  else if(state.currentSection==='invoices') res = renderInvoicesSectionApp(app);
+  else if(state.currentSection==='finance') res = renderFinanceSectionApp(app);
+  else if(state.currentSection==='audit') res = renderAuditSectionApp(app);
+  else if(state.currentSection==='users') res = renderUsersSectionApp(app);
+  else if(state.currentSection==='settings') res = renderSettingsSectionApp(app);
+  else return renderSectionPicker(app);
+
+  mountUnifiedTopbar(app);
+  return res;
 }
 window.__appRenderer = render;
 window.render = render;
@@ -341,8 +634,11 @@ const MASTER_MODULES = [
   }
 ];
 
-/* ---------------- Universal Command Palette (Cmd + K) ---------------- */
+/* ---------------- Universal Command Palette (Cmd + K / Odoo 20 Global Search) ---------------- */
 function openCommandPalette(initialQuery=''){
+  if(typeof openOdooGlobalSearch === 'function'){
+    return openOdooGlobalSearch(initialQuery);
+  }
   const existing = document.getElementById('cmdPaletteModal');
   if(existing) existing.remove();
 
@@ -354,7 +650,7 @@ function openCommandPalette(initialQuery=''){
     <div class="cmd-palette-box">
       <div class="cmd-palette-header">
         <span style="font-size:18px;color:var(--primary);display:inline-flex;align-items:center;">${getSvgIcon('search', 18)}</span>
-        <input type="text" class="cmd-palette-input" id="cmdSearchInput" placeholder="ابحث في الإيصالات، العملاء، الفواتير، الأصناف، أو الشاشات..." value="${initialQuery}" autofocus>
+        <input type="text" class="cmd-palette-input" id="cmdSearchInput" placeholder="ابحث في الإيصالات، العملاء، الفواتير، الأصناف، أو الشاشات..." value="${escapeHtml(initialQuery)}" autofocus>
         <span class="kbd-shortcut">ESC للخروج</span>
       </div>
       <div class="cmd-palette-results" id="cmdResultsBox">
@@ -590,28 +886,32 @@ function openItemModal(editItem = null, cloneMode = false, defaultCategory = 'ص
 }
 
 // Global Keyboard Shortcut listener (Cmd+K / Ctrl+K / Ctrl+B / F6 / F7)
-window.addEventListener('keydown', (e)=>{
-  if((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K' || e.key === 'ك')){
-    e.preventDefault();
-    openCommandPalette();
-  } else if((e.metaKey || e.ctrlKey) && (e.key === 'b' || e.key === 'B' || e.key === 'لا')){
-    const tag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
-    if(tag !== 'input' && tag !== 'textarea' && !document.activeElement.isContentEditable){
+if(!window.__globalShortcutsRegistered){
+  window.__globalShortcutsRegistered = true;
+  window.__sidebarShortcutRegistered = true;
+  window.addEventListener('keydown', (e)=>{
+    if((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K' || e.key === 'ك')){
       e.preventDefault();
-      if(state.currentSection === null){
-        toggleDockExpanded();
-      } else if(typeof toggleSidebar === 'function'){
-        toggleSidebar();
+      openCommandPalette();
+    } else if((e.metaKey || e.ctrlKey) && (e.key === 'b' || e.key === 'B' || e.key === 'لا')){
+      const tag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
+      if(tag !== 'input' && tag !== 'textarea' && !(document.activeElement && document.activeElement.isContentEditable)){
+        e.preventDefault();
+        if(state.currentSection === null){
+          toggleDockExpanded();
+        } else if(typeof toggleSidebar === 'function'){
+          toggleSidebar();
+        }
       }
+    } else if(e.key === 'F6' && state.currentSection === 'pos'){
+      e.preventDefault();
+      if(typeof holdCurrentCart === 'function') holdCurrentCart();
+    } else if(e.key === 'F7' && state.currentSection === 'pos'){
+      e.preventDefault();
+      if(typeof openHeldCartsModal === 'function') openHeldCartsModal();
     }
-  } else if(e.key === 'F6' && state.currentSection === 'pos'){
-    e.preventDefault();
-    if(typeof holdCurrentCart === 'function') holdCurrentCart();
-  } else if(e.key === 'F7' && state.currentSection === 'pos'){
-    e.preventDefault();
-    if(typeof openHeldCartsModal === 'function') openHeldCartsModal();
-  }
-});
+  });
+}
 
 /* ---------------- Executive Command Center (Enterprise Core Modern Emerald Hub) ---------------- */
 function renderExecutiveCommandCenter(app){
@@ -621,7 +921,6 @@ function renderExecutiveCommandCenter(app){
     state.dockExpanded = localStorage.getItem('microerp_dock_expanded') === 'true';
   }
   normalizeUserSections(state.user);
-  const logoUrl = state.settings.logoUrl;
   const today = new Date().toISOString().slice(0, 10);
 
   // Operational telemetry
@@ -655,55 +954,63 @@ function renderExecutiveCommandCenter(app){
     weekData.push({ iso, name, count: rCount + sCount, rCount, sCount });
   }
 
-  // Unified recent operations history filtered by permissions
+  // Unified recent operations history filtered by permissions (normalized schema keys)
   const opsList = [];
   if(canUserAccessSection('maintenance')){
     (state.receipts || []).slice(-12).forEach(r => {
+      const rNum = r.receiptNumber || r.ReceiptNumber || r.id || '';
+      const cName = (r.customer && r.customer.name) || r.customerName || r.CustomerName || 'عميل';
+      const dLabel = r.device ? [r.device.category, r.device.brand, r.device.model].filter(Boolean).join(' ') : (r.deviceType || 'جهاز');
+      const totalAmt = Number(r.cost || 0) + Number(r.partsCost || 0);
       opsList.push({
         type: 'receipt',
         icon: getSvgIcon('maintenance', 18),
-        title: `إيصال صيانة #${r.receiptNum || r.id}`,
-        sub: `${r.customerName || 'عميل'} — ${r.deviceType || 'جهاز'}`,
+        title: `إيصال صيانة #${rNum}`,
+        sub: `${cName} — ${dLabel || 'جهاز'}`,
         section: 'صيانة',
         sectionColor: '#059669',
-        date: r.date || r.createdAt || today,
+        date: r.date || r.Date || r.createdAt || today,
         status: r.status || 'قيد العمل',
         statusClass: (r.status === 'تم التسليم' || r.status === 'مكتمل') ? 'hub-badge-green' : 'status-badge st-info',
-        amount: Number(r.cost || r.totalCost || 0),
+        amount: totalAmt,
         raw: r
       });
     });
   }
   if(canUserAccessSection('pos') || canUserAccessSection('invoices')){
     (state.sales || []).slice(-12).forEach(s => {
+      const sNum = s.ID || s.id || s.InvoiceNum || '';
+      const sCust = s.CustomerName || s.customerName || s.Customer || 'عميل نقدي';
+      const sSummary = s.ItemsSummary || s.itemsSummary || (Array.isArray(s.Items) ? `${s.Items.length} أصناف` : '');
       opsList.push({
         type: 'sale',
         icon: getSvgIcon('pos', 18),
-        title: `مبيعات كاشير #${s.InvoiceNum || s.id || ''}`,
-        sub: `${s.Customer || 'عميل نقدي'} (${(s.Items||[]).length} أصناف)`,
+        title: `مبيعات كاشير #${sNum}`,
+        sub: `${sCust}${sSummary ? ` (${sSummary})` : ''}`,
         section: 'مبيعات',
         sectionColor: '#10b981',
-        date: s.Date || today,
+        date: s.Date || s.date || today,
         status: 'تم البيع',
         statusClass: 'hub-badge-green',
-        amount: Number(s.Total || 0),
+        amount: Number(s.Total || s.total || 0),
         raw: s
       });
     });
   }
   if(canUserAccessSection('daily') || canUserAccessSection('finance')){
     (state.payments || []).slice(-8).forEach(p => {
+      const pRef = p.ReceiptNumber ? `إيصال #${p.ReceiptNumber}` : (p.Notes || p.Description || p.Customer || 'سند نقدية بالخزينة');
       opsList.push({
         type: 'payment',
         icon: getSvgIcon('finance', 18),
         title: `توريد / سند قبض نقدية`,
-        sub: `${p.Customer || p.Description || 'سند نقدية بالخزينة'}`,
+        sub: `${pRef}`,
         section: 'خزينة',
         sectionColor: '#0284c7',
-        date: p.Date || today,
+        date: p.Date || p.date || today,
         status: 'تم الإيداع',
         statusClass: 'hub-badge-green',
-        amount: Number(p.Amount || 0),
+        amount: Number(p.Amount || p.amount || 0),
         raw: p
       });
     });
@@ -712,13 +1019,13 @@ function renderExecutiveCommandCenter(app){
         type: 'expense',
         icon: getSvgIcon('trendDown', 18),
         title: `سند صرف / نثريات`,
-        sub: `${e.Description || e.Category || 'مصروف عام'}`,
+        sub: `${e.Title || e.Description || e.Category || 'مصروف عام'}`,
         section: 'خزينة',
         sectionColor: '#ef4444',
-        date: e.Date || today,
+        date: e.Date || e.date || today,
         status: 'تم الصرف',
         statusClass: 'status-badge st-warning',
-        amount: -Number(e.Amount || 0),
+        amount: -Number(e.Amount || e.amount || 0),
         raw: e
       });
     });
@@ -726,57 +1033,13 @@ function renderExecutiveCommandCenter(app){
   opsList.sort((a, b) => String(b.date).localeCompare(String(a.date)));
   const recentOps = opsList.slice(0, 6);
 
-  // Render full Enterprise Core canvas
+  // Render full Enterprise Core canvas with unified fixed topbar
+  if(typeof document !== 'undefined' && document.body && document.body.classList){
+    document.body.classList.add('has-unified-topbar');
+  }
   app.innerHTML = `
     <div class="hub-canvas">
-      
-      <!-- Topbar Header -->
-      <header class="hub-topbar">
-        <button class="hub-icon-circle hub-menu-btn" id="hubMenuBtn" title="القائمة الجانبية (Ctrl+B)">
-          ${getSvgIcon('menu', 18)}
-        </button>
-        <div class="hub-brand" id="hubrandHome">
-          <div class="hub-brand-logo">
-            ${logoUrl ? `<img src="${escapeHtml(logoUrl)}" style="width:100%;height:100%;object-fit:contain;border-radius:var(--radius-sm);">` : getSvgIcon('logo', 20)}
-          </div>
-          <div>
-            <div style="line-height:1.2;font-weight:800;">${escapeHtml(state.settings.shopName || 'MicroTech ERP')}</div>
-            <div style="font-size:10.5px;font-weight:600;color:var(--ink-secondary);letter-spacing:0.5px;">نظام إدارة المؤسسة الموحد</div>
-          </div>
-        </div>
-
-        <!-- Center Nav Pills -->
-        <nav class="hub-nav-pills">
-          <div class="hub-pill active" id="hubavDashboard">${getSvgIcon('dashboard', 14)} لوحة القيادة</div>
-          ${canUserAccessSection('maintenance') ? `<div class="hub-pill" id="hubavMaint">${getSvgIcon('maintenance', 14)} الصيانة</div>` : ''}
-          ${(canUserAccessSection('pos') || canUserAccessSection('invoices')) ? `<div class="hub-pill" id="hubavPos">${getSvgIcon('pos', 14)} المبيعات</div>` : ''}
-          ${(canUserAccessSection('inventory') || canUserAccessSection('barcode')) ? `<div class="hub-pill" id="hubavInv">${getSvgIcon('inventory', 14)} المخزن والمشتريات</div>` : ''}
-          ${(canUserAccessSection('finance') || canUserAccessSection('cashdrawer') || canUserAccessSection('daily')) ? `<div class="hub-pill" id="hubavFin">${getSvgIcon('finance', 14)} المالية والخزينة</div>` : ''}
-          ${(canUserAccessSection('audit') || canUserAccessSection('users') || canUserAccessSection('settings')) ? `<div class="hub-pill" id="hubavAdmin">${getSvgIcon('audit', 14)} الإدارة والرقابة</div>` : ''}
-        </nav>
-
-        <!-- Top Actions -->
-        <div class="hub-top-actions">
-          <div class="hub-icon-circle" id="hubearchBtn" title="البحث السريع (⌘K)">
-            ${getSvgIcon('search', 16)}
-          </div>
-          ${canUserAccessSection('audit') ? `
-            <div class="hub-icon-circle" id="hubotifBtn" title="مركز التنبيهات وتصاريح الحذف">
-              ${getSvgIcon('bell', 16)}
-              ${pendingAuthsCount > 0 ? `<span style="position:absolute;top:4px;right:4px;background:#ef4444;color:#fff;font-size:9px;font-weight:800;width:15px;height:15px;border-radius:50%;display:flex;align-items:center;justify-content:center;">${pendingAuthsCount}</span>` : ''}
-            </div>
-          ` : ''}
-          <div class="hub-icon-circle" id="hubhemeBtn" title="تبديل المظهر">
-            ${state.theme === 'dark' ? getSvgIcon('sun', 16) : getSvgIcon('moon', 16)}
-          </div>
-          <div class="hub-user-avatar" id="hubserBtn" title="${escapeHtml(state.user.name)} (${state.user.role === 'admin' ? 'مدير' : 'موظف'})">
-            ${escapeHtml((state.user.name || 'U').slice(0, 2).toUpperCase())}
-          </div>
-          <div class="hub-icon-circle" id="hubLogoutBtn" title="تسجيل الخروج" style="color:#ef4444;">
-            ${getSvgIcon('logout', 16)}
-          </div>
-        </div>
-      </header>
+      ${buildUnifiedTopbarHtml()}
 
       <!-- Main Shell (Dock + Workspace) -->
       <div class="hub-shell">
@@ -803,22 +1066,44 @@ function renderExecutiveCommandCenter(app){
         <!-- Workspace Area -->
         <main class="hub-workspace">
           
-          <!-- Greeting Hero Row -->
+          <!-- Greeting Hero Row + Odoo 20 Omnibar -->
           <div class="hub-hero">
             <div>
               <h1 class="hub-hero-title">مرحباً بعودتك، ${escapeHtml(state.user.name)}</h1>
+              <div class="hub-hero-sub">${new Date().toLocaleDateString('ar-EG', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</div>
             </div>
+            <button type="button" class="hub-omnibar-btn" id="hubHeroSearchBtn">
+              <span style="color:var(--primary);display:inline-flex;">${getSvgIcon('search', 16)}</span>
+              <span>ابحث في الإيصالات، العملاء، الفواتير، المخزن، أو اكتب / للأوامر...</span>
+              <span class="utb-kbd" style="margin-right:auto;">⌘K</span>
+            </button>
             <div class="hub-hero-controls">
-              <div class="hub-date-badge">
-                <span>${getSvgIcon('calendar', 14)}</span>
-                <span>${new Date().toLocaleDateString('ar-EG', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</span>
-              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="hubShortcutsBtn" title="اختصارات لوحة المفاتيح (?)">
+                ${getSvgIcon('sliders', 13)} <span>الاختصارات</span>
+              </button>
               <button class="hub-btn-primary" id="hubuickAddBtn">
                 <span>${getSvgIcon('plus', 14)} إضافة سريعة</span>
                 <span style="font-size:11px;">▾</span>
               </button>
             </div>
           </div>
+
+          <!-- Odoo 20 Pinned Apps & Saved Bookmarks Strip -->
+          ${(() => {
+            const bms = (typeof getOdooBookmarks === 'function') ? getOdooBookmarks().slice(0, 5) : [];
+            if(!bms.length) return '';
+            return `
+              <div class="hub-pinned-strip">
+                <span style="font-size:11.5px;font-weight:800;color:var(--ink-secondary);display:inline-flex;align-items:center;gap:4px;">${getSvgIcon('star', 13)} المفضلة:</span>
+                ${bms.map(bm => `
+                  <button type="button" class="hub-pinned-chip" data-hub-bm="${escapeHtml(bm.id)}">
+                    <span style="color:#d97706;display:inline-flex;">${getSvgIcon('star', 12)}</span>
+                    <span>${escapeHtml(bm.label)}</span>
+                  </button>
+                `).join('')}
+              </div>
+            `;
+          })()}
 
           <!-- Master Modules Section -->
           <div style="margin-bottom:20px;">
@@ -975,19 +1260,34 @@ function renderExecutiveCommandCenter(app){
                 </div>
               </div>
 
-              <!-- Area Sparkline Curve -->
+              <!-- Real 7-Day Activity Sparkline -->
               <div style="width:100%;height:58px;margin:2px 0 8px;overflow:hidden;">
-                <svg viewBox="0 0 280 65" style="width:100%;height:100%;overflow:visible;">
-                  <defs>
-                    <linearGradient id="hubparkGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-                      <stop offset="0%" stop-color="#059669" stop-opacity="0.3"/>
-                      <stop offset="100%" stop-color="#059669" stop-opacity="0.0"/>
-                    </linearGradient>
-                  </defs>
-                  <path d="M 0 52 Q 40 38, 80 44 T 160 22 T 220 30 T 280 8 L 280 65 L 0 65 Z" fill="url(#hubparkGrad)"/>
-                  <path d="M 0 52 Q 40 38, 80 44 T 160 22 T 220 30 T 280 8" fill="none" stroke="#059669" stroke-width="2.5" stroke-linecap="round"/>
-                  <circle cx="280" cy="8" r="4" fill="#059669" stroke="#ffffff" stroke-width="2"/>
-                </svg>
+                ${(() => {
+                  const maxVal = Math.max(1, ...weekData.map(w => w.count));
+                  const hasAny = weekData.some(w => w.count > 0);
+                  if(!hasAny){
+                    return `<div style="height:100%;display:flex;align-items:center;justify-content:center;font-size:11px;color:var(--ink-secondary);background:var(--paper3);border-radius:var(--radius-xs);border:1px dashed var(--line);">لا توجد مبيعات أو عمليات خلال آخر 7 أيام</div>`;
+                  }
+                  const pts = weekData.map((w, idx) => {
+                    const x = Math.round((idx / Math.max(1, weekData.length - 1)) * 272) + 4;
+                    const y = Math.round(54 - (w.count / maxVal) * 44);
+                    return { x, y, name: w.name, count: w.count };
+                  });
+                  const linePath = pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`).join(' ');
+                  const areaPath = `${linePath} L ${pts[pts.length-1].x} 62 L ${pts[0].x} 62 Z`;
+                  const lastPt = pts[pts.length - 1];
+                  return `<svg viewBox="0 0 280 65" style="width:100%;height:100%;overflow:visible;" aria-label="نشاط آخر 7 أيام">
+                    <defs>
+                      <linearGradient id="hubparkGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+                        <stop offset="0%" stop-color="#059669" stop-opacity="0.28"/>
+                        <stop offset="100%" stop-color="#059669" stop-opacity="0.0"/>
+                      </linearGradient>
+                    </defs>
+                    <path d="${areaPath}" fill="url(#hubparkGrad)"/>
+                    <path d="${linePath}" fill="none" stroke="var(--primary)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+                    <circle cx="${lastPt.x}" cy="${lastPt.y}" r="4" fill="var(--primary)" stroke="#ffffff" stroke-width="2"/>
+                  </svg>`;
+                })()}
               </div>
 
               <!-- Pill Actions: Deposit & Cash Out -->
@@ -1010,11 +1310,17 @@ function renderExecutiveCommandCenter(app){
                     ${receivablesTotal.toLocaleString()} <span style="font-size:10px;font-weight:700;color:var(--ink-secondary);">ج.م</span>
                   </div>
                 </div>
-                <div class="hub-avatar-group" title="فريق العمل">
-                  <div class="hub-mini-avatar" style="background:var(--primary);">${escapeHtml((state.user.name||'U').slice(0,2).toUpperCase())}</div>
-                  <div class="hub-mini-avatar" style="background:#0284c7;">مح</div>
-                  <div class="hub-mini-avatar" style="background:#8b5cf6;">سع</div>
-                  <div class="hub-mini-avatar" style="background:#64748b;font-size:10px;">+${(state.users||[]).length}</div>
+                <div class="hub-avatar-group" title="فريق العمل المسجل">
+                  ${(() => {
+                    const realUsers = Array.isArray(state.users) && state.users.length ? state.users : (state.user ? [state.user] : []);
+                    const colors = ['var(--primary)', '#0284c7', '#6d28d9', '#0e7490'];
+                    const shown = realUsers.slice(0, 3).map((u, idx) => {
+                      const uname = String(u.Name || u.name || 'U').trim();
+                      return `<div class="hub-mini-avatar" style="background:${colors[idx % colors.length]};" title="${escapeHtml(uname)}">${escapeHtml(uname.slice(0, 2).toUpperCase())}</div>`;
+                    }).join('');
+                    const extra = realUsers.length > 3 ? `<div class="hub-mini-avatar" style="background:#475569;font-size:10px;">+${realUsers.length - 3}</div>` : '';
+                    return shown + extra;
+                  })()}
                 </div>
               </div>
             </div>
@@ -1096,70 +1402,8 @@ function renderExecutiveCommandCenter(app){
     </div>
   `;
 
-  // Attach Topbar Nav Pills
-  const navPills = [
-    { id: 'hubavDashboard', sec: null },
-    { id: 'hubavMaint', sec: 'maintenance' },
-    { id: 'hubavPos', sec: 'pos' },
-    { id: 'hubavInv', sec: 'inventory' },
-    { id: 'hubavFin', sec: 'finance' },
-    { id: 'hubavAdmin', sec: 'audit' }
-  ];
-  navPills.forEach(item => {
-    const el = document.getElementById(item.id);
-    if(el){
-      el.onclick = ()=>{
-        let targetSec = item.sec;
-        if(item.id === 'hubavPos'){
-          targetSec = canUserAccessSection('pos') ? 'pos' : (canUserAccessSection('invoices') ? 'invoices' : 'cameras');
-        } else if(item.id === 'hubavInv'){
-          targetSec = canUserAccessSection('inventory') ? 'inventory' : 'barcode';
-        } else if(item.id === 'hubavFin'){
-          targetSec = canUserAccessSection('finance') ? 'finance' : (canUserAccessSection('cashdrawer') ? 'cashdrawer' : 'daily');
-        } else if(item.id === 'hubavAdmin'){
-          targetSec = canUserAccessSection('audit') ? 'audit' : (canUserAccessSection('users') ? 'users' : 'settings');
-        }
-        if(targetSec && canUserAccessSection(targetSec)){
-          state.currentSection = targetSec;
-          render();
-        }
-      };
-    }
-  });
-
-  // Attach Topbar Actions
-  const brandHome = document.getElementById('hubrandHome');
-  if(brandHome) brandHome.onclick = ()=>{ state.currentSection = null; render(); };
-
-  const searchBtn = document.getElementById('hubearchBtn');
-  if(searchBtn) searchBtn.onclick = ()=>openCommandPalette();
-
-  const notifBtn = document.getElementById('hubotifBtn');
-  if(notifBtn) notifBtn.onclick = ()=>openNotificationCenterModal();
-
-  const themeBtn = document.getElementById('hubhemeBtn');
-  if(themeBtn) themeBtn.onclick = ()=>{
-    applyTheme(state.theme === 'dark' ? 'light' : 'dark');
-    renderExecutiveCommandCenter(app);
-  };
-
-  const userBtn = document.getElementById('hubserBtn');
-  if(userBtn){
-    userBtn.onclick = ()=>{
-      if(canUserAccessSection('settings')){
-        state.currentSection = 'settings';
-        render();
-      } else {
-        showToast(`المستخدم الحالي: ${state.user ? state.user.name : ''} (${state.user && state.user.role === 'admin' ? 'مدير عام' : 'موظف'})`, 'info');
-      }
-    };
-  }
-
-  const hubLogoutBtn = document.getElementById('hubLogoutBtn');
-  if(hubLogoutBtn) hubLogoutBtn.onclick = logout;
-
-  const hubMenuBtn = document.getElementById('hubMenuBtn');
-  if(hubMenuBtn) hubMenuBtn.onclick = () => toggleDockExpanded();
+  // Attach Unified Fixed Topbar handlers
+  attachUnifiedTopbarHandlers(app);
 
   const hubDockBackdrop = document.getElementById('hubDockBackdrop');
   if(hubDockBackdrop) hubDockBackdrop.onclick = () => toggleDockExpanded(false);
@@ -1232,12 +1476,27 @@ function renderExecutiveCommandCenter(app){
     };
   }
 
-  // Quick Add Button (+ إضافة سريعة)
+  // Quick Add Button (+ إضافة سريعة) & Hub Omnibar
+  const hubHeroSearchBtn = document.getElementById('hubHeroSearchBtn');
+  if(hubHeroSearchBtn) hubHeroSearchBtn.onclick = () => openCommandPalette();
+
+  const hubShortcutsBtn = document.getElementById('hubShortcutsBtn');
+  if(hubShortcutsBtn) hubShortcutsBtn.onclick = () => { if(typeof openOdooShortcutsModal === 'function') openOdooShortcutsModal(); };
+
+  app.querySelectorAll('[data-hub-bm]').forEach(btn => {
+    btn.onclick = () => {
+      if(typeof getOdooBookmarks === 'function' && typeof restoreBookmarkSnapshot === 'function'){
+        const found = getOdooBookmarks().find(x => x.id === btn.dataset.hubBm);
+        if(found) restoreBookmarkSnapshot(found);
+      }
+    };
+  });
+
   const quickAddBtn = document.getElementById('hubuickAddBtn');
   if(quickAddBtn){
     quickAddBtn.onclick = (e)=>{
       e.stopPropagation();
-      openCommandPalette();
+      openCommandPalette('/');
     };
   }
 
@@ -1416,7 +1675,19 @@ function initSidebarToggle(){
 
   // Check persisted state
   if(state.sidebarCollapsed === undefined){
-    state.sidebarCollapsed = localStorage.getItem('microerp_sidebar_collapsed') === 'true';
+    const stored = localStorage.getItem('microerp_sidebar_collapsed');
+    state.sidebarCollapsed = stored !== null
+      ? (stored === 'true')
+      : (typeof window !== 'undefined' && window.innerWidth <= 768);
+  }
+
+  if(typeof window !== 'undefined' && !window.__sidebarMobileResizeRegistered){
+    window.__sidebarMobileResizeRegistered = true;
+    window.addEventListener('resize', () => {
+      if(window.innerWidth <= 768 && !state.sidebarCollapsed){
+        toggleSidebar(true);
+      }
+    });
   }
 
   const sb = document.querySelector('.sidebar');
@@ -1432,23 +1703,6 @@ function initSidebarToggle(){
   const cBtn = document.getElementById('sidebarCollapseBtn');
   if(cBtn){
     cBtn.onclick = () => toggleSidebar(true);
-  }
-
-  if(!window.__sidebarShortcutRegistered){
-    window.__sidebarShortcutRegistered = true;
-    window.addEventListener('keydown', (e) => {
-      if((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === 'b' || e.key === 'لا')){
-        const tag = document.activeElement ? document.activeElement.tagName.toLowerCase() : '';
-        if(tag !== 'input' && tag !== 'textarea' && !document.activeElement.isContentEditable){
-          e.preventDefault();
-          if(state.currentSection === null){
-            toggleDockExpanded();
-          } else {
-            toggleSidebar();
-          }
-        }
-      }
-    });
   }
 }
 
@@ -1480,14 +1734,22 @@ function attachSidebarHandlers(){
 
 function logout(){
   const token = getSessionToken();
-  if (token && navigator.onLine) {
-    try { apiPost('logout', { sessionToken: token }).catch(()=>{}); } catch(e){}
+  const rTok = (typeof getRefreshToken === 'function') ? getRefreshToken() : '';
+  if ((token || rTok) && navigator.onLine) {
+    try {
+      apiPost('logout', { sessionToken: token, refreshToken: rTok }).catch(err => console.warn('[auth] remote logout failed:', err));
+    } catch(e){
+      console.warn('[auth] logout call threw synchronously:', e);
+    }
   }
+  if(typeof hideInlineReauthBanner === 'function') hideInlineReauthBanner();
   try{
     localStorage.removeItem('microerp_session');
     sessionStorage.removeItem('microerp_session');
     localStorage.removeItem('microerp_session_token');
     sessionStorage.removeItem('microerp_session_token');
+    localStorage.removeItem('microerp_refresh_token');
+    sessionStorage.removeItem('microerp_refresh_token');
     localStorage.removeItem('microerp_auth_vault');
     sessionStorage.removeItem('microtech_gemini_api_key');
     localStorage.removeItem('microtech_gemini_api_key');
@@ -1501,10 +1763,11 @@ function logout(){
       }
     }
     cacheKeys.forEach(k => localStorage.removeItem(k));
-  }catch(e){}
+  }catch(e){ console.warn('[auth] storage clear:', e); }
   if (typeof clearApiMemoryCaches === 'function') {
     clearApiMemoryCaches();
   }
+  if (typeof broadcastAuthEvent === 'function') broadcastAuthEvent('logged_out', {});
   state.settings = {};
   state.receipts = [];
   state.customers = [];
@@ -1514,6 +1777,8 @@ function logout(){
   state.users = [];
   state.user = null;
   state.sessionToken = null;
+  state.refreshToken = null;
+  state.isLocked = false;
   state.currentSection = null;
   render();
 }
@@ -1638,6 +1903,7 @@ function updateSidebarNav(){
         el.classList.remove('active');
       }
     });
+    updateUnifiedTopbarActivePill();
   }catch(e){
     console.error('Error in updateSidebarNav:', e);
   }
@@ -1884,7 +2150,7 @@ function renderDashboard(main){
 
 /* ---------------- Analytics & Charts ---------------- */
 function renderMaintenanceAnalytics(main){
-  const r = state.receipts;
+  const r = Array.isArray(state.receipts) ? state.receipts : [];
   const totalCost = r.reduce((s,x)=>s+Number(x.cost||0),0);
   const totalParts = r.reduce((s,x)=>s+Number(x.partsCost||0),0);
   const completed = r.filter(x=>x.status==='مكتمل'||x.status==='تم التسليم').length;
@@ -1959,3 +2225,245 @@ function renderMaintenanceAnalytics(main){
     </div>
   `;
 }
+
+/* ============================================================
+   Odoo 20 UI Foundation & Shared Component Helpers
+   ============================================================ */
+
+/**
+ * Marks active form state dirty/clean so navigation can confirm discarding unsaved edits.
+ */
+function markFormDirty(isDirty = true){
+  state._isFormDirty = !!isDirty;
+}
+
+/**
+ * Prompts the user before discarding unsaved form edits (fail-safe: returns true if clean).
+ */
+async function confirmDiscardDirtyChanges(message){
+  if(!state._isFormDirty) return true;
+  const promptMsg = message || 'توجد تعديلات غير محفوظة. هل تريد المغادرة وتجاهل التغييرات؟';
+  if(typeof openConfirmModal === 'function'){
+    const ok = await openConfirmModal({
+      title: 'تعديلات غير محفوظة',
+      message: promptMsg,
+      confirmText: 'تجاهل التغييرات والمغادرة',
+      cancelText: 'البقاء والمتابعة',
+      confirmClass: 'btn-warning'
+    });
+    if(ok) state._isFormDirty = false;
+    return !!ok;
+  }
+  state._isFormDirty = false;
+  return true;
+}
+
+/**
+ * Renders an Odoo 20-style Control Panel (title, breadcrumb, search, filter chips, actions, view toggle).
+ */
+function renderOdooControlPanel(opts = {}){
+  const title = escapeHtml(opts.title || '');
+  const subtitle = opts.subtitle ? `<span class="odoo-cp-sub">${escapeHtml(opts.subtitle)}</span>` : '';
+  const breadcrumb = Array.isArray(opts.breadcrumb) && opts.breadcrumb.length
+    ? `<nav class="odoo-breadcrumb" aria-label="مسار التنقل">${opts.breadcrumb.map((b, i) =>
+        i < opts.breadcrumb.length - 1
+          ? `<span>${escapeHtml(b)}</span><span class="odoo-bc-sep">/</span>`
+          : `<b>${escapeHtml(b)}</b>`
+      ).join('')}</nav>`
+    : '';
+  const searchHtml = opts.searchId
+    ? `<div class="odoo-cp-search">
+        <span class="odoo-cp-search-icon">${getSvgIcon('search', 14)}</span>
+        <input type="text" id="${escapeHtml(opts.searchId)}" value="${escapeHtml(opts.searchValue || '')}" placeholder="${escapeHtml(opts.searchPlaceholder || 'بحث...')}">
+      </div>`
+    : '';
+  const chipsHtml = Array.isArray(opts.chips) && opts.chips.length
+    ? `<div class="odoo-cp-chips">${opts.chips.map(c =>
+        `<button type="button" class="odoo-chip ${c.active ? 'active' : ''}" data-cp-chip="${escapeHtml(c.key || '')}" ${c.id ? `id="${escapeHtml(c.id)}"` : ''}>
+          ${escapeHtml(c.label || '')}${c.count != null ? ` <span class="mono odoo-chip-count">${escapeHtml(c.count)}</span>` : ''}
+        </button>`
+      ).join('')}</div>`
+    : '';
+  const viewsHtml = Array.isArray(opts.views) && opts.views.length
+    ? `<div class="odoo-view-toggle" role="group" aria-label="طريقة العرض">${opts.views.map(v =>
+        `<button type="button" class="odoo-view-btn ${v.active ? 'active' : ''}" data-cp-view="${escapeHtml(v.key || '')}" ${v.id ? `id="${escapeHtml(v.id)}"` : ''} title="${escapeHtml(v.label || '')}">${escapeHtml(v.label || '')}</button>`
+      ).join('')}</div>`
+    : '';
+  const actionsHtml = opts.actionsHtml || '';
+  const syncPillHtml = opts.showSyncPill
+    ? `<div id="networkSyncPill" class="sync-pill online" title="حالة المزامنة السحابية"><span class="sync-dot"></span><span>متصل</span></div>`
+    : '';
+
+  return `
+    <div class="odoo-control-panel">
+      <div class="odoo-cp-top">
+        <div class="odoo-cp-heading">
+          ${breadcrumb}
+          <div class="odoo-cp-title-row">
+            <h2 class="odoo-cp-title">${title}</h2>
+            ${subtitle}
+          </div>
+        </div>
+        <div class="odoo-cp-actions">
+          ${syncPillHtml}
+          ${viewsHtml}
+          ${actionsHtml}
+        </div>
+      </div>
+      ${(searchHtml || chipsHtml) ? `<div class="odoo-cp-bottom">${searchHtml}${chipsHtml}</div>` : ''}
+    </div>
+  `;
+}
+
+/**
+ * Renders an Odoo 20 chevron Statusbar pipeline.
+ */
+function renderOdooStatusbar(steps = [], currentKey = ''){
+  if(!Array.isArray(steps) || !steps.length) return '';
+  const curIdx = steps.findIndex(s => String(s.key) === String(currentKey));
+  return `
+    <div class="odoo-statusbar" role="list" aria-label="مراحل الحالة">
+      ${steps.map((s, idx) => {
+        const isActive = idx === curIdx;
+        const isDone = curIdx >= 0 && idx < curIdx;
+        const cls = isActive ? 'active' : (isDone ? 'done' : '');
+        const interactive = s.clickable !== false && s.key ? `data-statusbar-key="${escapeHtml(s.key)}" role="button" tabindex="0"` : 'role="listitem"';
+        return `<div class="odoo-sb-step ${cls}" ${interactive}>
+          <span class="odoo-sb-label">${escapeHtml(s.label || s.key || '')}</span>
+        </div>`;
+      }).join('')}
+    </div>
+  `;
+}
+
+/**
+ * Renders Odoo 20 Smart Stat Buttons strip (e.g., inside item/receipt/partner forms).
+ */
+function renderOdooSmartButtons(buttons = []){
+  if(!Array.isArray(buttons) || !buttons.length) return '';
+  return `
+    <div class="odoo-smart-buttons">
+      ${buttons.map(b => `
+        <button type="button" class="odoo-smart-btn" ${b.id ? `id="${escapeHtml(b.id)}"` : ''} ${b.key ? `data-smart-btn="${escapeHtml(b.key)}"` : ''} ${b.disabled ? 'disabled' : ''}>
+          <span class="odoo-smart-icon">${b.icon ? getSvgIcon(b.icon, 16) : ''}</span>
+          <span class="odoo-smart-meta">
+            <span class="odoo-smart-val mono">${escapeHtml(b.value != null ? b.value : '0')}</span>
+            <span class="odoo-smart-lbl">${escapeHtml(b.label || '')}</span>
+          </span>
+        </button>
+      `).join('')}
+    </div>
+  `;
+}
+
+/**
+ * Renders Odoo 20 Chatter activity/audit timeline.
+ */
+function renderOdooChatter(events = [], opts = {}){
+  const list = Array.isArray(events) ? events : [];
+  const title = escapeHtml(opts.title || 'سجل النشاط والملاحظات');
+  return `
+    <div class="odoo-chatter">
+      <div class="odoo-chatter-head">
+        <span>${getSvgIcon('message', 14)}</span>
+        <b>${title}</b>
+        <span class="odoo-chatter-count mono">${list.length}</span>
+      </div>
+      <div class="odoo-chatter-feed">
+        ${list.length === 0
+          ? `<div class="odoo-chatter-empty">لا توجد أحداث أو ملاحظات مسجلة بعد.</div>`
+          : list.map(ev => {
+              const typeCls = ev.type ? `odoo-ev-${escapeHtml(ev.type)}` : '';
+              return `<div class="odoo-chatter-item ${typeCls}">
+                <div class="odoo-chatter-dot"></div>
+                <div class="odoo-chatter-body">
+                  <div class="odoo-chatter-meta">
+                    <b>${escapeHtml(ev.author || 'النظام')}</b>
+                    ${ev.badge ? `<span class="status-badge st-info" style="font-size:10px;padding:1px 7px;">${escapeHtml(ev.badge)}</span>` : ''}
+                    <span class="odoo-chatter-time mono">${escapeHtml(ev.time || '')}</span>
+                  </div>
+                  <div class="odoo-chatter-text">${escapeHtml(ev.text || '')}</div>
+                </div>
+              </div>`;
+            }).join('')}
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * Opens an Odoo 20-style App Switcher grid overlay filtered strictly by RBAC permissions.
+ */
+function openAppSwitcherModal(){
+  if(typeof openOdooAppDrawer === 'function'){
+    return openOdooAppDrawer();
+  }
+  const existing = document.getElementById('odooAppSwitcherOverlay');
+  if(existing){ existing.remove(); return; }
+
+  const allowedEntries = Object.entries(SECTION_INFO).filter(([key]) => canUserAccessSection(key));
+  const overlay = document.createElement('div');
+  overlay.id = 'odooAppSwitcherOverlay';
+  overlay.className = 'odoo-app-switcher';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', 'تطبيقات النظام');
+
+  overlay.innerHTML = `
+    <div class="odoo-as-card">
+      <div class="odoo-as-head">
+        <div>
+          <h3 style="margin:0;font-size:17px;font-weight:800;">تطبيقات نظام ${escapeHtml((state.settings && state.settings.shopName) || 'ميكروERP')}</h3>
+          <div style="font-size:12px;color:var(--ink-secondary);margin-top:2px;">اختر القسم للانتقال المباشر (متاح حسب صلاحياتك)</div>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" id="odooAsCloseBtn" aria-label="إغلاق">&times;</button>
+      </div>
+      <div class="odoo-as-grid">
+        <button type="button" class="odoo-as-tile" data-as-sec="">
+          <div class="odoo-as-icon" style="background:var(--primary);">${getSvgIcon('dashboard', 22)}</div>
+          <div class="odoo-as-label">المركز الرئيسي</div>
+        </button>
+        ${allowedEntries.map(([key, info]) => `
+          <button type="button" class="odoo-as-tile ${state.currentSection === key ? 'active' : ''}" data-as-sec="${escapeHtml(key)}">
+            <div class="odoo-as-icon" style="background:${escapeHtml(info.gradient || 'var(--primary)')};">${getSvgIcon(info.iconName || 'dashboard', 22)}</div>
+            <div class="odoo-as-label">${escapeHtml(info.label)}</div>
+          </button>
+        `).join('')}
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+  const closeFn = () => {
+    overlay.remove();
+    document.removeEventListener('keydown', escFn);
+  };
+  const escFn = (e) => { if(e.key === 'Escape') closeFn(); };
+  document.addEventListener('keydown', escFn);
+  overlay.onclick = (e) => { if(e.target === overlay) closeFn(); };
+  const closeBtn = overlay.querySelector('#odooAsCloseBtn');
+  if(closeBtn) closeBtn.onclick = closeFn;
+
+  overlay.querySelectorAll('[data-as-sec]').forEach(tile => {
+    tile.onclick = async () => {
+      const target = tile.dataset.asSec || null;
+      if(target && !canUserAccessSection(target)){
+        showToast('ليس لديك صلاحية للوصول لهذا القسم', 'error');
+        return;
+      }
+      const ok = await confirmDiscardDirtyChanges();
+      if(!ok) return;
+      closeFn();
+      state.currentSection = target;
+      render();
+    };
+  });
+}
+
+window.renderOdooControlPanel = renderOdooControlPanel;
+window.renderOdooStatusbar = renderOdooStatusbar;
+window.renderOdooSmartButtons = renderOdooSmartButtons;
+window.renderOdooChatter = renderOdooChatter;
+window.openAppSwitcherModal = openAppSwitcherModal;
+window.markFormDirty = markFormDirty;
+window.confirmDiscardDirtyChanges = confirmDiscardDirtyChanges;

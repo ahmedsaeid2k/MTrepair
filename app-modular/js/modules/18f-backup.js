@@ -15,52 +15,72 @@ function downloadJsonFile(filename, dataObj){
   setTimeout(()=>URL.revokeObjectURL(url), 2000);
 }
 
+const CURRENT_BACKUP_SCHEMA_VERSION = 10;
+
+// Canonical manifest shared between local export, UI counts, and restore hydration
+const BACKUP_SHEET_MANIFEST = [
+  { sheet: 'Receipts', stateKey: 'receipts', cacheKey: 'receipts' },
+  { sheet: 'Invoices', stateKey: 'invoices', cacheKey: 'invoices' },
+  { sheet: 'Customers', stateKey: 'customers', cacheKey: 'customers' },
+  { sheet: 'Inventory', stateKey: 'inventory', cacheKey: 'inventory' },
+  { sheet: 'Sales', stateKey: 'sales', cacheKey: 'sales' },
+  { sheet: 'Returns', stateKey: 'returns', cacheKey: 'returns' },
+  { sheet: 'Payments', stateKey: 'payments', cacheKey: 'payments' },
+  { sheet: 'Expenses', stateKey: 'expenses', cacheKey: 'expenses' },
+  { sheet: 'JournalEntries', stateKey: 'journalEntries', cacheKey: 'journal' },
+  { sheet: 'Accounts', stateKey: 'accounts', cacheKey: 'accounts' },
+  { sheet: 'Purchases', stateKey: 'purchases', cacheKey: 'purchases' },
+  { sheet: 'Suppliers', stateKey: 'suppliers', cacheKey: 'suppliers' },
+  { sheet: 'SupplierPayments', stateKey: 'supplierPayments', cacheKey: 'supplier_payments' },
+  { sheet: 'PurchaseReturns', stateKey: 'purchaseReturns', cacheKey: 'purchase_returns' },
+  { sheet: 'Quotations', stateKey: 'quotations', cacheKey: 'quotations' },
+  { sheet: 'EmployeeAdvances', stateKey: 'employeeAdvances', cacheKey: 'employee_advances' },
+  { sheet: 'EmployeeAdvanceRepayments', stateKey: 'employeeAdvanceRepayments', cacheKey: 'employee_advance_repayments' },
+  { sheet: 'PayrollRuns', stateKey: 'payrollRuns', cacheKey: 'payroll_runs' },
+  { sheet: 'Settings', stateKey: 'settings', cacheKey: 'settings', isSettingsMap: true },
+  { sheet: 'Technicians', stateKey: 'technicians', cacheKey: 'technicians' },
+  { sheet: 'Services', stateKey: 'services', cacheKey: 'services' },
+  { sheet: 'AuditLogs', stateKey: 'auditLogs', cacheKey: 'audit_logs', skipRestore: true },
+  { sheet: 'Warehouses', stateKey: 'warehouses', cacheKey: 'warehouses' },
+  { sheet: 'StockTransfers', stateKey: 'stockTransfers', cacheKey: 'stock_transfers' },
+  { sheet: 'Sites', stateKey: 'cctvSites', cacheKey: 'cctv_sites' },
+  { sheet: 'Projects', stateKey: 'cctvProjects', cacheKey: 'cctv_projects' },
+  { sheet: 'ProjectDevices', stateKey: 'cctvDevices', cacheKey: 'cctv_devices' },
+  { sheet: 'ServiceVisits', stateKey: 'cctvVisits', cacheKey: 'cctv_visits' },
+  { sheet: 'MaintenanceContracts', stateKey: 'cctvContracts', cacheKey: 'cctv_contracts' },
+  { sheet: 'ProjectMilestones', stateKey: 'cctvMilestones', cacheKey: 'cctv_milestones' }
+];
+
 function createLocalBackupPayload(){
   const dateStr = new Date().toISOString();
+  const sheetCounts = {};
+  const sheets = {};
+  BACKUP_SHEET_MANIFEST.forEach(entry => {
+    if(entry.isSettingsMap){
+      const rawObj = (state.settings && typeof state.settings === 'object' && !Array.isArray(state.settings)) ? state.settings : {};
+      const rows = [];
+      Object.entries(rawObj).forEach(([k, v]) => {
+        const kLow = String(k).toLowerCase();
+        if(kLow.includes('gemini') || kLow.includes('apikey') || kLow.includes('secret')) return;
+        rows.push({ Key: k, Value: v });
+      });
+      sheets[entry.sheet] = rows;
+      sheetCounts[entry.sheet] = rows.length;
+    } else {
+      const val = Array.isArray(state[entry.stateKey]) ? state[entry.stateKey] : getCache(entry.cacheKey, []);
+      const safeArr = Array.isArray(val) ? val : [];
+      sheets[entry.sheet] = safeArr;
+      sheetCounts[entry.sheet] = safeArr.length;
+    }
+  });
   return {
     appName: 'microERP',
     appVersion: '1.0.0',
-    schemaVersion: 10,
+    schemaVersion: CURRENT_BACKUP_SCHEMA_VERSION,
     timestamp: dateStr,
     exportedBy: (state.user ? state.user.name : 'admin') + ' (محلي)',
-    sheetCounts: {
-      Receipts: (state.receipts || []).length,
-      Invoices: (state.invoices || []).length,
-      Customers: (state.customers || []).length,
-      Inventory: (state.inventory || []).length,
-      Sales: (state.sales || []).length,
-      Expenses: (state.expenses || []).length,
-      JournalEntries: (state.journalEntries || []).length,
-      Accounts: (state.accounts || []).length,
-      Purchases: (state.purchases || []).length,
-      Suppliers: (state.suppliers || []).length,
-      Quotations: (state.quotations || []).length,
-      Sites: (state.cctvSites || []).length,
-      Projects: (state.cctvProjects || []).length,
-      ProjectDevices: (state.cctvDevices || []).length,
-      ServiceVisits: (state.cctvVisits || []).length,
-      MaintenanceContracts: (state.cctvContracts || []).length,
-      ProjectMilestones: (state.cctvMilestones || []).length
-    },
-    sheets: {
-      Receipts: state.receipts || [],
-      Invoices: state.invoices || [],
-      Customers: state.customers || [],
-      Inventory: state.inventory || [],
-      Sales: state.sales || [],
-      Expenses: state.expenses || [],
-      JournalEntries: state.journalEntries || [],
-      Accounts: state.accounts || [],
-      Purchases: state.purchases || [],
-      Suppliers: state.suppliers || [],
-      Quotations: state.quotations || [],
-      Sites: state.cctvSites || [],
-      Projects: state.cctvProjects || [],
-      ProjectDevices: state.cctvDevices || [],
-      ServiceVisits: state.cctvVisits || [],
-      MaintenanceContracts: state.cctvContracts || [],
-      ProjectMilestones: state.cctvMilestones || []
-    }
+    sheetCounts,
+    sheets
   };
 }
 
@@ -77,15 +97,15 @@ function exportSheetToCSV(sheetKey){
       rows = (state.receipts || []).map(r => [
         r.receiptNumber || r.ReceiptNumber || '',
         r.date || r.Date || '',
-        r.customerName || r.CustomerName || '',
-        r.customerPhone || r.CustomerPhone || '',
-        r.category || r.Category || '',
-        r.brand || r.Brand || '',
-        r.model || r.Model || '',
+        (r.customer && r.customer.name) || r.customerName || r.CustomerName || '',
+        (r.customer && r.customer.phone) || r.customerPhone || r.CustomerPhone || '',
+        (r.device && r.device.category) || r.category || r.Category || '',
+        (r.device && r.device.brand) || r.brand || r.Brand || '',
+        (r.device && r.device.model) || r.model || r.Model || '',
         Array.isArray(r.faults) ? r.faults.join(' - ') : (r.faults || r.Faults || ''),
         r.cost || r.Cost || 0,
         r.deposit || r.Deposit || 0,
-        (Number(r.cost || r.Cost || 0) - Number(r.deposit || r.Deposit || 0) + Number(r.refunded || r.Refunded || 0)),
+        (typeof getReceiptRemaining === 'function' ? getReceiptRemaining(r) : (Number(r.cost || r.Cost || 0) + Number(r.partsCost || 0) - Number(r.deposit || r.Deposit || 0) + Number(r.refunded || r.Refunded || 0))),
         r.status || r.Status || '',
         r.technician || r.Technician || '',
         r.warrantyMonths || r.WarrantyMonths || '',
@@ -437,52 +457,61 @@ function openRestoreConfirmationModal(backupData){
     showToast('جاري رفع واستعادة كافة جداول النظام على السيرفر...', 'info', 20000);
 
     try {
-      // Preserve live user accounts & credentials; never send or hydrate untrusted Users from backup JSON
+      // Preserve live user accounts, credentials & audit trail; never send or hydrate untrusted Users/AuditLogs
       const sanitizedSheets = { ...(backupData.sheets || {}) };
       delete sanitizedSheets.Users;
+      delete sanitizedSheets.AuditLogs;
+      delete sanitizedSheets.AuditLog;
       const sanitizedBackup = { ...backupData, sheets: sanitizedSheets };
+
+      // Snapshot current state & cache for atomic client-side rollback on hydration error
+      const stateSnapshot = {};
+      BACKUP_SHEET_MANIFEST.forEach(entry => {
+        if(entry.skipRestore) return;
+        stateSnapshot[entry.stateKey] = state[entry.stateKey] !== undefined
+          ? JSON.parse(JSON.stringify(state[entry.stateKey]))
+          : undefined;
+      });
 
       const res = await apiPostDirect('importBackup', { backup: sanitizedBackup, confirmed: true }, 90000);
       if(res && res.ok){
-        // Hydrate state (explicitly leaving state.users untouched)
-        const s = sanitizedBackup.sheets;
-        if(s.Receipts) { state.receipts = s.Receipts; setCache('receipts', state.receipts); }
-        if(s.Invoices) { state.invoices = s.Invoices; setCache('invoices', state.invoices); }
-        if(s.Customers) { state.customers = s.Customers; setCache('customers', state.customers); }
-        if(s.Inventory) { state.inventory = s.Inventory; setCache('inventory', state.inventory); }
-        if(s.Sales) { state.sales = s.Sales; setCache('sales', state.sales); }
-        if(s.Expenses) { state.expenses = s.Expenses; setCache('expenses', state.expenses); }
-        if(s.JournalEntries) { state.journalEntries = s.JournalEntries; setCache('journal', state.journalEntries); }
-        if(s.Accounts) { state.accounts = s.Accounts; setCache('accounts', state.accounts); }
-        if(s.Purchases) { state.purchases = s.Purchases; setCache('purchases', state.purchases); }
-        if(s.Suppliers) { state.suppliers = s.Suppliers; setCache('suppliers', state.suppliers); }
-        if(s.Quotations) { state.quotations = s.Quotations; setCache('quotations', state.quotations); }
-        if(s.Returns) { state.returns = s.Returns; setCache('returns', state.returns); }
-        if(s.Payments) { state.payments = s.Payments; setCache('payments', state.payments); }
-        if(s.SupplierPayments) { state.supplierPayments = s.SupplierPayments; setCache('supplier_payments', state.supplierPayments); }
-        if(s.PurchaseReturns) { state.purchaseReturns = s.PurchaseReturns; setCache('purchase_returns', state.purchaseReturns); }
-        if(s.EmployeeAdvances) { state.employeeAdvances = s.EmployeeAdvances; setCache('employee_advances', state.employeeAdvances); }
-        if(s.EmployeeAdvanceRepayments) { state.employeeAdvanceRepayments = s.EmployeeAdvanceRepayments; setCache('employee_advance_repayments', state.employeeAdvanceRepayments); }
-        if(s.PayrollRuns) { state.payrollRuns = s.PayrollRuns; setCache('payroll_runs', state.payrollRuns); }
-        if(Array.isArray(s.Settings)) {
-          const restoredSettings = {};
-          s.Settings.forEach(row => {
-            if (!row || !row.Key) return;
-            const kLow = String(row.Key).toLowerCase();
-            if (kLow.includes('gemini') || kLow.includes('apikey') || kLow.includes('secret')) return;
-            restoredSettings[row.Key] = row.Value;
+        try {
+          // Hydrate state atomically from canonical manifest (leaving Users & AuditLogs intact)
+          const s = sanitizedBackup.sheets;
+          BACKUP_SHEET_MANIFEST.forEach(entry => {
+            if(entry.skipRestore) return;
+            const sheetVal = s[entry.sheet];
+            if(!sheetVal) return;
+            if(entry.isSettingsMap){
+              if(Array.isArray(sheetVal)){
+                const restoredSettings = {};
+                sheetVal.forEach(row => {
+                  if (!row || !row.Key) return;
+                  const kLow = String(row.Key).toLowerCase();
+                  if (kLow.includes('gemini') || kLow.includes('apikey') || kLow.includes('secret')) return;
+                  restoredSettings[row.Key] = row.Value;
+                });
+                state.settings = (typeof sanitizeSettingsForCache === 'function')
+                  ? sanitizeSettingsForCache(restoredSettings)
+                  : restoredSettings;
+                setCache(entry.cacheKey, state.settings);
+              }
+            } else if(Array.isArray(sheetVal)){
+              state[entry.stateKey] = sheetVal;
+              setCache(entry.cacheKey, sheetVal);
+            }
           });
-          state.settings = (typeof sanitizeSettingsForCache === 'function')
-            ? sanitizeSettingsForCache(restoredSettings)
-            : restoredSettings;
-          setCache('settings', state.settings);
+        } catch(hydrateErr){
+          // Roll back in-memory state & cache snapshot if any hydration step fails
+          BACKUP_SHEET_MANIFEST.forEach(entry => {
+            if(entry.skipRestore) return;
+            if(stateSnapshot[entry.stateKey] !== undefined){
+              state[entry.stateKey] = stateSnapshot[entry.stateKey];
+              try { setCache(entry.cacheKey, stateSnapshot[entry.stateKey]); } catch(rbErr){ console.warn('[backup] rollback setCache failed:', entry.cacheKey, rbErr); }
+            }
+          });
+          throw new Error('نجحت الاستعادة السحابية لكن فشل تحديث الذاكرة المحلية وتم التراجع محلياً — يرجى إعادة تحميل الصفحة: ' + (hydrateErr.message || hydrateErr));
         }
-        if(s.Sites) { state.cctvSites = s.Sites; setCache('cctv_sites', state.cctvSites); }
-        if(s.Projects) { state.cctvProjects = s.Projects; setCache('cctv_projects', state.cctvProjects); }
-        if(s.ProjectDevices) { state.cctvDevices = s.ProjectDevices; setCache('cctv_devices', state.cctvDevices); }
-        if(s.ServiceVisits) { state.cctvVisits = s.ServiceVisits; setCache('cctv_visits', state.cctvVisits); }
-        if(s.MaintenanceContracts) { state.cctvContracts = s.MaintenanceContracts; setCache('cctv_contracts', state.cctvContracts); }
-        if(s.ProjectMilestones) { state.cctvMilestones = s.ProjectMilestones; setCache('cctv_milestones', state.cctvMilestones); }
 
         recordAuditLog('استعادة نسخة احتياطية', 'backup', 'استعادة شاملة بنجاح، إجمالي السجلات: ' + totalRecords, '', 'مكتمل');
         overlay.remove();
@@ -492,7 +521,7 @@ function openRestoreConfirmationModal(backupData){
           if(main) renderBackupRestoreSettings(main);
         }, 1000);
       } else {
-        throw new Error(res.error || 'فشلت عملية الاستعادة على السيرفر');
+        throw new Error((res && res.error) || 'فشلت عملية الاستعادة على السيرفر');
       }
     } catch(err) {
       showToast('تعذر استعادة البيانات: ' + err.message, 'error', 8000);
@@ -584,7 +613,7 @@ function renderBackupRestoreSettings(main){
           <h3 style="margin:0; font-size:15.5px;">استعادة نسخة احتياطية للنظام (Restore)</h3>
         </div>
         <p style="font-size:12.5px; color:var(--ink-secondary); line-height:1.6; margin-bottom:16px;">
-          استعادة النظام بالكامل من ملف JSON سابق. يتضمن الفحص الآلي للمخطط وتأكيد كلمة المرور والتقاط نسخة احتياطية تلقائية قبل الاستعادة.
+          استعادة النظام بالكامل من ملف JSON سابق. يتضمن الفحص الآلي لإصدار المخطط وسلامة الجداول، والتأكيد الكتابي، والتقاط نسخة احتياطية تلقائية قبل الاستعادة (مع حفظ حسابات المستخدمين وسجل التدقيق).
         </p>
         <input type="file" id="restoreBackupFileInput" accept=".json,application/json" style="display:none;">
         <button class="btn btn-danger" id="triggerRestoreFileBtn" style="width:100%; justify-content:center;">
@@ -736,8 +765,21 @@ function renderBackupRestoreSettings(main){
         showToast('الملف المختار ليس بصيغة JSON صالحة', 'error');
         return;
       }
-      if(!backupData || backupData.appName !== 'microERP' || !backupData.sheets){
+      if(!backupData || backupData.appName !== 'microERP' || !backupData.sheets || typeof backupData.sheets !== 'object' || Array.isArray(backupData.sheets)){
         showToast('الملف المختار ليس ملف نسخة احتياطية صالح لنظام ميكروERP', 'error');
+        fileInput.value = '';
+        return;
+      }
+      const ver = Number(backupData.schemaVersion);
+      if(!Number.isFinite(ver) || ver < 1 || ver > CURRENT_BACKUP_SCHEMA_VERSION){
+        showToast(`إصدار مخطط النسخة الاحتياطية غير مدعوم (v${backupData.schemaVersion || '?'}) — المدعوم من v1 إلى v${CURRENT_BACKUP_SCHEMA_VERSION}`, 'error', 6000);
+        fileInput.value = '';
+        return;
+      }
+      const invalidSheets = Object.entries(backupData.sheets).filter(([, val]) => !Array.isArray(val));
+      if(invalidSheets.length > 0){
+        showToast('هيكل النسخة غير سليم (جداول ليست مصفوفات): ' + invalidSheets.map(([k]) => k).join(', '), 'error', 6000);
+        fileInput.value = '';
         return;
       }
       openRestoreConfirmationModal(backupData);

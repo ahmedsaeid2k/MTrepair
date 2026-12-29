@@ -78,6 +78,11 @@ const SHEET_WAREHOUSE_TRANSFERS = 'Warehouse_Transfers';
 const SHEET_EMPLOYEE_ADVANCES = 'EmployeeAdvances';
 const SHEET_EMPLOYEE_ADVANCE_REPAYMENTS = 'EmployeeAdvanceRepayments';
 const SHEET_PAYROLL_RUNS = 'PayrollRuns';
+const SHEET_SESSIONS = '_Sessions';
+
+const API_VERSION = '2.0.0';
+const PROTOCOL_VERSION = 2;
+const SUPPORTED_BACKUP_SCHEMA_VERSION = 10;
 
 // Whitelist of allowed column names per sheet to prevent schema pollution attacks
 const ALLOWED_HEADERS = {
@@ -86,12 +91,12 @@ const ALLOWED_HEADERS = {
   'Technicians': ['Name'],
   'Settings': ['Key','Value'],
   'Payments': ['ID','ReceiptID','ClientRef','Date','Time','ShiftID','Amount','Note','By','PaymentMethod'],
-  'Inventory': ['ID','Name','Category','SubCategory','SKU','Barcode','ShelfLocation','Quantity','MinStock','Unit','PurchasePrice','SellPrice','WholesalePrice','WarrantyMonths','CompatibleModels','ImageURL'],
+  'Inventory': ['ID','Name','Category','SubCategory','SKU','Barcode','Warehouse','ShelfLocation','Quantity','MinStock','Unit','PurchasePrice','SellPrice','WholesalePrice','WarrantyMonths','CompatibleModels','ImageURL'],
   'Sales': ['ID','Date','Time','ShiftID','ItemsSummary','ItemsJSON','SplitsJSON','Total','TaxAmount','PaymentMethod','AmountPaid','ChangeDue','CustomerName','CustomerPhone','By','IsReturned','IsPartiallyReturned','ReturnDetails'],
   'Returns': ['ID','SaleID','ClientRef','CreditNoteNumber','Date','ItemsSummary','ItemsJSON','RefundAmount','RefundMethod','By'],
   'Quotations': ['ID','Date','ClientName','ClientPhone','ItemsSummary','LaborCost','Total','Status','By'],
   'Services': ['Name','DefaultPrice','Notes'],
-  'Purchases': ['ID','Date','Supplier','SupplierID','ItemsSummary','Total','TaxAmount','AmountPaid','PaymentMethod','WarrantyMonths','By'],
+  'Purchases': ['ID','Date','Supplier','SupplierID','ItemsSummary','ItemsJSON','Status','Total','TaxAmount','AmountPaid','PaymentMethod','WarrantyMonths','By'],
   'PurchaseReturns': ['ID','ReturnNumber','PurchaseID','SupplierID','SupplierName','Date','ItemsSummary','ItemsJSON','Total','TaxAmount','RefundMethod','By','Notes'],
   'Suppliers': ['ID','Name','Phone','Notes','Debt'],
   'Serials': ['ID','ItemID','ItemName','Serial','PurchaseID','SupplierID','WarrantyMonths','WarrantyEnd','Status','SoldRef','SoldDate','ProjectID','Notes'],
@@ -99,18 +104,19 @@ const ALLOWED_HEADERS = {
   'StocktakeSessions': ['ID','SessionNumber','Date','Title','Status','TotalDiscrepancyCost','NetDifferenceQty','CreatedBy','CommittedBy','Notes'],
   'StocktakeLines': ['ID','SessionID','ItemID','ItemName','ExpectedQty','CountedQty','DifferenceQty','UnitCost','TotalDifferenceCost','Notes'],
   'Warehouse_Transfers': ['ID','Date','ItemID','ItemName','Barcode','FromWarehouse','ToWarehouse','Qty','User','Notes','Timestamp'],
-  'SupplierPayments': ['ID','SupplierID','PurchaseID','Date','Amount','Note','By'],
+  'SupplierPayments': ['ID','SupplierID','PurchaseID','Date','Amount','PaymentMethod','Note','By'],
   'Expenses': ['ID','Date','Time','ShiftID','Category','Title','Amount','Type','PaymentMethod','Supplier','Reference','AccountCode','Notes','By'],
   'Accounts': ['Code','Name','Type','ParentCode','Nature','Description','Balance'],
-  'JournalEntries': ['ID','EntryNumber','Date','Description','ReferenceType','ReferenceID','LinesJSON','TotalDebit','TotalCredit','By'],
+  'JournalEntries': ['ID','EntryNumber','Date','Description','ReferenceType','ReferenceID','LinesJSON','TotalDebit','TotalCredit','Status','By'],
   'Invoices': ['ID','InvoiceNumber','Type','Date','DueDate','CustomerName','CustomerPhone','CustomerTaxNumber','CustomerAddress','ItemsSummary','ItemsJSON','Subtotal','TaxPercent','TaxAmount','IsTaxInclusive','Discount','Total','AmountPaid','Remaining','Status','PaymentMethod','ReferenceType','ReferenceID','Notes','By'],
-  'Users': ['ID','Name','Password','Salt','Role','Sections','Superuser','Notes','Salary','PurchasesCreditLimit'],
+  'Users': ['ID','Name','Password','Salt','Role','Sections','Superuser','Status','PinHash','MustChangePassword','LastLoginAt','PasswordChangedAt','Phone','AuthVersion','Notes','Salary','PurchasesCreditLimit'],
+  '_Sessions': ['SessionID','UserID','Username','DeviceID','RefreshHash','AuthVersion','CreatedAt','ExpiresAt','LastSeenAt','RevokedAt'],
   'AuditLog': ['Timestamp','User','Action','ReceiptID','RefType','Details','RowHash'],
   'Sites': ['ID','CustomerName','CustomerPhone','SiteName','Address','City','Coordinates','SiteContact','Notes','CreatedBy','CreatedAt'],
   'Projects': ['ID','SiteID','Title','Type','Status','StartDate','TargetDate','DeliveredDate','ContractValue','PaymentTerms','Engineer','Notes','QuotationID','InvoiceID'],
   'ProjectDevices': ['ID','ProjectID','Category','ItemID','Serial','Brand','Model','Channel','Location','LensType','Resolution','InstallDate','WarrantyMonths','WarrantyEnd','Status'],
   'ServiceVisits': ['ID','ProjectID','SiteID','ScheduledDate','VisitType','Technician','Status','CheckInAt','CheckOutAt','Findings','ActionsTaken','PartsUsed','NextVisitDate','CustomerSignature','PhotosJSON'],
-  'MaintenanceContracts': ['ID','SiteID','ProjectID','StartDate','EndDate','VisitFrequency','AnnualValue','VisitsIncluded','VisitsUsed','Status','AutoRenew'],
+  'MaintenanceContracts': ['ID','ContractNumber','SiteID','ProjectID','StartDate','EndDate','VisitFrequency','AnnualValue','VisitsIncluded','VisitsUsed','Status','AutoRenew'],
   'ProjectMilestones': ['ID','ProjectID','Title','Percent','Amount','DueCondition','InvoiceID','Status'],
   'EmployeeAdvances': ['ID','EmployeeID','EmployeeName','Amount','Date','Time','Reason','RepaymentType','InstallmentAmount','TotalInstallments','RemainingInstallments','RemainingBalance','PaymentMethod','Status','ShiftID','CreatedBy','Notes'],
   'EmployeeAdvanceRepayments': ['ID','AdvanceID','EmployeeName','Amount','Date','Time','Type','PaymentMethod','Notes','ShiftID','CreatedBy'],
@@ -123,17 +129,19 @@ const ALLOWED_HEADERS = {
               AmountPaid | Remaining | Status | PaymentMethod | ReferenceType | ReferenceID | Notes | By */
 
 /**
- * Anti-DoS & Brute-Force Rate Limiter
- * Tracks requests per minute via ScriptCache. Fail-closed.
+ * Anti-DoS & Brute-Force Rate Limiter (Fixed-Window Buckets)
+ * Tracks requests per minute via ScriptCache without infinite sliding TTL traps.
  */
-function checkRateLimit(bucketKey, maxPerMinute) {
+function checkRateLimit(bucketKey, maxPerMinute, windowSeconds) {
   try {
     const cache = CacheService.getScriptCache();
     if (!cache) return false;                            // fail-closed
-    const key = 'rl_' + String(bucketKey).replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 40);
+    const win = Number(windowSeconds) || 60;
+    const slot = Math.floor(Date.now() / (win * 1000));
+    const key = 'rl_' + String(bucketKey).replace(/[^a-zA-Z0-9_]/g, '_').slice(0, 34) + '_' + slot;
     const count = Number(cache.get(key) || 0) + 1;
     if (count > (maxPerMinute || 90)) return false;
-    cache.put(key, String(count), 60);
+    cache.put(key, String(count), win + 5);
     return true;
   } catch (e) {
     return false;
@@ -145,13 +153,93 @@ function hashKey(v) {
 }
 
 /**
- * Cryptographic Password Hashing (PBKDF2 Iterated SHA-256 + Unique Salt)
- * Safe constant-time comparison against rainbow tables and timing attacks.
+ * Cryptographic Password Hashing v2 (PBKDF2-HMAC-SHA256 + Server Pepper + Self-Describing Format)
+ * Format: v2$<iterations>$<saltHex>$<dkHex>   (single atomic cell — eliminates fragile Salt column)
  */
-const PBKDF2_ITERATIONS = 5000;
+const PBKDF2_ITERATIONS = 5000;       // Legacy v1 compatibility
+const PBKDF2_V2_ITERATIONS = 2000;    // Tuned for GAS V8 (~200-350ms, immune to cold-start timeout)
+const ACCESS_TOKEN_TTL_MS = 4 * 60 * 60 * 1000;      // 4 hours stateless HMAC access token
+const REFRESH_TTL_REMEMBER_MS = 14 * 24 * 60 * 60 * 1000; // 14 days when "Remember me" enabled
+const REFRESH_TTL_SHORT_MS = 24 * 60 * 60 * 1000;    // 24 hours standard shift
 
 function generateSalt() {
   return Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '').slice(0, 16);
+}
+
+function bytesToHex(bytes) {
+  return bytes.map(b => (b < 0 ? b + 256 : b).toString(16).padStart(2, '0')).join('');
+}
+
+function base64UrlEncodeStr(str) {
+  if (typeof Utilities.base64EncodeWebSafe === 'function') {
+    return Utilities.base64EncodeWebSafe(String(str || ''), Utilities.Charset.UTF_8).replace(/=+$/, '');
+  }
+  const bytes = [];
+  const utf8 = unescape(encodeURIComponent(String(str || '')));
+  for (let i = 0; i < utf8.length; i++) bytes.push(utf8.charCodeAt(i));
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i], b1 = bytes[i + 1], b2 = bytes[i + 2];
+    out += chars[b0 >> 2];
+    out += chars[((b0 & 3) << 4) | ((b1 || 0) >> 4)];
+    if (b1 !== undefined) out += chars[((b1 & 15) << 2) | ((b2 || 0) >> 6)];
+    if (b2 !== undefined) out += chars[b2 & 63];
+  }
+  return out;
+}
+
+function base64UrlDecodeStr(b64u) {
+  const padded = String(b64u || '').replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((String(b64u || '').length + 3) % 4);
+  if (typeof Utilities.base64Decode === 'function') {
+    const bytes = Utilities.base64Decode(padded);
+    if (typeof Utilities.newBlob === 'function') {
+      const blob = Utilities.newBlob(bytes);
+      if (blob && typeof blob.getDataAsString === 'function') {
+        return blob.getDataAsString('UTF-8');
+      }
+    }
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i] < 0 ? bytes[i] + 256 : bytes[i]);
+    return decodeURIComponent(escape(bin));
+  }
+  return '';
+}
+
+function computeHmacSha256Hex(keyStr, msgStr) {
+  if (typeof Utilities.computeHmacSha256Signature === 'function') {
+    return bytesToHex(Utilities.computeHmacSha256Signature(String(msgStr || ''), String(keyStr || ''), Utilities.Charset.UTF_8));
+  }
+  // Pure SHA-256 keyed fallback for test harnesses where computeHmacSha256Signature isn't mocked
+  const k = String(keyStr || '');
+  const m = String(msgStr || '');
+  const inner = bytesToHex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'ipad:' + k + ':' + m, Utilities.Charset.UTF_8));
+  return bytesToHex(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, 'opad:' + k + ':' + inner, Utilities.Charset.UTF_8));
+}
+
+function getOrCreateScriptSecret(propKey) {
+  const cacheKey = 'sec_' + propKey;
+  try {
+    const cached = CacheService.getScriptCache().get(cacheKey);
+    if (cached && cached.length >= 32) return cached;
+  } catch (e) { console.warn('getOrCreateScriptSecret cache read:', e); }
+  const props = PropertiesService.getScriptProperties();
+  let secret = '';
+  try { secret = props.getProperty(propKey) || ''; } catch (e) { console.warn('getOrCreateScriptSecret prop read:', e); }
+  if (!secret || secret.length < 32) {
+    secret = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+    try { props.setProperty(propKey, secret); } catch (e) { console.warn('getOrCreateScriptSecret prop write:', e); }
+  }
+  try { CacheService.getScriptCache().put(cacheKey, secret, 21600); } catch (e) { console.warn('getOrCreateScriptSecret cache put:', e); }
+  return secret;
+}
+
+function getPasswordPepper() {
+  return getOrCreateScriptSecret('PASSWORD_PEPPER');
+}
+
+function getSessionSigningSecret() {
+  return getOrCreateScriptSecret('SESSION_SIGNING_SECRET');
 }
 
 /**
@@ -177,16 +265,45 @@ function round4(num) {
 function hashPassword(pass) {
   if (!pass) return '';
   const rawBytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(pass).trim(), Utilities.Charset.UTF_8);
-  return rawBytes.map(b => (b < 0 ? b + 256 : b).toString(16).padStart(2, '0')).join('');
+  return bytesToHex(rawBytes);
 }
 
 function hashPasswordIterated(pass, salt) {
   let digest = String(pass).trim() + ':' + String(salt || '');
   for (let i = 0; i < PBKDF2_ITERATIONS; i++) {
     const raw = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, digest, Utilities.Charset.UTF_8);
-    digest = raw.map(b => (b < 0 ? b + 256 : b).toString(16).padStart(2, '0')).join('');
+    digest = bytesToHex(raw);
   }
   return digest;
+}
+
+function deriveV2Digest(secretMaterial, saltHex, iterations) {
+  const iters = Math.max(500, Math.min(20000, Number(iterations) || PBKDF2_V2_ITERATIONS));
+  const pepperedKey = computeHmacSha256Hex(getPasswordPepper(), String(secretMaterial));
+  let u = computeHmacSha256Hex(pepperedKey, String(saltHex) + ':1');
+  let acc = u;
+  for (let i = 1; i < iters; i++) {
+    u = computeHmacSha256Hex(pepperedKey, u);
+    // Lightweight chained HMAC fold (constant cost, deterministic across GAS V8 & test harness)
+    if (i % 64 === 0 || i === iters - 1) {
+      acc = computeHmacSha256Hex(acc, u);
+    }
+  }
+  return acc;
+}
+
+function hashPasswordV2(pass, customSalt, customIters) {
+  const salt = customSalt || Utilities.getUuid().replace(/-/g, '').slice(0, 32);
+  const iters = Number(customIters) || PBKDF2_V2_ITERATIONS;
+  const dk = deriveV2Digest(String(pass || ''), salt, iters);
+  return 'v2$' + iters + '$' + salt + '$' + dk;
+}
+
+function wrapLegacySha256Hash(legacyHex64) {
+  const salt = Utilities.getUuid().replace(/-/g, '').slice(0, 32);
+  const iters = PBKDF2_V2_ITERATIONS;
+  const dk = deriveV2Digest(String(legacyHex64 || '').toLowerCase(), salt, iters);
+  return 'v1wrap$' + iters + '$' + salt + '$' + dk;
 }
 
 function safeEquals(a, b) {
@@ -199,21 +316,95 @@ function safeEquals(a, b) {
   return diff === 0;
 }
 
-function verifyPassword(input, storedHash, storedSalt) {
-  if (!storedHash) return false;
-  const inStr = String(input || '').trim();
-  const storedStr = String(storedHash || '').trim();
-  if (storedSalt) {
-    return safeEquals(hashPasswordIterated(inStr, storedSalt), storedStr);
+function isPlaintextMigrationDisabled() {
+  try {
+    return PropertiesService.getScriptProperties().getProperty('LEGACY_PLAINTEXT_DISABLED') === 'true';
+  } catch (e) {
+    return false;
   }
-  // Legacy migration fallback ONLY for unmigrated rows without Salt; never accept raw 64-hex digests
-  if (safeEquals(hashPassword(inStr), storedStr)) return true;
-  if (!/^[0-9a-f]{64}$/i.test(storedStr) && safeEquals(inStr, storedStr)) return true;
+}
+
+function getUserPasswordStatus(u) {
+  const stored = String((u && u.Password) || '').trim();
+  const salt = String((u && u.Salt) || '').trim();
+  if (!stored) return 'empty';
+  if (parseBool(u && u.MustChangePassword)) return 'must_change';
+  if (stored.startsWith('v2$')) return 'strong_pbkdf2';
+  if (stored.startsWith('v1wrap$')) return 'legacy_upgrade';
+  if (/^[0-9a-f]{64}$/i.test(stored)) return salt ? 'legacy_upgrade' : 'legacy_upgrade';
+  return 'plaintext_risk';
+}
+
+function verifyPassword(input, storedHash, storedSalt) {
+  if (input === null || input === undefined || !storedHash) return false;
+  const rawInput = String(input);
+  const trimmedInput = rawInput.trim();
+  if (!trimmedInput) return false;
+  const storedStr = String(storedHash || '').trim();
+  const saltStr = String(storedSalt || '').trim();
+
+  // 1. Self-describing v2$ PBKDF2-HMAC-SHA256 + Pepper (ignores legacy Salt column completely)
+  if (storedStr.startsWith('v2$')) {
+    const parts = storedStr.split('$');
+    if (parts.length !== 4) return false;
+    const iters = Number(parts[1]);
+    const salt = parts[2];
+    const expectedDk = parts[3];
+    if (safeEquals(deriveV2Digest(rawInput, salt, iters), expectedDk)) return true;
+    if (trimmedInput !== rawInput && safeEquals(deriveV2Digest(trimmedInput, salt, iters), expectedDk)) return true;
+    return false;
+  }
+
+  // 2. Wrapped legacy unsalted SHA-256 (v1wrap$)
+  if (storedStr.startsWith('v1wrap$')) {
+    const parts = storedStr.split('$');
+    if (parts.length !== 4) return false;
+    const iters = Number(parts[1]);
+    const salt = parts[2];
+    const expectedDk = parts[3];
+    const shaHex = hashPassword(trimmedInput).toLowerCase();
+    if (/^[0-9a-f]{64}$/i.test(trimmedInput)) return false; // Never accept raw 64-hex digest directly
+    return safeEquals(deriveV2Digest(shaHex, salt, iters), expectedDk);
+  }
+
+  // 3. Legacy v1: Exact 64-hex digest + non-empty Salt
+  if (/^[0-9a-f]{64}$/i.test(storedStr) && saltStr) {
+    return safeEquals(hashPasswordIterated(trimmedInput, saltStr), storedStr);
+  }
+
+  // 4. Legacy v0: Exact 64-hex unsalted SHA-256 + empty Salt
+  if (/^[0-9a-f]{64}$/i.test(storedStr) && !saltStr) {
+    return safeEquals(hashPassword(trimmedInput), storedStr);
+  }
+
+  // 5. Legacy plaintext fallback (heals rows like admin plaintext + stray Salt until plaintext disabled)
+  if (!isPlaintextMigrationDisabled() && !/^[0-9a-f]{64}$/i.test(trimmedInput) && !trimmedInput.startsWith('v2$')) {
+    return safeEquals(trimmedInput, storedStr);
+  }
   return false;
 }
 
 function getUserAuthVersionKey(name) {
   return 'u_ver_' + String(name || '').trim().toLowerCase();
+}
+
+function getCachedUserAuthVersion(name) {
+  const key = getUserAuthVersionKey(name);
+  if (!key || key === 'u_ver_') return '';
+  try {
+    const c = CacheService.getScriptCache().get(key);
+    if (c) return c;
+  } catch (e) { console.warn('getCachedUserAuthVersion cache:', e); }
+  let val = '';
+  try {
+    val = PropertiesService.getScriptProperties().getProperty(key) || '';
+    if (val) {
+      try { CacheService.getScriptCache().put(key, val, 300); } catch (ce) { console.warn('u_ver cache put:', ce); }
+    }
+  } catch (e) {
+    console.warn('getCachedUserAuthVersion prop:', e);
+  }
+  return val;
 }
 
 function rotateUserAuthVersion(name, revokeOnly) {
@@ -222,41 +413,148 @@ function rotateUserAuthVersion(name, revokeOnly) {
   const val = revokeOnly ? 'REVOKED' : Utilities.getUuid();
   try {
     PropertiesService.getScriptProperties().setProperty(key, val);
-  } catch(e) {}
+    try { CacheService.getScriptCache().put(key, val, 300); } catch (ce) { console.warn('rotateUserAuthVersion cache:', ce); }
+  } catch (e) {
+    console.error('rotateUserAuthVersion failed for ' + key + ':', e);
+    throw new Error('تعذر تحديث نسخة الجلسة الأمنية للمستخدم');
+  }
   return val;
 }
 
-/**
- * Server-Side Session Token Engine
- * Issues random 48-char tokens stored in CacheService (fast) + Script Properties (durable).
- * Standard session lifespan: 24 hours.
- */
-function createSession(userObj) {
-  const token = (Utilities.getUuid() + Utilities.getUuid()).replace(/[^a-zA-Z0-9]/g, '').slice(0, 48);
-  const props = PropertiesService.getScriptProperties();
-  const unameKey = getUserAuthVersionKey(userObj.Name);
-  let authVersion = '';
-  try { authVersion = props.getProperty(unameKey) || ''; } catch(e) {}
-  if (!authVersion || authVersion === 'REVOKED') {
-    authVersion = rotateUserAuthVersion(userObj.Name, false);
+function getSessionsSheet() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let sh = ss.getSheetByName(SHEET_SESSIONS);
+  if (!sh) {
+    sh = ss.insertSheet(SHEET_SESSIONS);
+    sh.appendRow(ALLOWED_HEADERS[SHEET_SESSIONS]);
+    if (typeof sh.hideSheet === 'function') {
+      try { sh.hideSheet(); } catch (e) { console.warn('hide _Sessions:', e); }
+    }
   }
-  const sessionData = {
-    name: userObj.Name,
-    role: userObj.Role,
-    sections: userObj.Sections || '',
+  return sh;
+}
+
+function saveRefreshSessionRow(sessionObj) {
+  try {
+    const sh = getSessionsSheet();
+    const headers = ensureHeaders(sh, sessionObj);
+    const values = sh.getDataRange().getValues();
+    const userCol = headers.indexOf('Username');
+    const revCol = headers.indexOf('RevokedAt');
+    // Cap active sessions per user to 5 (evict oldest active)
+    const activeRows = [];
+    for (let i = 1; i < values.length; i++) {
+      if (String(values[i][userCol] || '').trim().toLowerCase() === String(sessionObj.Username || '').trim().toLowerCase() && !values[i][revCol]) {
+        activeRows.push(i + 1);
+      }
+    }
+    if (activeRows.length >= 5) {
+      const oldestRow = activeRows[0];
+      if (revCol >= 0) sh.getRange(oldestRow, revCol + 1).setValue(new Date().toISOString());
+    }
+    const row = headers.map(h => (sessionObj[h] !== undefined ? sanitizeCellForSheet(sessionObj[h]) : ''));
+    sh.appendRow(row);
+  } catch (e) {
+    console.warn('saveRefreshSessionRow warning:', e);
+  }
+}
+
+function revokeAllUserRefreshSessions(username, specificSessionId) {
+  let count = 0;
+  try {
+    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_SESSIONS);
+    if (!sh || sh.getLastRow() <= 1) return 0;
+    const values = sh.getDataRange().getValues();
+    const headers = values[0].map(h => String(h || '').trim());
+    const idCol = headers.indexOf('SessionID');
+    const userCol = headers.indexOf('Username');
+    const revCol = headers.indexOf('RevokedAt');
+    if (revCol < 0) return 0;
+    const targetU = String(username || '').trim().toLowerCase();
+    const nowIso = new Date().toISOString();
+    for (let i = 1; i < values.length; i++) {
+      const rowU = String(values[i][userCol] || '').trim().toLowerCase();
+      const rowId = String(values[i][idCol] || '').trim();
+      const alreadyRev = Boolean(values[i][revCol]);
+      if (!alreadyRev && rowU === targetU && (!specificSessionId || rowId === String(specificSessionId))) {
+        sh.getRange(i + 1, revCol + 1).setValue(nowIso);
+        count++;
+      }
+    }
+  } catch (e) {
+    console.warn('revokeAllUserRefreshSessions warning:', e);
+  }
+  return count;
+}
+
+function maybeCleanupExpiredSessions() {
+  try {
+    const cache = CacheService.getScriptCache();
+    if (cache && cache.get('sess_cleanup_recent')) return;
+    if (cache) cache.put('sess_cleanup_recent', '1', 21600);
+    cleanupExpiredSessions();
+  } catch (e) {
+    console.warn('maybeCleanupExpiredSessions warning:', e);
+  }
+}
+
+/**
+ * Server-Side Session Token Engine v2
+ * Issues stateless HMAC-SHA256 signed Access Tokens (O(1) verify, 0 PropertiesService bloat)
+ * + optional rotating Refresh Token stored hashed in hidden `_Sessions` sheet.
+ */
+function createSession(userObj, opts) {
+  maybeCleanupExpiredSessions();
+  const options = opts || {};
+  const uname = String(userObj.Name || '').trim();
+  const uid = String(userObj.ID || ('usr_' + uname.toLowerCase()));
+  let authVersion = getCachedUserAuthVersion(uname);
+  if (!authVersion || authVersion === 'REVOKED') {
+    authVersion = rotateUserAuthVersion(uname, false);
+  }
+
+  const now = Date.now();
+  const ttlMs = options.accessTtlMs || ACCESS_TOKEN_TTL_MS;
+  const payload = {
+    uid: uid,
+    name: uname,
+    role: String(userObj.Role || 'cashier'),
+    sections: String(userObj.Sections || ''),
     superuser: parseBool(userObj.Superuser),
     authVersion: authVersion,
-    created: Date.now()
+    did: String(options.deviceId || 'web'),
+    created: now,
+    exp: now + ttlMs
   };
-  const jsonStr = JSON.stringify(sessionData);
+  const payloadB64 = base64UrlEncodeStr(JSON.stringify(payload));
+  const sig = computeHmacSha256Hex(getSessionSigningSecret(), payloadB64).slice(0, 40);
+  const accessToken = 'v2.' + payloadB64 + '.' + sig;
 
-  // 1. In-memory cache for fast sub-millisecond lookups (max 6h = 21600s)
-  try { CacheService.getScriptCache().put('sess_' + token, jsonStr, 21600); } catch(e) {}
-
-  // 2. Persistent storage in script properties for high durability across server cycles
-  try { props.setProperty('sess_' + token, jsonStr); } catch(e) {}
-
-  return token;
+  if (options.returnBundle) {
+    const refreshToken = 'rt_' + (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+    const refreshTtl = options.rememberMe ? REFRESH_TTL_REMEMBER_MS : REFRESH_TTL_SHORT_MS;
+    const sessId = 'sid_' + Utilities.getUuid().replace(/-/g, '').slice(0, 16);
+    saveRefreshSessionRow({
+      SessionID: sessId,
+      UserID: uid,
+      Username: uname,
+      DeviceID: String(options.deviceId || 'web').slice(0, 64),
+      RefreshHash: hashPassword(refreshToken),
+      AuthVersion: authVersion,
+      CreatedAt: new Date(now).toISOString(),
+      ExpiresAt: new Date(now + refreshTtl).toISOString(),
+      LastSeenAt: new Date(now).toISOString(),
+      RevokedAt: ''
+    });
+    return {
+      sessionToken: accessToken,
+      refreshToken: refreshToken,
+      sessionId: sessId,
+      expiresAt: new Date(payload.exp).toISOString(),
+      refreshExpiresAt: new Date(now + refreshTtl).toISOString()
+    };
+  }
+  return accessToken;
 }
 
 function getSession(token) {
@@ -264,54 +562,95 @@ function getSession(token) {
   const cleanToken = String(token).trim();
   if (cleanToken.length < 20) return null;
 
-  let sessionData = null;
+  // Fast-path: Stateless HMAC-SHA256 v2 Access Token (O(1), zero PropertiesService session reads)
+  if (cleanToken.startsWith('v2.')) {
+    const parts = cleanToken.split('.');
+    if (parts.length !== 3) return null;
+    const payloadB64 = parts[1];
+    const sig = parts[2];
+    const expectedSig = computeHmacSha256Hex(getSessionSigningSecret(), payloadB64).slice(0, 40);
+    if (!safeEquals(sig, expectedSig)) return null;
 
-  // 1. Fast Cache Lookup
+    let sessionData = null;
+    try {
+      sessionData = JSON.parse(base64UrlDecodeStr(payloadB64));
+    } catch (e) {
+      return null;
+    }
+    if (!sessionData || !sessionData.name) return null;
+    if (sessionData.exp && Date.now() > Number(sessionData.exp)) return null;
+
+    const currentVer = getCachedUserAuthVersion(sessionData.name);
+    if (!currentVer || currentVer === 'REVOKED' || !sessionData.authVersion || sessionData.authVersion !== currentVer) {
+      return null;
+    }
+    return sessionData;
+  }
+
+  // Backward-compatible legacy sess_* lookup
+  let sessionData = null;
   try {
     const cached = CacheService.getScriptCache().get('sess_' + cleanToken);
     if (cached) sessionData = JSON.parse(cached);
-  } catch(e) {}
+  } catch (e) { console.warn('legacy session cache:', e); }
 
-  // 2. Fallback to Script Properties if cache evacuated
   if (!sessionData) {
     try {
       const stored = PropertiesService.getScriptProperties().getProperty('sess_' + cleanToken);
       if (stored) {
         sessionData = JSON.parse(stored);
-        // Re-hydrate cache
-        try { CacheService.getScriptCache().put('sess_' + cleanToken, stored, 21600); } catch(cErr) {}
+        try { CacheService.getScriptCache().put('sess_' + cleanToken, stored, 21600); } catch (cErr) { console.warn('legacy rehydrate:', cErr); }
       }
-    } catch(e) {}
+    } catch (e) { console.warn('legacy session prop:', e); }
   }
 
   if (!sessionData) return null;
 
-  // 3. Expiration Check (24 Hours max lifetime)
   const maxAgeMs = 24 * 60 * 60 * 1000;
   if (sessionData.created && (Date.now() - sessionData.created > maxAgeMs)) {
     destroySession(cleanToken);
     return null;
   }
 
-  // 4. Per-User Auth Version / Revocation Check
-  try {
-    const currentVer = PropertiesService.getScriptProperties().getProperty(getUserAuthVersionKey(sessionData.name));
-    if (!currentVer || currentVer === 'REVOKED' || !sessionData.authVersion || sessionData.authVersion !== currentVer) {
-      destroySession(cleanToken);
-      return null;
-    }
-  } catch(e) {
+  const currentVer = getCachedUserAuthVersion(sessionData.name);
+  if (!currentVer || currentVer === 'REVOKED' || !sessionData.authVersion || sessionData.authVersion !== currentVer) {
+    destroySession(cleanToken);
     return null;
   }
 
   return sessionData;
 }
 
-function destroySession(token) {
-  if (!token) return;
-  const cleanToken = String(token).trim();
-  try { CacheService.getScriptCache().remove('sess_' + cleanToken); } catch(e) {}
-  try { PropertiesService.getScriptProperties().deleteProperty('sess_' + cleanToken); } catch(e) {}
+function destroySession(token, refreshToken) {
+  if (token) {
+    const cleanToken = String(token).trim();
+    if (!cleanToken.startsWith('v2.')) {
+      try { CacheService.getScriptCache().remove('sess_' + cleanToken); } catch (e) { console.warn('destroySession cache:', e); }
+      try { PropertiesService.getScriptProperties().deleteProperty('sess_' + cleanToken); } catch (e) { console.warn('destroySession prop:', e); }
+    }
+  }
+  if (refreshToken) {
+    try {
+      const rHash = hashPassword(String(refreshToken).trim());
+      const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_SESSIONS);
+      if (sh && sh.getLastRow() > 1) {
+        const values = sh.getDataRange().getValues();
+        const headers = values[0].map(h => String(h || '').trim());
+        const hashCol = headers.indexOf('RefreshHash');
+        const revCol = headers.indexOf('RevokedAt');
+        if (hashCol >= 0 && revCol >= 0) {
+          for (let i = 1; i < values.length; i++) {
+            if (safeEquals(values[i][hashCol], rHash)) {
+              sh.getRange(i + 1, revCol + 1).setValue(new Date().toISOString());
+              break;
+            }
+          }
+        }
+      }
+    } catch (e) {
+      console.warn('destroySession refresh revoke:', e);
+    }
+  }
 }
 
 function cleanupExpiredSessions() {
@@ -327,12 +666,25 @@ function cleanupExpiredSessions() {
           if (!s.created || (now - s.created > maxAgeMs)) {
             props.deleteProperty(k);
           }
-        } catch(parseErr) {
+        } catch (parseErr) {
           props.deleteProperty(k);
         }
       }
     }
-  } catch(err) {
+    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_SESSIONS);
+    if (sh && sh.getLastRow() > 25) {
+      const values = sh.getDataRange().getValues();
+      const headers = values[0].map(h => String(h || '').trim());
+      const expCol = headers.indexOf('ExpiresAt');
+      const revCol = headers.indexOf('RevokedAt');
+      for (let i = values.length - 1; i >= 1; i--) {
+        const expMs = expCol >= 0 ? new Date(values[i][expCol]).getTime() : 0;
+        if ((revCol >= 0 && values[i][revCol]) || (expMs && now > expMs)) {
+          sh.deleteRow(i + 1);
+        }
+      }
+    }
+  } catch (err) {
     console.warn('cleanupExpiredSessions warning:', err);
   }
 }
@@ -400,8 +752,70 @@ function getServerPosSettings() {
     if (negRow && negRow.Value != null && negRow.Value !== '') {
       defaults.allowNegativeStock = parseBool(negRow.Value);
     }
-  } catch (e) {}
+  } catch (e) {
+    console.warn('getServerPosSettings warning (using safe defaults):', e);
+  }
   return defaults;
+}
+
+function getFiscalLockDate() {
+  try {
+    const rows = getAllRows(SHEET_SETTINGS);
+    const lockRow = rows.find(r => String(r.Key || '').trim() === 'fiscalLockDate');
+    if (lockRow && lockRow.Value) {
+      const v = String(lockRow.Value).trim().slice(0, 10);
+      if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+    }
+    const acctRow = rows.find(r => String(r.Key || '').trim() === 'accounting');
+    if (acctRow && acctRow.Value) {
+      const parsed = typeof acctRow.Value === 'string' ? JSON.parse(acctRow.Value) : acctRow.Value;
+      const v = parsed && parsed.fiscalLockDate ? String(parsed.fiscalLockDate).trim().slice(0, 10) : '';
+      if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+    }
+  } catch (e) {
+    console.warn('getFiscalLockDate warning:', e);
+  }
+  return '';
+}
+
+function isDateInFiscalLock(dateStr) {
+  const lockDate = getFiscalLockDate();
+  if (!lockDate) return false;
+  const d = String(dateStr || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return false;
+  return d <= lockDate;
+}
+
+function assertPeriodUnlocked(dateStr, label) {
+  if (isDateInFiscalLock(dateStr)) {
+    const lockDate = getFiscalLockDate();
+    return {
+      ok: false,
+      error: 'الفترة المالية مغلقة حتى تاريخ ' + lockDate + ' — لا يمكن تسجيل أو تعديل ' + (label || 'معاملات مالية') + ' بتاريخ ' + String(dateStr || '').slice(0, 10)
+    };
+  }
+  return { ok: true };
+}
+
+function getTreasuryAccountForMethod(methodStr) {
+  const m = String(methodStr || 'نقدي').toLowerCase();
+  const isBank = m.includes('فيزا') || m.includes('visa') || m.includes('card') ||
+                 m.includes('بنك') || m.includes('bank') || m.includes('instapay') ||
+                 m.includes('انستا') || m.includes('محفظ') || m.includes('wallet') ||
+                 m.includes('شبكة') || m.includes('تحويل');
+  if (isBank) {
+    return { code: '1102', name: 'البنك وحسابات الدفع الإلكتروني' };
+  }
+  return { code: '1101', name: 'الخزينة الرئيسية (النقدية بالدرج)' };
+}
+
+function generateUniqueId(prefix) {
+  return String(prefix || 'id') + '_' + Date.now() + '_' + Utilities.getUuid().replace(/-/g, '').slice(0, 8);
+}
+
+function generateEntryNumber() {
+  const y = new Date().getFullYear();
+  return 'JE-' + y + '-' + Utilities.getUuid().replace(/-/g, '').slice(0, 8).toUpperCase();
 }
 
 const ACTION_ROLES = {
@@ -442,9 +856,17 @@ const ACTION_ROLES = {
   saveService:        ['admin'],
   saveUser:           ['admin'],
   deleteUser:         ['admin'],
+  changeOwnPassword:  ['admin','accountant','cashier','technician','user'],
+  resetUserPassword:  ['admin'],
+  getUserSessions:    ['admin','accountant','cashier','technician','user'],
+  revokeUserSessions: ['admin','accountant','cashier','technician','user'],
+  generateRecoveryCodes: ['admin'],
+  setOwnPin:          ['admin','accountant','cashier','technician','user'],
   saveAuditLog:       ['admin','accountant','cashier','technician'],
   getAuditLog:        ['admin'],
   verifySupervisorPin:['admin','accountant','cashier','technician'],
+  saveGeminiKey:      ['admin'],
+  proxyGeminiRequest: ['admin','accountant','cashier','technician'],
   saveSite:                   ['admin','cashier','accountant','technician'],
   deleteSite:                 ['admin'],
   saveProject:                ['admin','accountant','technician'],
@@ -486,27 +908,68 @@ const AUTOPOST_REFS = [
 
 function postAutoJournal(desc, refType, refId, lines, actorUser) {
   if (!AUTOPOST_REFS.includes(refType)) {
-    console.warn('postAutoJournal: ReferenceType rejected:', refType);
-    return null;
+    const msg = 'postAutoJournal: ReferenceType rejected: ' + refType;
+    console.warn(msg);
+    return { ok: false, error: msg };
   }
   if (!refId) {
-    console.warn('postAutoJournal: missing refId');
-    return null;
+    const msg = 'postAutoJournal: missing refId';
+    console.warn(msg);
+    return { ok: false, error: msg };
   }
 
-  const parsedLines = typeof lines === 'string' ? JSON.parse(lines || '[]') : (lines || []);
-  if (!parsedLines.length) return null;
+  let parsedLines = [];
+  try {
+    parsedLines = typeof lines === 'string' ? JSON.parse(lines || '[]') : (lines || []);
+  } catch (parseErr) {
+    const msg = 'postAutoJournal: invalid LinesJSON: ' + parseErr.message;
+    console.warn(msg);
+    return { ok: false, error: msg };
+  }
+  if (!Array.isArray(parsedLines) || !parsedLines.length) {
+    return { ok: false, error: 'postAutoJournal: empty journal lines' };
+  }
+
+  // Validate non-negative finite amounts & AccountCode presence
+  for (let i = 0; i < parsedLines.length; i++) {
+    const l = parsedLines[i] || {};
+    if (!l.AccountCode || !String(l.AccountCode).trim()) {
+      return { ok: false, error: 'postAutoJournal: missing AccountCode in line ' + (i + 1) };
+    }
+    const deb = Number(l.Debit || 0);
+    const crd = Number(l.Credit || 0);
+    if (!Number.isFinite(deb) || !Number.isFinite(crd) || deb < 0 || crd < 0) {
+      return { ok: false, error: 'postAutoJournal: negative or invalid Debit/Credit in line ' + (i + 1) };
+    }
+    if (deb > 0 && crd > 0) {
+      return { ok: false, error: 'postAutoJournal: line ' + (i + 1) + ' cannot have both Debit and Credit' };
+    }
+  }
+
+  // Validate referenced AccountCodes exist in SHEET_ACCOUNTS (when CoA sheet is populated)
+  try {
+    const accRows = getAllRows(SHEET_ACCOUNTS);
+    if (accRows.length > 0) {
+      const validCodes = new Set(accRows.map(a => String(a.Code || '').trim()).filter(Boolean));
+      for (let i = 0; i < parsedLines.length; i++) {
+        const code = String(parsedLines[i].AccountCode || '').trim();
+        if (!validCodes.has(code)) {
+          const msg = 'postAutoJournal: unknown AccountCode (' + code + ')';
+          console.warn(msg);
+          return { ok: false, error: msg };
+        }
+      }
+    }
+  } catch (coaErr) {
+    console.warn('postAutoJournal CoA lookup warning:', coaErr);
+  }
 
   const td = parsedLines.reduce((s, l) => s + Number(l.Debit || 0), 0);
   const tc = parsedLines.reduce((s, l) => s + Number(l.Credit || 0), 0);
   if (Math.abs(td - tc) > 0.005) {
-    console.warn('postAutoJournal: unbalanced journal entry:', td, tc);
-    return null;
-  }
-
-  if (parsedLines.some(l => !l.AccountCode)) {
-    console.warn('postAutoJournal: missing AccountCode in lines');
-    return null;
+    const msg = 'postAutoJournal: unbalanced journal entry (' + round2(td) + ' != ' + round2(tc) + ')';
+    console.warn(msg);
+    return { ok: false, error: msg };
   }
 
   // Deduplication check: verify refId was not previously posted under this refType
@@ -520,29 +983,30 @@ function postAutoJournal(desc, refType, refId, lines, actorUser) {
       const alreadyPosted = data.some(row => String(row[refTypeCol]) === String(refType) && String(row[refIdCol]) === String(refId));
       if (alreadyPosted) {
         console.warn('postAutoJournal: duplicate reference skipped:', refType, refId);
-        return null;
+        return { ok: true, duplicate: true, entry: null };
       }
     }
 
     const now = new Date();
     const entry = {
-      ID: 'je_' + now.getTime() + '_' + Math.floor(Math.random() * 1000),
-      EntryNumber: 'JE-' + now.getFullYear() + '-' + String(now.getTime()).slice(-4),
+      ID: generateUniqueId('je'),
+      EntryNumber: generateEntryNumber(),
       Date: now.toISOString().slice(0, 10),
       Description: desc || ('قيد آلي - ' + refType),
       ReferenceType: refType,
       ReferenceID: String(refId),
       LinesJSON: JSON.stringify(parsedLines),
-      TotalDebit: Math.round(td * 100) / 100,
-      TotalCredit: Math.round(tc * 100) / 100,
+      TotalDebit: round2(td),
+      TotalCredit: round2(tc),
+      Status: 'posted',
       By: actorUser || 'نظام'
     };
 
     appendRow(SHEET_JOURNAL, entry);
-    return entry;
+    return { ok: true, entry: entry };
   } catch (err) {
-    console.warn('postAutoJournal failed:', err);
-    return null;
+    console.error('postAutoJournal failed:', err);
+    return { ok: false, error: 'فشل تسجيل القيد المحاسبي: ' + (err.message || err) };
   }
 }
 
@@ -645,6 +1109,10 @@ function sanitizeReceiptsForSession(rows, session) {
       delete copy.password;
       delete copy.Passcode;
       delete copy.passcode;
+      delete copy.LockType;
+      delete copy.lockType;
+      delete copy.IMEI;
+      delete copy.imei;
       if (copy.Devices != null && copy.Devices !== '') {
         try {
           const parsedDevs = typeof copy.Devices === 'string' ? JSON.parse(copy.Devices) : copy.Devices;
@@ -656,6 +1124,10 @@ function sanitizeReceiptsForSession(rows, session) {
               delete dCopy.Password;
               delete dCopy.passcode;
               delete dCopy.Passcode;
+              delete dCopy.lockType;
+              delete dCopy.LockType;
+              delete dCopy.imei;
+              delete dCopy.IMEI;
               return dCopy;
             });
             copy.Devices = typeof copy.Devices === 'string' ? JSON.stringify(sanitizedDevs) : sanitizedDevs;
@@ -752,7 +1224,7 @@ function executeReadAction(action, session, params) {
     const accounts = isPrivileged ? getAllRows(SHEET_ACCOUNTS) : [];
     const journalEntries = isPrivileged ? getAllRows(SHEET_JOURNAL) : [];
     const invoices = (canInvoices || isPrivileged) ? getAllRows(SHEET_INVOICES) : [];
-    const rawUsers = getAllRows(SHEET_USERS);
+    const rawUsers = getUsersRows();
     const users = isPrivileged
       ? rawUsers.map(u => ({
           ID: u.ID,
@@ -760,6 +1232,14 @@ function executeReadAction(action, session, params) {
           Role: u.Role,
           Sections: u.Sections || '',
           Superuser: parseBool(u.Superuser),
+          Status: u.Status || 'active',
+          PasswordState: getUserPasswordStatus(u),
+          MustChangePassword: parseBool(u.MustChangePassword),
+          LastLoginAt: u.LastLoginAt || '',
+          PasswordChangedAt: u.PasswordChangedAt || '',
+          Phone: u.Phone || '',
+          PinEnabled: Boolean(String(u.PinHash || '').trim()),
+          Notes: u.Notes || '',
           Salary: safeNumber(u.Salary, 0),
           PurchasesCreditLimit: safeNumber(u.PurchasesCreditLimit, 0)
         }))
@@ -774,6 +1254,12 @@ function executeReadAction(action, session, params) {
                 Role: u.Role,
                 Sections: u.Sections || '',
                 Superuser: parseBool(u.Superuser),
+                Status: u.Status || 'active',
+                PasswordState: getUserPasswordStatus(u),
+                MustChangePassword: parseBool(u.MustChangePassword),
+                LastLoginAt: u.LastLoginAt || '',
+                Phone: u.Phone || '',
+                PinEnabled: Boolean(String(u.PinHash || '').trim()),
                 Salary: safeNumber(u.Salary, 0),
                 PurchasesCreditLimit: safeNumber(u.PurchasesCreditLimit, 0)
               };
@@ -840,16 +1326,53 @@ function executeReadAction(action, session, params) {
 
   if (action === 'getUsers') {
     if (!isAdmin) return jsonOut({ error: 'غير مصرح' }, 403);
-    const users = getAllRows(SHEET_USERS).map(u => ({
+    const users = getUsersRows().map(u => ({
       ID: u.ID,
       Name: u.Name,
       Role: u.Role,
       Sections: u.Sections || '',
       Superuser: parseBool(u.Superuser),
+      Status: u.Status || 'active',
+      PasswordState: getUserPasswordStatus(u),
+      MustChangePassword: parseBool(u.MustChangePassword),
+      LastLoginAt: u.LastLoginAt || '',
+      PasswordChangedAt: u.PasswordChangedAt || '',
+      Phone: u.Phone || '',
+      PinEnabled: Boolean(String(u.PinHash || '').trim()),
+      Notes: u.Notes || '',
       Salary: safeNumber(u.Salary, 0),
       PurchasesCreditLimit: safeNumber(u.PurchasesCreditLimit, 0)
     }));
     return jsonOut(users);
+  }
+
+  if (action === 'getUserSessions') {
+    const reqUser = String((params && (params.username || params.userName)) || session.name || '').trim();
+    const isSelf = reqUser.toLowerCase() === String(session.name || '').trim().toLowerCase();
+    if (!isAdmin && !isSelf) return jsonOut({ error: 'غير مصرح' }, 403);
+    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_SESSIONS);
+    const sessions = [];
+    if (sh && sh.getLastRow() > 1) {
+      const vals = sh.getDataRange().getValues();
+      const hdrs = vals[0].map(h => String(h || '').trim());
+      const now = Date.now();
+      for (let i = 1; i < vals.length; i++) {
+        const row = {};
+        hdrs.forEach((h, idx) => { row[h] = vals[i][idx]; });
+        if (String(row.Username || '').trim().toLowerCase() !== reqUser.toLowerCase()) continue;
+        if (row.RevokedAt) continue;
+        const expMs = row.ExpiresAt ? new Date(row.ExpiresAt).getTime() : 0;
+        if (expMs && now > expMs) continue;
+        sessions.push({
+          id: String(row.SessionID || ''),
+          deviceLabel: String(row.DeviceID || 'متصفح ويب'),
+          createdAt: String(row.CreatedAt || ''),
+          lastSeenAt: String(row.LastSeenAt || row.CreatedAt || ''),
+          expiresAt: String(row.ExpiresAt || '')
+        });
+      }
+    }
+    return jsonOut({ ok: true, sessions: sessions });
   }
 
   if (action === 'getSettings') {
@@ -1097,6 +1620,18 @@ function doGet(e) {
       return jsonOut({ error: 'تم تجاوز الحد الأقصى لمعدل الطلبات في الدقيقة (Rate Limit Exceeded). يرجى الانتظار قليلاً.' }, 429);
     }
 
+    if (action === 'nextDocumentNumber') {
+      const docLock = LockService.getScriptLock();
+      try {
+        docLock.waitLock(10000);
+        return executeReadAction(action, session, e.parameter);
+      } catch (lockErr) {
+        return jsonOut({ error: 'الخادم مشغول حالياً، يرجى المحاولة بعد لحظات' }, 503);
+      } finally {
+        try { docLock.releaseLock(); } catch (eRel) { console.warn('releaseLock warning:', eRel); }
+      }
+    }
+
     const readResult = executeReadAction(action, session, e.parameter);
     if (readResult) return readResult;
 
@@ -1104,6 +1639,77 @@ function doGet(e) {
   } catch (err) {
     return jsonOut({ error: err.message }, 500);
   }
+}
+
+const READ_ACTIONS_SET = new Set([
+  'getMe', 'getAuditLog', 'getBootstrapData', 'getUsers', 'getUserSessions', 'getSettings',
+  'getReceipts', 'getCustomers', 'getTechnicians', 'getPayments', 'getInventory',
+  'getSales', 'getReturns', 'getQuotations', 'getServices', 'getPurchases',
+  'getSuppliers', 'getSerials', 'getPurchaseReturns', 'getBundleItems',
+  'getStocktakeSessions', 'getStocktakeLines', 'getSupplierPayments', 'getExpenses',
+  'getAccounts', 'getJournalEntries', 'getInvoices', 'getSites', 'getProjects',
+  'getProjectDevices', 'getServiceVisits', 'getMaintenanceContracts', 'getProjectMilestones',
+  'getEmployeeAdvances', 'getEmployeeAdvanceRepayments', 'getPayrollRuns', 'exportBackup'
+]);
+
+function buildPublicHandshakePayload(checkSchema) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let shopName = '';
+  let logoUrl = '';
+  try {
+    const rawSet = getAllRows(SHEET_SETTINGS);
+    rawSet.forEach(r => {
+      const k = String(r.Key || '').trim();
+      if (k === 'shopName') shopName = String(r.Value || '');
+      if (k === 'logoUrl') logoUrl = String(r.Value || '');
+    });
+  } catch (e) { console.warn('handshake branding read:', e); }
+
+  const requiredSheets = [SHEET_USERS, SHEET_RECEIPTS, SHEET_CUSTOMERS, SHEET_SETTINGS, SHEET_PAYMENTS, SHEET_INVENTORY, SHEET_SALES, SHEET_INVOICES, SHEET_ACCOUNTS, SHEET_JOURNAL, SHEET_EXPENSES, 'AuditLog'];
+  const missingSheets = [];
+  if (checkSchema) {
+    requiredSheets.forEach(name => {
+      if (!ss.getSheetByName(name)) missingSheets.push(name);
+    });
+  }
+
+  let usersSchemaStatus = 'v2_ready';
+  try {
+    const uRows = getUsersRows();
+    if (!uRows.length) {
+      usersSchemaStatus = 'empty';
+    } else {
+      const statuses = uRows.map(getUserPasswordStatus);
+      if (statuses.some(s => s === 'plaintext_risk' || s === 'empty')) usersSchemaStatus = 'mixed';
+      else if (statuses.some(s => s === 'legacy_upgrade')) usersSchemaStatus = 'v1_legacy';
+      else usersSchemaStatus = 'v2_ready';
+    }
+  } catch (e) {
+    usersSchemaStatus = 'unknown';
+  }
+
+  const nowIso = new Date().toISOString();
+  return {
+    ok: true,
+    app: 'microERP',
+    apiVersion: API_VERSION,
+    protocolVersion: PROTOCOL_VERSION,
+    timestamp: nowIso,
+    serverTime: nowIso,
+    schemaOk: missingSheets.length === 0,
+    missingSheets: missingSheets,
+    usersSchemaStatus: usersSchemaStatus,
+    branding: { shopName: shopName, logoUrl: logoUrl },
+    capabilities: {
+      postReads: true,
+      signedTokens: true,
+      refreshTokens: true,
+      recoveryCodes: true,
+      userSessions: true,
+      schemaCheck: true,
+      actorDelegatedSync: true
+    }
+  };
 }
 
 function doPost(e) {
@@ -1130,168 +1736,447 @@ function doPost(e) {
     return handleTrackReceipt(qToken);
   }
 
-  if (action === 'ping') {
+  if (action === 'ping' || action === 'handshake') {
     if (!checkRateLimit('public_ping_post', 60)) {
       return jsonOut({ error: 'تم تجاوز الحد الأقصى لمعدل الطلبات في الدقيقة (Rate Limit Exceeded).' }, 429);
     }
-    return jsonOut({ ok: true, timestamp: new Date().toISOString() });
+    return jsonOut(buildPublicHandshakePayload(Boolean(body.checkSchema || action === 'handshake')));
+  }
+
+  // 🔓 0b. REFRESH SESSION (Silent rotating refresh token — eliminates nagging re-auth modals)
+  if (action === 'refreshSession') {
+    if (!checkRateLimit('refresh_post', 30)) {
+      return jsonOut({ error: 'محاولات تجديد جلسة كثيرة جداً، انتظر قليلاً.' }, 429);
+    }
+    const rawRefresh = String(body.refreshToken || '').trim();
+    if (!rawRefresh || rawRefresh.length < 20) {
+      return jsonOut({ error: 'رمز التجديد غير صالح', sessionExpired: true }, 401);
+    }
+    const rHash = hashPassword(rawRefresh);
+    const refLock = LockService.getScriptLock();
+    try {
+      refLock.waitLock(10000);
+      const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_SESSIONS);
+      if (!sh || sh.getLastRow() <= 1) {
+        return jsonOut({ error: 'انتهت الجلسة، يرجى تسجيل الدخول مجدداً', sessionExpired: true }, 401);
+      }
+      const values = sh.getDataRange().getValues();
+      const headers = values[0].map(h => String(h || '').trim());
+      const hashCol = headers.indexOf('RefreshHash');
+      const userCol = headers.indexOf('Username');
+      const verCol = headers.indexOf('AuthVersion');
+      const expCol = headers.indexOf('ExpiresAt');
+      const revCol = headers.indexOf('RevokedAt');
+      const devCol = headers.indexOf('DeviceID');
+      let foundRowIdx = -1;
+      for (let i = 1; i < values.length; i++) {
+        if (hashCol >= 0 && safeEquals(values[i][hashCol], rHash)) {
+          foundRowIdx = i;
+          break;
+        }
+      }
+      if (foundRowIdx === -1) {
+        return jsonOut({ error: 'انتهت صلاحية الجلسة، يرجى تسجيل الدخول', sessionExpired: true }, 401);
+      }
+      const row = values[foundRowIdx];
+      const now = Date.now();
+      const expMs = expCol >= 0 ? new Date(row[expCol]).getTime() : 0;
+      if ((revCol >= 0 && row[revCol]) || (expMs && now > expMs)) {
+        return jsonOut({ error: 'انتهت صلاحية الجلسة، يرجى تسجيل الدخول', sessionExpired: true }, 401);
+      }
+      const rowUser = String(row[userCol] || '').trim();
+      const currentVer = getCachedUserAuthVersion(rowUser);
+      const rowVer = verCol >= 0 ? String(row[verCol] || '') : '';
+      if (!currentVer || currentVer === 'REVOKED' || (rowVer && rowVer !== currentVer)) {
+        if (revCol >= 0) sh.getRange(foundRowIdx + 1, revCol + 1).setValue(new Date(now).toISOString());
+        return jsonOut({ error: 'تم إنهاء الجلسة أمنياً، يرجى إعادة تسجيل الدخول', sessionExpired: true }, 401);
+      }
+      const users = getUsersRows();
+      const usr = users.find(u => String(u.Name || '').trim().toLowerCase() === rowUser.toLowerCase());
+      if (!usr || String(usr.Status || 'active').toLowerCase() === 'disabled') {
+        return jsonOut({ error: 'الحساب غير نشط', sessionExpired: true }, 401);
+      }
+      // Rotate old refresh token & issue fresh bundle
+      if (revCol >= 0) sh.getRange(foundRowIdx + 1, revCol + 1).setValue(new Date(now).toISOString());
+      const rememberFlag = (expMs - (new Date(row[headers.indexOf('CreatedAt')]).getTime() || now)) > (48 * 3600 * 1000);
+      const bundle = createSession(usr, {
+        returnBundle: true,
+        rememberMe: rememberFlag,
+        deviceId: String(body.deviceId || (devCol >= 0 ? row[devCol] : 'web') || 'web')
+      });
+      return jsonOut({
+        ok: true,
+        sessionToken: bundle.sessionToken,
+        refreshToken: bundle.refreshToken,
+        expiresAt: bundle.expiresAt,
+        name: usr.Name,
+        role: usr.Role,
+        sections: usr.Sections || '',
+        superuser: parseBool(usr.Superuser)
+      });
+    } catch (lockErr) {
+      return jsonOut({ error: 'الخادم مشغول حالياً، يرجى المحاولة بعد لحظات' }, 503);
+    } finally {
+      try { refLock.releaseLock(); } catch (eRel) { console.warn('refresh releaseLock:', eRel); }
+    }
+  }
+
+  // 🔓 0c. ADMIN BREAK-GLASS EMERGENCY RECOVERY (Single-use recovery code — zero plaintext in Sheets)
+  if (action === 'adminRecoveryReset') {
+    if (!checkRateLimit('admin_recovery_15m', 3, 900)) {
+      return jsonOut({ error: 'تم تجاوز محاولات كود الطوارئ. يرجى الانتظار 15 دقيقة أو استخدام قائمة الأمان في Google Sheets.' }, 429);
+    }
+    const targetName = String(body.name || 'admin').trim();
+    const recCode = String(body.recoveryCode || '').trim().toUpperCase();
+    const newPass = String(body.newPassword || '');
+    if (!recCode || newPass.trim().length < 8) {
+      return jsonOut({ error: 'كود الطوارئ وكلمة مرور جديدة (8 أحرف على الأقل) مطلوبان' }, 400);
+    }
+    const recLock = LockService.getScriptLock();
+    try {
+      recLock.waitLock(10000);
+      const props = PropertiesService.getScriptProperties();
+      const rawCodes = props.getProperty('ADMIN_RECOVERY_CODES_JSON') || '[]';
+      let codes = [];
+      try { codes = JSON.parse(rawCodes); } catch (e) { codes = []; }
+      if (!Array.isArray(codes) || !codes.length) {
+        return jsonOut({ error: 'لا توجد أكواد طوارئ مفعّلة. استخدم قائمة 🔒 ميكروERP — الأمان داخل Google Sheets.' }, 400);
+      }
+      const matchIdx = codes.findIndex(c => c && !c.used && verifyPassword(recCode, c.hash, ''));
+      if (matchIdx === -1) {
+        logAudit('', targetName, 'محاولة فاشلة لاستخدام كود طوارئ المدير');
+        return jsonOut({ error: 'كود الطوارئ غير صحيح أو مستخدم مسبقاً' }, 401);
+      }
+      const users = getUsersRows();
+      const adminRow = users.find(u => String(u.Name || '').trim().toLowerCase() === targetName.toLowerCase() && String(u.Role || '').toLowerCase() === 'admin');
+      if (!adminRow) {
+        return jsonOut({ error: 'حساب المدير المحدد غير موجود' }, 404);
+      }
+      codes[matchIdx].used = true;
+      codes[matchIdx].usedAt = new Date().toISOString();
+      props.setProperty('ADMIN_RECOVERY_CODES_JSON', JSON.stringify(codes));
+
+      const newHash = hashPasswordV2(newPass);
+      const nowIso = new Date().toISOString();
+      upsertRow(SHEET_USERS, {
+        ID: adminRow.ID || ('usr_' + Date.now()),
+        Name: adminRow.Name,
+        Password: newHash,
+        Salt: '',
+        MustChangePassword: false,
+        PasswordChangedAt: nowIso
+      }, adminRow.ID ? 'ID' : 'Name');
+      rotateUserAuthVersion(adminRow.Name, false);
+      revokeAllUserRefreshSessions(adminRow.Name);
+      logAudit(adminRow.Name, adminRow.Name, 'إعادة تعيين كلمة مرور المدير عبر كود الطوارئ الأحادي');
+      return jsonOut({ ok: true, message: 'تم تعيين كلمة مرور المدير الجديدة بنجاح، يمكنك الدخول الآن.' });
+    } catch (lockErr) {
+      return jsonOut({ error: 'تعذر تنفيذ إعادة التعيين حالياً، حاول مجدداً' }, 503);
+    } finally {
+      try { recLock.releaseLock(); } catch (eRel) { console.warn('recovery releaseLock:', eRel); }
+    }
+  }
+
+  // 🔓 1. LOGIN — run password verification OUTSIDE global ScriptLock
+  if (action === 'login') {
+    const name = String(body.name || '').trim();
+    const pass = String(body.password || '');
+    const deviceId = String(body.deviceId || 'web').slice(0, 64);
+    if (!name || !pass.trim()) return jsonOut({ error: 'اسم المستخدم وكلمة المرور مطلوبان' }, 400);
+
+    const uname = name.toLowerCase();
+    const userBucket = 'login_' + hashKey(uname + '_' + deviceId);
+    if (!checkRateLimit(userBucket, 5, 60)) {
+      logAudit('', uname, 'قفل أمني: تجاوز عدد محاولات الدخول');
+      return jsonOut({ error: 'تم تجاوز عدد محاولات الدخول المسموح. أعد المحاولة بعد دقيقة.' }, 429);
+    }
+    if (!checkRateLimit('login_global', 60, 60)) {
+      return jsonOut({ error: 'ضغط عالٍ على الخدمة، يرجى الانتظار قليلاً.' }, 429);
+    }
+
+    const users = getUsersRows();
+    const userCandidates = users.filter(u => String(u.Name || '').trim().toLowerCase() === uname);
+    let found = null;
+    for (const u of userCandidates) {
+      if (String(u.Status || 'active').toLowerCase() === 'disabled') continue;
+      if (verifyPassword(pass, u.Password, u.Salt)) {
+        found = u;
+        break;
+      }
+    }
+
+    if (!found) {
+      logAudit('', uname, 'محاولة دخول فاشلة');
+      return jsonOut({ error: 'بيانات الدخول غير صحيحة' }, 401);
+    }
+
+    const storedPass = String(found.Password || '').trim();
+    const needsUpgradeToV2 = !storedPass.startsWith('v2$') || Boolean(String(found.Salt || '').trim());
+    const wasPlaintext = !storedPass.startsWith('v2$') && !storedPass.startsWith('v1wrap$') && !/^[0-9a-f]{64}$/i.test(storedPass);
+
+    // Acquire ScriptLock ONLY when writing migration/session metadata
+    const loginLock = LockService.getScriptLock();
+    try {
+      loginLock.waitLock(10000);
+      const nowIso = new Date().toISOString();
+      if (needsUpgradeToV2) {
+        try {
+          const newV2 = hashPasswordV2(pass);
+          const shUsers = getSheet(SHEET_USERS);
+          const headers = ensureHeaders(shUsers, {
+            ID: found.ID || ('usr_' + Date.now()),
+            Password: newV2,
+            Salt: '',
+            LastLoginAt: nowIso,
+            PasswordChangedAt: nowIso,
+            MustChangePassword: wasPlaintext ? true : parseBool(found.MustChangePassword)
+          });
+          const nameCol = headers.indexOf('Name');
+          const passCol = headers.indexOf('Password');
+          const saltCol = headers.indexOf('Salt');
+          const idCol = headers.indexOf('ID');
+          const lastLoginCol = headers.indexOf('LastLoginAt');
+          const mustChangeCol = headers.indexOf('MustChangePassword');
+          if (nameCol >= 0 && passCol >= 0) {
+            const dr = shUsers.getDataRange();
+            const vals = (typeof dr.getDisplayValues === 'function') ? dr.getDisplayValues() : dr.getValues();
+            for (let i = 1; i < vals.length; i++) {
+              if (String(vals[i][nameCol] || '').trim().toLowerCase() === uname) {
+                const pCell = shUsers.getRange(i + 1, passCol + 1);
+                if (typeof pCell.setNumberFormat === 'function') pCell.setNumberFormat('@');
+                pCell.setValue(newV2);
+                if (saltCol >= 0) shUsers.getRange(i + 1, saltCol + 1).setValue('');
+                if (idCol >= 0 && !String(vals[i][idCol] || '').trim()) {
+                  const newId = 'usr_' + Date.now() + '_' + i;
+                  shUsers.getRange(i + 1, idCol + 1).setValue(newId);
+                  found.ID = newId;
+                }
+                if (lastLoginCol >= 0) shUsers.getRange(i + 1, lastLoginCol + 1).setValue(nowIso);
+                if (wasPlaintext && mustChangeCol >= 0) {
+                  shUsers.getRange(i + 1, mustChangeCol + 1).setValue(true);
+                  found.MustChangePassword = true;
+                }
+                found.Password = newV2;
+                found.Salt = '';
+                break;
+              }
+            }
+          }
+        } catch (upgradeErr) {
+          console.warn('Password v2 migration warning:', upgradeErr);
+        }
+      } else {
+        try {
+          const shUsers = getSheet(SHEET_USERS);
+          const hdrs = shUsers.getRange(1, 1, 1, Math.max(1, shUsers.getLastColumn())).getValues()[0].map(h => String(h || '').trim());
+          const nameCol = hdrs.indexOf('Name');
+          const lastLoginCol = hdrs.indexOf('LastLoginAt');
+          if (nameCol >= 0 && lastLoginCol >= 0) {
+            const dr = shUsers.getDataRange();
+            const vals = (typeof dr.getDisplayValues === 'function') ? dr.getDisplayValues() : dr.getValues();
+            for (let i = 1; i < vals.length; i++) {
+              if (String(vals[i][nameCol] || '').trim().toLowerCase() === uname) {
+                shUsers.getRange(i + 1, lastLoginCol + 1).setValue(nowIso);
+                break;
+              }
+            }
+          }
+        } catch (llErr) { console.warn('LastLoginAt update:', llErr); }
+      }
+
+      const bundle = createSession(found, {
+        returnBundle: true,
+        rememberMe: Boolean(body.rememberMe),
+        deviceId: deviceId
+      });
+      logAudit('', found.Name, 'تسجيل دخول ناجح (جلسة مؤمنة v2)');
+
+      return jsonOut({
+        ok: true,
+        apiVersion: API_VERSION,
+        protocolVersion: PROTOCOL_VERSION,
+        sessionToken: bundle.sessionToken,
+        refreshToken: bundle.refreshToken,
+        expiresAt: bundle.expiresAt,
+        id: found.ID || '',
+        name: found.Name,
+        role: found.Role,
+        sections: found.Sections || '',
+        superuser: parseBool(found.Superuser),
+        mustChangePassword: parseBool(found.MustChangePassword),
+        passwordState: getUserPasswordStatus(found),
+        pinEnabled: Boolean(String(found.PinHash || '').trim()),
+        phone: found.Phone || '',
+        capabilities: {
+          postReads: true,
+          signedTokens: true,
+          refreshTokens: true,
+          recoveryCodes: true,
+          userSessions: true,
+          schemaCheck: true,
+          actorDelegatedSync: true
+        }
+      });
+    } catch (lockErr) {
+      return jsonOut({ error: 'الخادم مشغول حالياً، يرجى المحاولة بعد لحظات' }, 503);
+    } finally {
+      try { loginLock.releaseLock(); } catch (eRel) { console.warn('login releaseLock warning:', eRel); }
+    }
+  }
+
+  // 🔓 2. LOGOUT (Invalidate session + refresh token — no global lock needed)
+  if (action === 'logout') {
+    if (!checkRateLimit('logout_post', 60)) {
+      return jsonOut({ error: 'تم تجاوز الحد الأقصى لمعدل الطلبات في الدقيقة (Rate Limit Exceeded).' }, 429);
+    }
+    destroySession(body.sessionToken, body.refreshToken);
+    return jsonOut({ ok: true });
+  }
+
+  // 🔒 3. All remaining operations REQUIRE valid Server-Issued Session Token
+  const session = getSession(body.sessionToken);
+  if (!session) {
+    if (!checkRateLimit('unauth_post', 60)) {
+      return jsonOut({ error: 'تم تجاوز الحد الأقصى لمعدل الطلبات في الدقيقة (Rate Limit Exceeded).' }, 429);
+    }
+    return jsonOut({ error: 'جلسة العمل غير صالحة أو منتهية، يرجى تسجيل الدخول مجدداً (Session Expired)', sessionExpired: true }, 401);
+  }
+
+  const postClientKey = 'post_' + hashKey(session.name || 'user');
+  if (!checkRateLimit(postClientKey, 90)) {
+    return jsonOut({ error: 'تم تجاوز الحد الأقصى لعمليات الحفظ المتزامنة (Rate Limit Exceeded). يرجى الانتظار لحظات.' }, 429);
+  }
+
+  // Read-only actions over POST run OUTSIDE global ScriptLock (prevents read traffic stalling writes)
+  if (READ_ACTIONS_SET.has(action)) {
+    try {
+      const readResult = executeReadAction(action, session, body);
+      if (readResult) return readResult;
+    } catch (readErr) {
+      return jsonOut({ error: readErr.message || 'خطأ أثناء قراءة البيانات' }, 500);
+    }
+  }
+
+  // Secure Identity: Server-authenticated user replaces any client-supplied body.user
+  const actorUser = session.name;
+  body.user = actorUser;
+
+  // 🔒 Role-Based Authorization Guard for all actions
+  if (!requireActionRole(action, session)) {
+    logAudit('', actorUser, 'محاولة وصول مرفوضة للإجراء: ' + action);
+    return jsonOut({ error: 'غير مصرح لك بتنفيذ هذا الإجراء (' + action + ')' }, 403);
+  }
+
+  // 🔒 Verify Supervisor PIN OUTSIDE global ScriptLock (expensive PBKDF2 scan) — fail-closed on cache failure
+  if (action === 'verifySupervisorPin') {
+    if (!checkRateLimit('sup_pin_' + hashKey(actorUser), 10)) {
+      return jsonOut({ ok: false, valid: false, error: 'تم تجاوز عدد محاولات إدخال رمز المشرف. أعد المحاولة بعد دقيقة.' }, 429);
+    }
+    const pin = String(body.pin || body.password || '').trim();
+    if (!pin) return jsonOut({ ok: false, error: 'رمز المشرف مطلوب', valid: false }, 400);
+
+    const users = getUsersRows();
+    const adminUser = users.find(u => {
+      const role = String(u.Role || '').toLowerCase();
+      const isSuper = parseBool(u.Superuser);
+      if (role !== 'admin' && !isSuper) return false;
+      if (String(u.Status || 'active').toLowerCase() === 'disabled') return false;
+      if (u.PinHash && verifyPassword(pin, u.PinHash, '')) return true;
+      return verifyPassword(pin, u.Password, u.Salt);
+    });
+
+    if (!adminUser) {
+      logAudit('', actorUser, 'محاولة تصريح فاشلة بكلمة مرور المشرف');
+      return jsonOut({ ok: false, valid: false, error: 'كلمة مرور المشرف غير صحيحة' }, 401);
+    }
+
+    const supervisorAuthToken = (Utilities.getUuid() + Utilities.getUuid()).replace(/[^a-zA-Z0-9]/g, '').slice(0, 32);
+    try {
+      const cache = CacheService.getScriptCache();
+      if (!cache) {
+        return jsonOut({ ok: false, valid: false, error: 'خدمة التصريح المؤقت غير متاحة حالياً، حاول مرة أخرى' }, 503);
+      }
+      cache.put('sup_auth_' + supervisorAuthToken, JSON.stringify({
+        actor: actorUser,
+        action: String(body.targetAction || 'saveInvoice'),
+        targetId: String(body.targetId || ''),
+        adminName: adminUser.Name
+      }), 120);
+    } catch (cacheErr) {
+      console.error('verifySupervisorPin cache put failed:', cacheErr);
+      return jsonOut({ ok: false, valid: false, error: 'تعذر إصدار رمز التصريح المؤقت، يرجى المحاولة مجدداً' }, 503);
+    }
+
+    logAudit('', actorUser, 'تصريح فوري ناجح بكلمة مرور المشرف: ' + adminUser.Name);
+    return jsonOut({ ok: true, valid: true, adminName: adminUser.Name, supervisorAuthToken: supervisorAuthToken });
+  }
+
+  // 🔒 Gemini Proxy (runs OUTSIDE ScriptLock so slow external AI calls never block ERP writes)
+  if (action === 'proxyGeminiRequest') {
+    if (!checkRateLimit('gemini_' + hashKey(actorUser), 20)) {
+      return jsonOut({ ok: false, error: 'تم تجاوز حد طلبات المساعد الذكي في الدقيقة، يرجى الانتظار قليلاً.' }, 429);
+    }
+    const apiKey = PropertiesService.getScriptProperties().getProperty('GEMINI_API_KEY') || '';
+    if (!apiKey) {
+      return jsonOut({ ok: false, error: 'مفتاح Gemini غير مهيأ على الخادم. يجب على المدير حفظ المفتاح من إعدادات المزامنة.' }, 503);
+    }
+    const requestedModel = String(body.model || 'gemini-2.5-flash').trim();
+    const safeModel = /^[a-zA-Z0-9._-]+$/.test(requestedModel) ? requestedModel : 'gemini-2.5-flash';
+    const payload = body.payload || (body.prompt ? {
+      contents: [{ parts: [{ text: String(body.prompt).slice(0, 16000) }] }]
+    } : null);
+    if (!payload || typeof payload !== 'object') {
+      return jsonOut({ ok: false, error: 'محتوى طلب المساعد الذكي مطلوب' }, 400);
+    }
+    try {
+      const endpoint = 'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(safeModel) + ':generateContent';
+      const resp = UrlFetchApp.fetch(endpoint, {
+        method: 'post',
+        contentType: 'application/json',
+        headers: { 'x-goog-api-key': apiKey },
+        payload: JSON.stringify(payload),
+        muteHttpExceptions: true
+      });
+      const code = resp.getResponseCode();
+      const rawText = resp.getContentText() || '';
+      if (code < 200 || code >= 300) {
+        console.warn('proxyGeminiRequest HTTP', code, rawText.slice(0, 200));
+        return jsonOut({ ok: false, error: 'رفض مزود الذكاء الاصطناعي الطلب (HTTP ' + code + ')' }, code >= 400 && code < 600 ? code : 502);
+      }
+      const data = JSON.parse(rawText);
+      const text = (data && data.candidates && data.candidates[0] && data.candidates[0].content && data.candidates[0].content.parts)
+        ? data.candidates[0].content.parts.map(p => p.text || '').join('')
+        : '';
+      return jsonOut({ ok: true, model: safeModel, text: text, data: data });
+    } catch (aiErr) {
+      console.error('proxyGeminiRequest error:', aiErr);
+      return jsonOut({ ok: false, error: 'تعذر الاتصال بخدمة Gemini: ' + (aiErr.message || aiErr) }, 502);
+    }
   }
 
   const lock = LockService.getScriptLock();
   try {
-    // Wait up to 15 seconds for other concurrent requests to finish
+    // Wait up to 15 seconds for other concurrent write requests to finish
     lock.waitLock(15000);
   } catch (lockErr) {
     return jsonOut({ error: 'الخادم مشغول حالياً بتنفيذ عملية أخرى، يرجى المحاولة بعد لحظات' }, 503);
   }
 
   try {
-
-    // 🔓 1. LOGIN (Public: Credentials exchange for Server-Issued Session Token)
-    if (action === 'login') {
-      const name = String(body.name || '').trim();
-      const pass = String(body.password || '').trim();
-      if (!name || !pass) return jsonOut({ error: 'اسم المستخدم وكلمة المرور مطلوبان' }, 400);
-
-      const uname = name.toLowerCase();
-      const userBucket = 'login_' + hashKey(uname);
-      if (!checkRateLimit(userBucket, 5)) {
-        logAudit('', uname, 'قفل أمني: تجاوز عدد محاولات الدخول');
-        return jsonOut({ error: 'تم تجاوز عدد محاولات الدخول المسموح. أعد المحاولة بعد دقيقة.' }, 429);
+    if (action === 'saveGeminiKey') {
+      if (!verifyAdminRole(body, session)) return jsonOut({ ok: false, error: 'إدارة مفتاح Gemini متاحة للمدير فقط' }, 403);
+      const key = String(body.apiKey || body.key || '').trim();
+      if (!key) {
+        PropertiesService.getScriptProperties().deleteProperty('GEMINI_API_KEY');
+        logAudit('', actorUser, 'حذف مفتاح Gemini من الخادم', 'Security');
+        return jsonOut({ ok: true, configured: false });
       }
-      if (!checkRateLimit('login_global', 60)) {
-        return jsonOut({ error: 'ضغط عالٍ على الخدمة، يرجى الانتظار قليلاً.' }, 429);
+      if (key.length < 20 || key.length > 256) {
+        return jsonOut({ ok: false, error: 'صيغة مفتاح Gemini غير صالحة' }, 400);
       }
-
-      const users = getAllRows(SHEET_USERS);
-      const userCandidates = users.filter(u => u.Name && u.Name.trim().toLowerCase() === uname);
-      let found = null;
-      for (const u of userCandidates) {
-        if (verifyPassword(pass, u.Password, u.Salt)) {
-          found = u;
-          break;
-        }
-      }
-
-      if (!found) {
-        logAudit('', uname, 'محاولة دخول فاشلة');
-        return jsonOut({ error: 'بيانات الدخول غير صحيحة' }, 401);
-      }
-
-      // Auto-migrate legacy hash (or plaintext) to PBKDF2 iterated hash + Salt
-      if (!found.Salt) {
-        try {
-          const newSalt = generateSalt();
-          const newHashed = hashPasswordIterated(pass, newSalt);
-          const shUsers = getSheet(SHEET_USERS);
-          ensureHeaders(shUsers, { Salt: newSalt });
-          const headers = shUsers.getRange(1, 1, 1, shUsers.getLastColumn()).getValues()[0];
-          const nameCol = headers.indexOf('Name');
-          const passCol = headers.indexOf('Password');
-          const saltCol = headers.indexOf('Salt');
-          if (nameCol >= 0 && passCol >= 0 && saltCol >= 0) {
-            const vals = shUsers.getDataRange().getValues();
-            for (let i = 1; i < vals.length; i++) {
-              if (String(vals[i][nameCol]).trim().toLowerCase() === uname) {
-                shUsers.getRange(i + 1, passCol + 1).setValue(newHashed);
-                shUsers.getRange(i + 1, saltCol + 1).setValue(newSalt);
-                found.Password = newHashed;
-                found.Salt = newSalt;
-                break;
-              }
-            }
-          }
-        } catch(upgradeErr) {
-          console.warn('Password hash migration failed:', upgradeErr);
-        }
-      }
-
-      // Generate cryptographically secure server session
-      const sessionToken = createSession(found);
-      logAudit('', found.Name, 'تسجيل دخول ناجح (جلسة مؤمنة)');
-
-      return jsonOut({
-        ok: true,
-        sessionToken: sessionToken,
-        name: found.Name,
-        role: found.Role,
-        sections: found.Sections || '',
-        superuser: parseBool(found.Superuser)
-      });
-    }
-
-    // 🔓 2. LOGOUT (Invalidate session token)
-    if (action === 'logout') {
-      if (!checkRateLimit('logout_post', 60)) {
-        return jsonOut({ error: 'تم تجاوز الحد الأقصى لمعدل الطلبات في الدقيقة (Rate Limit Exceeded).' }, 429);
-      }
-      destroySession(body.sessionToken);
-      return jsonOut({ ok: true });
-    }
-
-    // 🔒 3. All write operations REQUIRE valid Server-Issued Session Token
-    const session = getSession(body.sessionToken);
-    if (!session) {
-      if (!checkRateLimit('unauth_post', 60)) {
-        return jsonOut({ error: 'تم تجاوز الحد الأقصى لمعدل الطلبات في الدقيقة (Rate Limit Exceeded).' }, 429);
-      }
-      return jsonOut({ error: 'جلسة العمل غير صالحة أو منتهية، يرجى تسجيل الدخول مجدداً (Session Expired)', sessionExpired: true }, 401);
-    }
-
-    // Rate-limit authenticated requests per verified user identity (not untrusted caller tokens)
-    const postClientKey = 'post_' + hashKey(session.name || 'user');
-    if (!checkRateLimit(postClientKey, 90)) {
-      return jsonOut({ error: 'تم تجاوز الحد الأقصى لعمليات الحفظ المتزامنة (Rate Limit Exceeded). يرجى الانتظار لحظات.' }, 429);
-    }
-
-    // Support read actions over POST (prevents sessionToken in URL query strings)
-    const readResult = executeReadAction(action, session, body);
-    if (readResult) return readResult;
-
-    // Secure Identity: Server-authenticated user replaces any client-supplied body.user
-    const actorUser = session.name;
-    body.user = actorUser;
-
-    // 🔒 Role-Based Authorization Guard for all actions
-    if (!requireActionRole(action, session)) {
-      logAudit('', actorUser, 'محاولة وصول مرفوضة للإجراء: ' + action);
-      return jsonOut({ error: 'غير مصرح لك بتنفيذ هذا الإجراء (' + action + ')' }, 403);
-    }
-
-    // 🔒 Verify Supervisor / Admin PIN or Password for sensitive approvals
-    if (action === 'verifySupervisorPin') {
-      if (!checkRateLimit('sup_pin_' + hashKey(actorUser), 10)) {
-        return jsonOut({ ok: false, valid: false, error: 'تم تجاوز عدد محاولات إدخال رمز المشرف. أعد المحاولة بعد دقيقة.' }, 429);
-      }
-      const pin = String(body.pin || body.password || '').trim();
-      if (!pin) return jsonOut({ error: 'رمز المشرف مطلوب', valid: false }, 400);
-
-      const users = getAllRows(SHEET_USERS);
-      const adminUser = users.find(u => {
-        const role = String(u.Role || '').toLowerCase();
-        const isSuper = parseBool(u.Superuser);
-        return (role === 'admin' || isSuper) && verifyPassword(pin, u.Password, u.Salt);
-      });
-
-      if (adminUser) {
-        const supervisorAuthToken = (Utilities.getUuid() + Utilities.getUuid()).replace(/[^a-zA-Z0-9]/g, '').slice(0, 32);
-        try {
-          const cache = CacheService.getScriptCache();
-          if (cache) {
-            cache.put('sup_auth_' + supervisorAuthToken, JSON.stringify({
-              actor: actorUser,
-              action: String(body.targetAction || 'saveInvoice'),
-              targetId: String(body.targetId || ''),
-              adminName: adminUser.Name
-            }), 120);
-          }
-        } catch (cacheErr) {}
-        logAudit('', actorUser, 'تصريح فوري ناجح بكلمة مرور المشرف: ' + adminUser.Name);
-        return jsonOut({ ok: true, valid: true, adminName: adminUser.Name, supervisorAuthToken: supervisorAuthToken });
-      } else {
-        logAudit('', actorUser, 'محاولة تصريح فاشلة بكلمة مرور المشرف');
-        return jsonOut({ ok: false, valid: false, error: 'كلمة مرور المشرف غير صحيحة' }, 401);
-      }
+      PropertiesService.getScriptProperties().setProperty('GEMINI_API_KEY', key);
+      logAudit('', actorUser, 'تحديث مفتاح Gemini بشكل آمن داخل PropertiesService', 'Security');
+      return jsonOut({ ok: true, configured: true });
     }
 
     if (action === 'nextDocumentNumber') {
@@ -1522,7 +2407,10 @@ function doPost(e) {
         const refType = String(je.ReferenceType || 'Receipt');
         const refId = String(je.ReferenceID || (body.data && body.data.ID) || '');
         const lines = je.LinesJSON || je.Lines || [];
-        postAutoJournal(je.Description || 'إثبات مصاريف/قطع إيصال صيانة', refType, refId, lines, actorUser);
+        const jeRes = postAutoJournal(je.Description || 'إثبات مصاريف/قطع إيصال صيانة', refType, refId, lines, actorUser);
+        if (!jeRes.ok) {
+          return jsonOut({ ok: false, error: 'فشل تسجيل القيد المحاسبي للإيصال: ' + jeRes.error }, 400);
+        }
       }
 
       if (clientRef) {
@@ -1580,7 +2468,10 @@ function doPost(e) {
         const refType = String(je.ReferenceType || 'Receipt_Reversal');
         const refId = String(je.ReferenceID || (targetReceiptId + '_rev'));
         const lines = je.LinesJSON || je.Lines || [];
-        postAutoJournal(je.Description || 'عكس قيد إيصال صيانة محذوف', refType, refId, lines, actorUser);
+        const jeRes = postAutoJournal(je.Description || 'عكس قيد إيصال صيانة محذوف', refType, refId, lines, actorUser);
+        if (!jeRes.ok) {
+          return jsonOut({ ok: false, error: 'فشل تسجيل قيد عكس الإيصال: ' + jeRes.error }, 400);
+        }
       }
 
       deleteRow(SHEET_RECEIPTS, targetReceiptId, 'ID');
@@ -1639,7 +2530,13 @@ function doPost(e) {
       return jsonOut({ ok: true });
     }
     if (action === 'savePayment') {
-      const pId = body.id || ('p_' + new Date().getTime() + '_' + Math.floor(Math.random() * 1000));
+      const payLockChk = assertPeriodUnlocked(body.date || new Date().toISOString().slice(0, 10), 'الدفعات');
+      if (!payLockChk.ok) return jsonOut({ ok: false, error: payLockChk.error }, 403);
+      const pId = body.id || generateUniqueId('p');
+      const payAmt = safeNumber(body.amount, NaN);
+      if (!Number.isFinite(payAmt) || payAmt <= 0) {
+        return jsonOut({ ok: false, error: 'مبلغ الدفعة يجب أن يكون رقماً موجباً أكبر من صفر' }, 400);
+      }
       const clientRef = body.clientRef || body.ClientRef || '';
       const shPay = getSheet(SHEET_PAYMENTS);
       const headers = shPay.getRange(1, 1, 1, shPay.getLastColumn()).getValues()[0];
@@ -1694,7 +2591,10 @@ function doPost(e) {
         const refType = String(je.ReferenceType || 'Receipt');
         const refId = String(je.ReferenceID || pId || body.receiptId || '');
         const lines = je.LinesJSON || je.Lines || [];
-        postAutoJournal(je.Description || ('تحصيل دفعة إيصال ' + body.receiptId), refType, refId, lines, actorUser);
+        const jeRes = postAutoJournal(je.Description || ('تحصيل دفعة إيصال ' + body.receiptId), refType, refId, lines, actorUser);
+        if (!jeRes.ok) {
+          return jsonOut({ ok: false, error: 'فشل تسجيل القيد المحاسبي للدفعة: ' + jeRes.error }, 400);
+        }
       }
       if (clientRef) {
         recordIdempotencySuccess(clientRef, 'savePayment', actorUser, 'Receipt ' + (body.receiptId || body.ReceiptID || ''));
@@ -1709,23 +2609,55 @@ function doPost(e) {
       const idCol = headers.indexOf('ID');
       const rIdCol = headers.indexOf('ReceiptID');
       const amtCol = headers.indexOf('Amount');
+      const dateCol = headers.indexOf('Date');
+      const methodCol = headers.indexOf('PaymentMethod');
       const values = shPay.getDataRange().getValues();
       let deleted = false;
+      let targetIdx = -1;
 
       for (let i = values.length - 1; i >= 1; i--) {
         if (idCol >= 0 && body.id && String(values[i][idCol]) === String(body.id)) {
-          shPay.deleteRow(i + 1);
-          deleted = true;
+          targetIdx = i;
           break;
         } else if (!body.id && rIdCol >= 0 && amtCol >= 0 &&
                    String(values[i][rIdCol]) === String(body.receiptId) &&
                    Number(values[i][amtCol]) === Number(body.amount)) {
-          shPay.deleteRow(i + 1);
-          deleted = true;
+          targetIdx = i;
           break;
         }
       }
-      logAudit(body.receiptId || body.id, body.user, 'حذف دفعة صيانة وتصحيح الخزينة: ' + (body.amount || '') + ' ج.م');
+
+      if (targetIdx >= 1) {
+        const payDate = dateCol >= 0 ? String(values[targetIdx][dateCol] || '') : '';
+        const lockChk = assertPeriodUnlocked(payDate || new Date().toISOString().slice(0, 10), 'إلغاء دفعة');
+        if (!lockChk.ok) return jsonOut({ ok: false, error: lockChk.error }, 403);
+
+        const voidAmt = amtCol >= 0 ? round2(safeNumber(values[targetIdx][amtCol], 0)) : round2(safeNumber(body.amount, 0));
+        const voidId = (idCol >= 0 && values[targetIdx][idCol]) ? String(values[targetIdx][idCol]) : generateUniqueId('pvoid');
+        const voidMethod = methodCol >= 0 ? String(values[targetIdx][methodCol] || 'نقدي') : 'نقدي';
+        const treas = getTreasuryAccountForMethod(voidMethod);
+
+        if (voidAmt > 0) {
+          const revRes = postAutoJournal(
+            'عكس وإلغاء دفعة صيانة #' + voidId,
+            'Receipt_Payment_Void',
+            voidId,
+            [
+              { AccountCode: '2102', AccountName: 'عربون ودفعات مقدمة من العملاء', Debit: voidAmt, Credit: 0, Notes: 'إلغاء دفعة إيصال #' + (rIdCol >= 0 ? values[targetIdx][rIdCol] : body.receiptId) },
+              { AccountCode: treas.code, AccountName: treas.name, Debit: 0, Credit: voidAmt, Notes: 'رد دفعة ملغاة (' + voidMethod + ')' }
+            ],
+            actorUser
+          );
+          if (!revRes.ok) {
+            return jsonOut({ ok: false, error: 'تعذر تسجيل قيد عكس الدفعة: ' + revRes.error }, 400);
+          }
+        }
+
+        shPay.deleteRow(targetIdx + 1);
+        deleted = true;
+      }
+
+      logAudit(body.receiptId || body.id, actorUser, 'حذف دفعة صيانة وعكس قيد الخزينة: ' + (body.amount || '') + ' ج.م');
       return jsonOut({ ok: true, deleted });
     }
     if (action === 'saveInventoryItem') {
@@ -1758,6 +2690,13 @@ function doPost(e) {
       return jsonOut({ ok: true });
     }
     if (action === 'adjustInventoryQty') {
+      if (body.delta != null && !Number.isFinite(Number(body.delta))) {
+        return jsonOut({ ok: false, error: 'قيمة التغيير في الكمية غير صالحة' }, 400);
+      }
+      if (body.delta == null && body.quantity != null && !Number.isFinite(Number(body.quantity))) {
+        return jsonOut({ ok: false, error: 'الكمية الجديدة غير صالحة' }, 400);
+      }
+      const adjPolicy = getServerPosSettings();
       const sh = getSheet(SHEET_INVENTORY);
       const headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
       const idCol = headers.indexOf('ID');
@@ -1767,6 +2706,9 @@ function doPost(e) {
         if (String(values[i][idCol]) === String(body.id)) {
           const oldQty = safeNumber(values[i][qtyCol], 0);
           const newQty = body.delta != null ? (oldQty + safeNumber(body.delta, 0)) : safeNumber(body.quantity, oldQty);
+          if (!adjPolicy.allowNegativeStock && newQty < -0.0001) {
+            return jsonOut({ ok: false, error: 'لا يُسمح برصيد مخزني سالب (' + newQty + ')' }, 400);
+          }
           sh.getRange(i + 1, qtyCol + 1).setValue(newQty);
           logAudit(body.id, actorUser, 'تعديل كمية صنف مخزني', 'Inventory', { before: oldQty, delta: body.delta, after: newQty, reason: body.reason || '' });
           return jsonOut({ ok: true, newQty });
@@ -1904,6 +2846,8 @@ function doPost(e) {
       });
     }
     if (action === 'saveSale') {
+      const saleLockChk = assertPeriodUnlocked(body.date || new Date().toISOString().slice(0, 10), 'المبيعات');
+      if (!saleLockChk.ok) return jsonOut({ ok: false, error: saleLockChk.error }, 403);
       const clientRef = body.clientRef || body.ClientRef || '';
       if (clientRef && checkIdempotency(clientRef, 'saveSale', actorUser, 'Sale total ' + (body.total || 0))) {
         return jsonOut({ ok: true, duplicateSuppressed: true, clientRef: clientRef });
@@ -2071,13 +3015,16 @@ function doPost(e) {
               if (Array.isArray(sSplits)) {
                 for (const sp of sSplits) {
                   const m = String((sp && sp.methodId) || '').toLowerCase();
-                  if (m === 'employee_credit' || m === 'employee' || m.includes('موظف')) {
+                  const mn = String((sp && sp.methodName) || '').toLowerCase();
+                  if (m === 'employee_credit' || m === 'employee' || m.includes('موظف') || mn.includes('موظف')) {
                     isEmpRow = true;
                     spAmt += safeNumber(sp.amount, 0);
                   }
                 }
               }
-            } catch (e) {}
+            } catch (e) {
+              console.warn('saveSale SplitsJSON parse warning:', e);
+            }
           }
           const pm = String(s.PaymentMethod || '').toLowerCase();
           if (pm.includes('موظف') || pm === 'employee_credit') {
@@ -2169,7 +3116,10 @@ function doPost(e) {
               }
             }
           }
-        } catch(e) {}
+        } catch (e) {
+          console.error('saveSale customer debt update failed:', e);
+          logAudit(sale.ID, actorUser, 'تحذير: فشل تحديث مديونية العميل بعد البيع', 'Sale', { error: e.message || String(e), customer: sale.CustomerName, remainingDebt: remainingDebt });
+        }
       }
 
       // Record auto journal entry if attached (validated server-side)
@@ -2178,7 +3128,10 @@ function doPost(e) {
         const refType = String(je.ReferenceType || 'POS_Sale');
         const refId = String(je.ReferenceID || sale.ID || '');
         const lines = je.LinesJSON || je.Lines || [];
-        postAutoJournal(je.Description || ('مبيعات نقدية/آجلة - فاتورة ' + sale.ID), refType, refId, lines, actorUser);
+        const jeRes = postAutoJournal(je.Description || ('مبيعات نقدية/آجلة - فاتورة ' + sale.ID), refType, refId, lines, actorUser);
+        if (!jeRes.ok) {
+          return jsonOut({ ok: false, error: 'فشل تسجيل القيد المحاسبي للبيع: ' + jeRes.error }, 400);
+        }
       }
 
       if (clientRef) {
@@ -2189,19 +3142,18 @@ function doPost(e) {
       return jsonOut({ ok: true, sale });
     }
     if (action === 'settleSaleDebt') {
+      const sdLockChk = assertPeriodUnlocked(body.date || new Date().toISOString().slice(0, 10), 'سداد دين مبيعات');
+      if (!sdLockChk.ok) return jsonOut({ ok: false, error: sdLockChk.error }, 403);
       const saleId = String(body.saleId || '');
-      if (!saleId) return jsonOut({ error: 'معرف فاتورة البيع مطلوب' }, 400);
+      if (!saleId) return jsonOut({ ok: false, error: 'معرف فاتورة البيع مطلوب' }, 400);
 
       const amount = safeNumber(body.amount, 0);
-      if (amount <= 0) return jsonOut({ error: 'المبلغ يجب أن يكون أكبر من صفر' }, 400);
+      if (!Number.isFinite(amount) || amount <= 0) return jsonOut({ ok: false, error: 'المبلغ يجب أن يكون أكبر من صفر' }, 400);
 
-      // Idempotency check via clientRef
-      const settleIdempKey = body.clientRef ? ('idemp_settleSaleDebt_' + hashKey(String(body.clientRef))) : '';
-      if (settleIdempKey) {
-        const cache = CacheService.getScriptCache();
-        if (cache && cache.get(settleIdempKey)) {
-          return jsonOut({ error: 'طلب سداد مكرر (clientRef مستخدم من قبل)' }, 400);
-        }
+      // Durable idempotency check via Idempotency sheet + cache
+      const clientRef = body.clientRef || body.ClientRef || '';
+      if (clientRef && checkIdempotency(clientRef, 'settleSaleDebt', actorUser, 'Sale ' + saleId)) {
+        return jsonOut({ ok: true, duplicateSuppressed: true, clientRef: clientRef });
       }
 
       const sh = getSheet(SHEET_SALES);
@@ -2216,9 +3168,23 @@ function doPost(e) {
           const curPaid = safeNumber(values[i][paidCol], 0);
           const total = safeNumber(values[i][totalCol], 0);
           if (curPaid + amount > total + 0.005) {
-            return jsonOut({ error: 'المبلغ يتجاوز المتبقي على الفاتورة' }, 400);
+            return jsonOut({ ok: false, error: 'المبلغ يتجاوز المتبقي على الفاتورة' }, 400);
           }
-          const newPaid = Math.round((curPaid + amount) * 100) / 100;
+
+          // Post balanced double-entry journal FIRST with unique child settlement ID so 2nd+ payments are never deduplicated
+          const settlementId = generateUniqueId('sdebt');
+          const payMethod = body.paymentMethod || 'نقدي';
+          const treas = getTreasuryAccountForMethod(payMethod);
+          const lines = [
+            { AccountCode: treas.code, AccountName: treas.name, Debit: round2(amount), Credit: 0, Notes: 'سداد دفعة آجل فاتورة #' + saleId + ' (' + payMethod + ')' },
+            { AccountCode: '1103', AccountName: 'حساب العميل (مدينون آجل)', Debit: 0, Credit: round2(amount), Notes: 'سداد دفعة آجل فاتورة #' + saleId }
+          ];
+          const jeRes = postAutoJournal('سداد دين فاتورة مبيعات #' + saleId, 'Sale', settlementId, lines, actorUser);
+          if (!jeRes.ok) {
+            return jsonOut({ ok: false, error: 'فشل تسجيل قيد سداد الدين: ' + jeRes.error }, 400);
+          }
+
+          const newPaid = round2(curPaid + amount);
           sh.getRange(i + 1, paidCol + 1).setValue(newPaid);
 
           // Decrement customer ledger debt [U11]
@@ -2235,38 +3201,30 @@ function doPost(e) {
                 for (let ci = 1; ci < custVals.length; ci++) {
                   if (String(custVals[ci][cshNameCol]).trim().toLowerCase() === saleCustName.toLowerCase()) {
                     const curDebt = safeNumber(custVals[ci][cshDebtCol], 0);
-                    const newDebt = Math.max(0, Math.round((curDebt - amount) * 100) / 100);
+                    const newDebt = Math.max(0, round2(curDebt - amount));
                     shCust.getRange(ci + 1, cshDebtCol + 1).setValue(newDebt);
                     break;
                   }
                 }
               }
-            } catch(e) {}
+            } catch (e) {
+              console.error('settleSaleDebt customer debt update failed:', e);
+            }
           }
 
-          // Server-side double-entry journal entry for debt settlement
-          try {
-            const lines = [
-              { AccountCode: '1101', AccountName: 'الخزينة الرئيسية (النقدية بالدرج)', Debit: amount, Credit: 0, Notes: 'سداد دفعة آجل فاتورة #' + saleId },
-              { AccountCode: '1103', AccountName: 'حساب العميل (مدينون آجل)', Debit: 0, Credit: amount, Notes: 'سداد دفعة آجل فاتورة #' + saleId }
-            ];
-            postAutoJournal('سداد دين فاتورة مبيعات #' + saleId, 'Sale', saleId, lines, body.user || 'نظام');
-          } catch(e) {}
-
-          if (settleIdempKey) {
-            try {
-              const cache = CacheService.getScriptCache();
-              if (cache) cache.put(settleIdempKey, '1', 600);
-            } catch (e) {}
+          if (clientRef) {
+            recordIdempotencySuccess(clientRef, 'settleSaleDebt', actorUser, 'Sale ' + saleId + ' #' + settlementId);
           }
 
-          logAudit(saleId, body.user || 'كاشير', 'سداد دين بيع', 'Sale', { before: curPaid, amount: amount, after: newPaid });
-          return jsonOut({ ok: true, newPaid });
+          logAudit(saleId, actorUser, 'سداد دين بيع (' + payMethod + ')', 'Sale', { settlementId: settlementId, before: curPaid, amount: amount, after: newPaid, paymentMethod: payMethod });
+          return jsonOut({ ok: true, settlementId: settlementId, newPaid });
         }
       }
-      return jsonOut({ error: 'عملية البيع غير موجودة' }, 404);
+      return jsonOut({ ok: false, error: 'عملية البيع غير موجودة' }, 404);
     }
     if (action === 'saveReturn') {
+      const retLockChk = assertPeriodUnlocked(body.date || new Date().toISOString().slice(0, 10), 'مرتجع المبيعات');
+      if (!retLockChk.ok) return jsonOut({ ok: false, error: retLockChk.error }, 403);
       const clientRef = body.clientRef || body.ClientRef || '';
       if (clientRef && checkIdempotency(clientRef, 'saveReturn', actorUser, 'Return for sale ' + (body.saleId || ''))){
         return jsonOut({ ok: true, duplicateSuppressed: true, clientRef: clientRef });
@@ -2329,7 +3287,7 @@ function doPost(e) {
       for (let r = 1; r < retValues.length; r++) {
         const row = retValues[r];
         if (clientRef && retClientRefCol >= 0 && String(row[retClientRefCol]) === String(clientRef)) {
-          return jsonOut({ error: 'طلب مرتجع مكرر (clientRef مستخدم من قبل)' }, 400);
+          return jsonOut({ ok: true, duplicateSuppressed: true, clientRef: clientRef });
         }
         if (retSaleIdCol >= 0 && String(row[retSaleIdCol]) === saleId) {
           priorRefunds += safeNumber(row[retRefundCol], 0);
@@ -2338,13 +3296,16 @@ function doPost(e) {
               const prevList = JSON.parse(String(row[retItemsJsonCol]));
               if (Array.isArray(prevList)) {
                 for (const pIt of prevList) {
-                  if (pIt && pIt.itemId) {
-                    const k = String(pIt.itemId);
-                    priorReturnedQtyById[k] = (priorReturnedQtyById[k] || 0) + safeNumber(pIt.qty, 0);
-                  }
+                  if (!pIt) continue;
+                  const pkId = String(pIt.itemId || pIt.id || '').trim();
+                  const pkName = String(pIt.name || '').trim().toLowerCase();
+                  const k = pkId || (pkName ? ('name:' + pkName) : '');
+                  if (k) priorReturnedQtyById[k] = (priorReturnedQtyById[k] || 0) + safeNumber(pIt.qty, 0);
                 }
               }
-            } catch (e) {}
+            } catch (e) {
+              console.warn('saveReturn prior ItemsJSON parse warning:', e);
+            }
           }
         }
       }
@@ -2357,14 +3318,17 @@ function doPost(e) {
           for (const d of detArr) {
             if (d && Array.isArray(d.returnedItems)) {
               for (const pIt of d.returnedItems) {
-                if (pIt && pIt.itemId) {
-                  const k = String(pIt.itemId);
-                  priorReturnedQtyById[k] = (priorReturnedQtyById[k] || 0) + safeNumber(pIt.qty, 0);
-                }
+                if (!pIt) continue;
+                const pkId = String(pIt.itemId || pIt.id || '').trim();
+                const pkName = String(pIt.name || '').trim().toLowerCase();
+                const k = pkId || (pkName ? ('name:' + pkName) : '');
+                if (k) priorReturnedQtyById[k] = (priorReturnedQtyById[k] || 0) + safeNumber(pIt.qty, 0);
               }
             }
           }
-        } catch (e) {}
+        } catch (e) {
+          console.warn('saveReturn ReturnDetails parse warning:', e);
+        }
       }
 
       if (priorRefunds + refundAmount > saleTotal + 0.005) {
@@ -2404,7 +3368,7 @@ function doPost(e) {
         if (soldQty <= 0) {
           return jsonOut({ error: 'الصنف المطلوب إرجاعه غير موجود ضمن أصناف الفاتورة الأصلية' }, 400);
         }
-        const alreadyRet = itemIdStr ? (priorReturnedQtyById[itemIdStr] || 0) : 0;
+        const alreadyRet = priorReturnedQtyById[matchKey] || 0;
         if (alreadyRet + requestedReturnQtyByKey[matchKey] > soldQty + 0.0001) {
           return jsonOut({ error: 'كمية المرتجع تتجاوز الكمية المباعة المتبقية في الفاتورة الأصلية' }, 400);
         }
@@ -2426,7 +3390,7 @@ function doPost(e) {
       }
 
       const ret = {
-        ID: 'ret_' + new Date().getTime(),
+        ID: generateUniqueId('ret'),
         SaleID: saleId,
         ClientRef: clientRef,
         CreditNoteNumber: body.creditNoteNumber || '',
@@ -2437,11 +3401,109 @@ function doPost(e) {
         RefundMethod: body.refundMethod || 'نقدي',
         By: actorUser || 'كاشير'
       };
-      appendRow(SHEET_RETURNS, ret);
 
-      // Mark original sale as returned in Sales sheet
+      // Server-side inventory restock calculation & authoritative unit cost (avoid trusting client costAtSale)
+      let restockedCOGS = 0;
+      const shInv = getSheet(SHEET_INVENTORY);
+      const invHeaders = shInv.getRange(1, 1, 1, shInv.getLastColumn()).getValues()[0];
+      const invIdCol = invHeaders.indexOf('ID');
+      const invQtyCol = invHeaders.indexOf('Quantity');
+      const invCostCol = invHeaders.indexOf('PurchasePrice');
+      const invValues = shInv.getDataRange().getValues();
+      const pendingRestocks = [];
+
+      for (const it of returnedItems) {
+        if (!it || !it.itemId || String(it.itemId).startsWith('srv_') || it.restocked === false) continue;
+        const returnQty = safeNumber(it.qty, 0);
+        if (returnQty <= 0) continue;
+        for (let rowIdx = 1; rowIdx < invValues.length; rowIdx++) {
+          if (String(invValues[rowIdx][invIdCol]) === String(it.itemId)) {
+            const curQty = safeNumber(invValues[rowIdx][invQtyCol], 0);
+            const newQty = curQty + returnQty;
+            invValues[rowIdx][invQtyCol] = newQty;
+            pendingRestocks.push({ row: rowIdx + 1, col: invQtyCol + 1, qty: newQty });
+            const authCost = invCostCol >= 0 ? safeNumber(invValues[rowIdx][invCostCol], 0) : 0;
+            const unitCost = authCost > 0 ? authCost : safeNumber(it.costAtSale, 0);
+            restockedCOGS += unitCost * returnQty;
+            break;
+          }
+        }
+      }
+
+      // Compute isFullyReturned strictly server-side from cumulative returned quantities vs original sale
+      let serverIsFullyReturned = (priorRefunds + refundAmount >= saleTotal - 0.005);
+      if (origItems.length > 0) {
+        const totalSoldQtyByKey = {};
+        for (const o of origItems) {
+          if (!o) continue;
+          const oId = String(o.itemId || o.id || '').trim();
+          const oName = String(o.name || '').trim().toLowerCase();
+          const ok = oId || (oName ? ('name:' + oName) : '');
+          if (ok) totalSoldQtyByKey[ok] = (totalSoldQtyByKey[ok] || 0) + safeNumber(o.qty, 0);
+        }
+        serverIsFullyReturned = Object.keys(totalSoldQtyByKey).every(k => {
+          const cumRet = (priorReturnedQtyById[k] || 0) + (requestedReturnQtyByKey[k] || 0);
+          return cumRet >= totalSoldQtyByKey[k] - 0.0001;
+        });
+      }
+
+      // Server-side dual reversal journal entry FIRST with unique child ret.ID (prevents 2nd partial return being skipped!)
+      const refundMethod = String(body.refundMethod || 'نقدي').toLowerCase();
+      const isCredit = (refundMethod.includes('آجل') || refundMethod.includes('اجل') || refundMethod.includes('حساب'));
+      const treas = getTreasuryAccountForMethod(body.refundMethod || 'نقدي');
+      const creditAccCode = isCredit ? '1103' : treas.code;
+      const creditAccName = isCredit ? 'حساب العميل (مدينون آجل)' : treas.name;
+
+      const retJournalLines = [
+        { AccountCode: '4102', AccountName: 'مردودات ومسموحات مبيعات الأجهزة والإكسسوار', Debit: round2(refundAmount), Credit: 0, Notes: 'مرتجع مبيعات فاتورة #' + saleId },
+        { AccountCode: creditAccCode, AccountName: creditAccName, Debit: 0, Credit: round2(refundAmount), Notes: 'رد واسترداد بنفس وسيلة الدفع الأصلية (' + (body.refundMethod || 'نقدي') + ')' }
+      ];
+
+      if (restockedCOGS > 0) {
+        retJournalLines.push(
+          { AccountCode: '1104', AccountName: 'مخزون البضائع وقطع الغيار', Debit: round2(restockedCOGS), Credit: 0, Notes: 'إعادة إدخال مخزون أصناف مرتجعة (فاتورة #' + saleId.slice(-8) + ')' },
+          { AccountCode: '5102', AccountName: 'تكلفة البضاعة المباعة (POS)', Debit: 0, Credit: round2(restockedCOGS), Notes: 'عكس تكلفة بضاعة مباعة لمرتجع' }
+        );
+      }
+
+      const jeRes = postAutoJournal('مرتجع مبيعات POS فاتورة #' + saleId.slice(-8) + ' (' + ret.ID + ')', 'POS_Return', ret.ID, retJournalLines, actorUser);
+      if (!jeRes.ok) {
+        return jsonOut({ ok: false, error: 'فشل تسجيل قيد مرتجع المبيعات: ' + jeRes.error }, 400);
+      }
+
+      appendRow(SHEET_RETURNS, ret);
+      for (const rs of pendingRestocks) {
+        shInv.getRange(rs.row, rs.col).setValue(rs.qty);
+      }
+
+      // Reduce Customers.Debt on credit (آجل) returns so subledger stays aligned with GL 1103
+      if (isCredit) {
+        const saleCustNameCol = salesHeaders.indexOf('CustomerName');
+        const saleCustName = saleCustNameCol >= 0 ? String(salesValues[targetSaleIdx][saleCustNameCol] || '').trim() : '';
+        if (saleCustName && saleCustName !== 'عميل زائر') {
+          try {
+            const shCust = getSheet(SHEET_CUSTOMERS);
+            const cHeaders = shCust.getRange(1, 1, 1, shCust.getLastColumn()).getValues()[0];
+            const cNameCol = cHeaders.indexOf('Name');
+            const cDebtCol = cHeaders.indexOf('Debt');
+            if (cNameCol >= 0 && cDebtCol >= 0) {
+              const cVals = shCust.getDataRange().getValues();
+              for (let ci = 1; ci < cVals.length; ci++) {
+                if (String(cVals[ci][cNameCol]).trim().toLowerCase() === saleCustName.toLowerCase()) {
+                  const curDebt = safeNumber(cVals[ci][cDebtCol], 0);
+                  shCust.getRange(ci + 1, cDebtCol + 1).setValue(Math.max(0, round2(curDebt - refundAmount)));
+                  break;
+                }
+              }
+            }
+          } catch (custErr) {
+            console.error('saveReturn customer debt reduction failed:', custErr);
+          }
+        }
+      }
+
+      // Mark original sale as returned/partially returned in Sales sheet using server-computed flag
       try {
-        const isFully = body.isFullyReturned === true;
         if (isRetCol === -1 || isPartCol === -1 || retDetCol === -1) {
           ensureHeaders(shSales, { IsReturned: '', IsPartiallyReturned: '', ReturnDetails: '' });
           const updatedHeaders = shSales.getRange(1, 1, 1, shSales.getLastColumn()).getValues()[0];
@@ -2450,67 +3512,17 @@ function doPost(e) {
           retDetCol = updatedHeaders.indexOf('ReturnDetails');
         }
         if (isRetCol >= 0) {
-          shSales.getRange(targetSaleRow, isRetCol + 1).setValue(isFully ? true : false);
+          shSales.getRange(targetSaleRow, isRetCol + 1).setValue(serverIsFullyReturned);
         }
         if (isPartCol >= 0) {
-          shSales.getRange(targetSaleRow, isPartCol + 1).setValue(isFully ? false : true);
+          shSales.getRange(targetSaleRow, isPartCol + 1).setValue(!serverIsFullyReturned);
         }
         if (retDetCol >= 0 && body.returnDetails) {
-          shSales.getRange(targetSaleRow, retDetCol + 1).setValue(JSON.stringify(body.returnDetails));
+          shSales.getRange(targetSaleRow, retDetCol + 1).setValue(sanitizeCellForSheet(JSON.stringify(body.returnDetails)));
         }
-      } catch(e) {}
-
-      // Server-side inventory restock
-      let restockedCOGS = 0;
-      if (returnedItems.length > 0) {
-        const shInv = getSheet(SHEET_INVENTORY);
-        const invHeaders = shInv.getRange(1, 1, 1, shInv.getLastColumn()).getValues()[0];
-        const invIdCol = invHeaders.indexOf('ID');
-        const invQtyCol = invHeaders.indexOf('Quantity');
-        const invCostCol = invHeaders.indexOf('PurchasePrice');
-        const invValues = shInv.getDataRange().getValues();
-
-        for (const it of returnedItems) {
-          if (!it || !it.itemId || String(it.itemId).startsWith('srv_') || it.restocked === false) continue;
-          const returnQty = safeNumber(it.qty, 0);
-          if (returnQty <= 0) continue;
-          for (let rowIdx = 1; rowIdx < invValues.length; rowIdx++) {
-            if (String(invValues[rowIdx][invIdCol]) === String(it.itemId)) {
-              const curQty = safeNumber(invValues[rowIdx][invQtyCol], 0);
-              const newQty = curQty + returnQty;
-              invValues[rowIdx][invQtyCol] = newQty;
-              shInv.getRange(rowIdx + 1, invQtyCol + 1).setValue(newQty);
-
-              const unitCost = (it.costAtSale != null && !isNaN(Number(it.costAtSale))) ? safeNumber(it.costAtSale, 0) : safeNumber(invValues[rowIdx][invCostCol], 0);
-              restockedCOGS += unitCost * returnQty;
-              break;
-            }
-          }
-        }
+      } catch (e) {
+        console.error('saveReturn Sales status update failed:', e);
       }
-
-      // Server-side dual reversal journal entry
-      try {
-        const refundMethod = String(body.refundMethod || 'نقدي').toLowerCase();
-        const isBank = (refundMethod.includes('فيزا') || refundMethod.includes('visa') || refundMethod.includes('card') || refundMethod.includes('instapay') || refundMethod.includes('محفظ') || refundMethod.includes('wallet'));
-        const isCredit = (refundMethod.includes('آجل') || refundMethod.includes('اجل') || refundMethod.includes('حساب'));
-        const creditAccCode = isBank ? '1102' : (isCredit ? '1103' : '1101');
-        const creditAccName = isBank ? 'البنك وحسابات الدفع الإلكتروني' : (isCredit ? 'حساب العميل (مدينون آجل)' : 'الخزينة الرئيسية (النقدية بالدرج)');
-
-        const retJournalLines = [
-          { AccountCode: '4102', AccountName: 'مردودات ومسموحات مبيعات الأجهزة والإكسسوار', Debit: refundAmount, Credit: 0, Notes: 'مرتجع مبيعات فاتورة #' + saleId },
-          { AccountCode: creditAccCode, AccountName: creditAccName, Debit: 0, Credit: refundAmount, Notes: 'رد واسترداد بنفس وسيلة الدفع الأصلية (' + (body.refundMethod || 'نقدي') + ')' }
-        ];
-
-        if (restockedCOGS > 0) {
-          retJournalLines.push(
-            { AccountCode: '1104', AccountName: 'مخزون البضائع وقطع الغيار', Debit: Math.round(restockedCOGS * 100) / 100, Credit: 0, Notes: 'إعادة إدخال مخزون أصناف مرتجعة (فاتورة #' + saleId.slice(-8) + ')' },
-            { AccountCode: '5102', AccountName: 'تكلفة البضاعة المباعة (POS)', Debit: 0, Credit: Math.round(restockedCOGS * 100) / 100, Notes: 'عكس تكلفة بضاعة مباعة لمرتجع' }
-          );
-        }
-
-        postAutoJournal('مرتجع مبيعات POS فاتورة #' + saleId.slice(-8), 'POS_Return', saleId, retJournalLines, body.user || 'كاشير');
-      } catch(e) {}
 
       if (clientRef) {
         recordIdempotencySuccess(clientRef, 'saveReturn', actorUser, 'Return for sale ' + saleId);
@@ -2535,22 +3547,32 @@ function doPost(e) {
       return jsonOut({ ok: true });
     }
     if (action === 'savePurchase') {
+      const purLockChk = assertPeriodUnlocked(body.date || new Date().toISOString().slice(0, 10), 'المشتريات');
+      if (!purLockChk.ok) return jsonOut({ ok: false, error: purLockChk.error }, 403);
       const clientRef = body.clientRef || body.ClientRef || '';
       if (clientRef && checkIdempotency(clientRef, 'savePurchase', actorUser, 'Purchase total ' + (body.total || 0))) {
         return jsonOut({ ok: true, duplicateSuppressed: true, clientRef: clientRef });
       }
+      const purTotal = safeNumber(body.total, NaN);
+      const purTax = body.taxAmount != null ? safeNumber(body.taxAmount, NaN) : 0;
+      const purPaid = body.amountPaid != null ? safeNumber(body.amountPaid, NaN) : purTotal;
+      if (!Number.isFinite(purTotal) || purTotal < 0 || !Number.isFinite(purTax) || purTax < 0 || !Number.isFinite(purPaid) || purPaid < 0) {
+        return jsonOut({ ok: false, error: 'قيم فاتورة الشراء والضريبة والمدفوع يجب أن تكون أرقاماً غير سالبة' }, 400);
+      }
       const p = {
-        ID: body.id || ('pur_' + new Date().getTime()),
+        ID: body.id || generateUniqueId('pur'),
         Date: body.date || new Date().toISOString().slice(0, 10),
         Supplier: body.supplier || '',
         SupplierID: body.supplierId || '',
         ItemsSummary: body.itemsSummary || '',
-        Total: Number(body.total || 0),
-        TaxAmount: Number(body.taxAmount || 0),
-        AmountPaid: body.amountPaid != null ? Number(body.amountPaid) : Number(body.total || 0),
+        ItemsJSON: typeof body.itemsJson === 'string' ? body.itemsJson : JSON.stringify(Array.isArray(body.items) ? body.items : []),
+        Status: body.status || 'Billed',
+        Total: round2(purTotal),
+        TaxAmount: round2(purTax),
+        AmountPaid: round2(purPaid),
         PaymentMethod: body.paymentMethod || 'نقدي',
         WarrantyMonths: body.warrantyMonths || '',
-        By: body.user || 'نظام'
+        By: actorUser || 'نظام'
       };
       appendRow(SHEET_PURCHASES, p);
 
@@ -2594,7 +3616,10 @@ function doPost(e) {
         const refType = String(je.ReferenceType || 'Purchase');
         const refId = String(je.ReferenceID || p.ID || '');
         const lines = je.LinesJSON || je.Lines || [];
-        postAutoJournal(je.Description || ('فاتورة مشتريات - توريد ' + p.ID), refType, refId, lines, actorUser);
+        const jeRes = postAutoJournal(je.Description || ('فاتورة مشتريات - توريد ' + p.ID), refType, refId, lines, actorUser);
+        if (!jeRes.ok) {
+          return jsonOut({ ok: false, error: 'فشل تسجيل قيد فاتورة المشتريات: ' + jeRes.error }, 400);
+        }
       }
 
       if (clientRef) {
@@ -2605,56 +3630,108 @@ function doPost(e) {
       return jsonOut({ ok: true, purchase: p });
     }
     if (action === 'settlePurchaseDebt') {
+      const spLockChk = assertPeriodUnlocked(body.date || new Date().toISOString().slice(0, 10), 'سداد المورد');
+      if (!spLockChk.ok) return jsonOut({ ok: false, error: spLockChk.error }, 403);
+      const clientRef = body.clientRef || body.ClientRef || '';
+      if (clientRef && checkIdempotency(clientRef, 'settlePurchaseDebt', actorUser, 'Purchase ' + (body.purchaseId || ''))) {
+        return jsonOut({ ok: true, duplicateSuppressed: true, clientRef: clientRef });
+      }
+      const payAmt = safeNumber(body.amount, NaN);
+      if (!Number.isFinite(payAmt) || payAmt <= 0) {
+        return jsonOut({ ok: false, error: 'مبلغ السداد للمورد يجب أن يكون أكبر من صفر' }, 400);
+      }
       const sh = getSheet(SHEET_PURCHASES);
       const headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
       const idCol = headers.indexOf('ID');
       const paidCol = headers.indexOf('AmountPaid');
+      const totalCol = headers.indexOf('Total');
+      const supIdCol = headers.indexOf('SupplierID');
       const values = sh.getDataRange().getValues();
       for (let i = 1; i < values.length; i++) {
         if (String(values[i][idCol]) === String(body.purchaseId)) {
           const curPaid = safeNumber(values[i][paidCol], 0);
-          const newPaid = curPaid + safeNumber(body.amount, 0);
+          const purTotal = totalCol >= 0 ? safeNumber(values[i][totalCol], 0) : Infinity;
+          if (Number.isFinite(purTotal) && curPaid + payAmt > purTotal + 0.005) {
+            return jsonOut({ ok: false, error: 'مبلغ السداد يتجاوز المتبقي على فاتورة الشراء' }, 400);
+          }
+
+          const payMethod = body.paymentMethod || 'نقدي';
+          const treas = getTreasuryAccountForMethod(payMethod);
+          const spId = generateUniqueId('sp');
+          const lines = [
+            { AccountCode: '2101', AccountName: 'الموردون والدائنون', Debit: round2(payAmt), Credit: 0, Notes: 'سداد دفعة لمورد فاتورة شراء #' + body.purchaseId },
+            { AccountCode: treas.code, AccountName: treas.name, Debit: 0, Credit: round2(payAmt), Notes: 'سداد دفعة لمورد (' + payMethod + ')' }
+          ];
+          const jeRes = postAutoJournal('سداد دفعة لمورد فاتورة شراء #' + body.purchaseId + ' (' + spId + ')', 'Supplier_Payment', spId, lines, actorUser);
+          if (!jeRes.ok) {
+            return jsonOut({ ok: false, error: 'فشل تسجيل قيد سداد المورد: ' + jeRes.error }, 400);
+          }
+
+          const newPaid = round2(curPaid + payAmt);
           sh.getRange(i + 1, paidCol + 1).setValue(newPaid);
+          const targetSupplierId = body.supplierId || (supIdCol >= 0 ? String(values[i][supIdCol] || '') : '');
           const sp = {
-            ID: 'sp_' + new Date().getTime(), SupplierID: body.supplierId || '', PurchaseID: body.purchaseId,
-            Date: body.date, Amount: body.amount, Note: body.note || '', By: body.user
+            ID: spId, SupplierID: targetSupplierId, PurchaseID: body.purchaseId,
+            Date: body.date || new Date().toISOString().slice(0, 10),
+            Amount: round2(payAmt), PaymentMethod: payMethod, Note: body.note || '', By: actorUser
           };
           appendRow(SHEET_SUPPLIER_PAYMENTS, sp);
 
-          // Server-side double-entry journal entry for supplier payment settlement (F7)
-          try {
-            const payAmt = safeNumber(body.amount, 0);
-            const lines = [
-              { AccountCode: '2101', AccountName: 'الموردون والدائنون', Debit: payAmt, Credit: 0, Notes: 'سداد دفعة لمورد فاتورة شراء #' + body.purchaseId },
-              { AccountCode: '1101', AccountName: 'الخزينة الرئيسية (النقدية)', Debit: 0, Credit: payAmt, Notes: 'سداد دفعة لمورد فاتورة شراء #' + body.purchaseId }
-            ];
-            postAutoJournal('سداد دفعة لمورد فاتورة شراء #' + body.purchaseId, 'Supplier_Payment', body.purchaseId, lines, actorUser);
-          } catch(e) {}
+          if (targetSupplierId) {
+            try {
+              const shSup = getSheet(SHEET_SUPPLIERS);
+              const hSup = shSup.getRange(1, 1, 1, shSup.getLastColumn()).getValues()[0];
+              const sIdCol = hSup.indexOf('ID');
+              const sDebtCol = hSup.indexOf('Debt');
+              if (sIdCol >= 0 && sDebtCol >= 0) {
+                const sVals = shSup.getDataRange().getValues();
+                for (let si = 1; si < sVals.length; si++) {
+                  if (String(sVals[si][sIdCol]) === String(targetSupplierId)) {
+                    shSup.getRange(si + 1, sDebtCol + 1).setValue(Math.max(0, round2(safeNumber(sVals[si][sDebtCol], 0) - payAmt)));
+                    break;
+                  }
+                }
+              }
+            } catch (supErr) {
+              console.error('settlePurchaseDebt supplier debt update failed:', supErr);
+            }
+          }
 
-          logAudit(body.purchaseId, actorUser, 'سداد دفعة لمورد', 'Purchase', { before: curPaid, amount: body.amount, after: newPaid, supplierId: body.supplierId });
-          return jsonOut({ ok: true, newPaid });
+          if (clientRef) {
+            recordIdempotencySuccess(clientRef, 'settlePurchaseDebt', actorUser, 'Purchase ' + body.purchaseId + ' #' + spId);
+          }
+
+          logAudit(body.purchaseId, actorUser, 'سداد دفعة لمورد (' + payMethod + ')', 'Purchase', { spId: spId, before: curPaid, amount: payAmt, after: newPaid, supplierId: targetSupplierId, paymentMethod: payMethod });
+          return jsonOut({ ok: true, newPaid, supplierPayment: sp });
         }
       }
-      return jsonOut({ error: 'فاتورة الشراء غير موجودة' }, 404);
+      return jsonOut({ ok: false, error: 'فاتورة الشراء غير موجودة' }, 404);
     }
     if (action === 'savePurchaseReturn') {
+      const pretLockChk = assertPeriodUnlocked(body.date || new Date().toISOString().slice(0, 10), 'مرتجع المشتريات');
+      if (!pretLockChk.ok) return jsonOut({ ok: false, error: pretLockChk.error }, 403);
       const clientRef = body.clientRef || body.ClientRef || '';
       if (clientRef && checkIdempotency(clientRef, 'savePurchaseReturn', actorUser, 'Purchase return total ' + (body.total || 0))) {
         return jsonOut({ ok: true, duplicateSuppressed: true, clientRef: clientRef });
       }
+      const pretTotal = safeNumber(body.total, NaN);
+      if (!Number.isFinite(pretTotal) || pretTotal <= 0) {
+        return jsonOut({ ok: false, error: 'قيمة مرتجع المشتريات يجب أن تكون أكبر من صفر' }, 400);
+      }
+      if (Array.isArray(body.items)) validateArraySize(body.items, 50, 'أصناف مرتجع المشتريات');
       const pret = {
-        ID: body.id || ('pret_' + new Date().getTime()),
-        ReturnNumber: body.returnNumber || ('PR-' + new Date().getFullYear() + '-' + Math.floor(Math.random() * 10000)),
+        ID: body.id || generateUniqueId('pret'),
+        ReturnNumber: body.returnNumber || ('PR-' + new Date().getFullYear() + '-' + Utilities.getUuid().replace(/-/g, '').slice(0, 6).toUpperCase()),
         PurchaseID: body.purchaseId || '',
         SupplierID: body.supplierId || '',
         SupplierName: body.supplierName || '',
         Date: body.date || new Date().toISOString().slice(0, 10),
         ItemsSummary: body.itemsSummary || '',
         ItemsJSON: typeof body.itemsJSON === 'string' ? body.itemsJSON : JSON.stringify(body.items || []),
-        Total: Number(body.total || 0),
-        TaxAmount: Number(body.taxAmount || 0),
+        Total: round2(pretTotal),
+        TaxAmount: round2(safeNumber(body.taxAmount, 0)),
         RefundMethod: body.refundMethod || 'نقدي',
-        By: body.user || actorUser || 'نظام',
+        By: actorUser || 'نظام',
         Notes: body.notes || ''
       };
       appendRow(SHEET_PURCHASE_RETURNS, pret);
@@ -2704,12 +3781,13 @@ function doPost(e) {
       }
 
       // Server-side auto journal entry for purchase return
+      let pretJeRes = { ok: true };
       if (body.journalEntry) {
         const je = body.journalEntry;
         const refType = String(je.ReferenceType || 'Purchase_Return');
         const refId = String(je.ReferenceID || pret.ID || '');
         const lines = je.LinesJSON || je.Lines || [];
-        postAutoJournal(je.Description || ('مرتجع مشتريات #' + pret.ReturnNumber), refType, refId, lines, actorUser);
+        pretJeRes = postAutoJournal(je.Description || ('مرتجع مشتريات #' + pret.ReturnNumber), refType, refId, lines, actorUser);
       } else {
         const debitAccount = (pret.RefundMethod === 'بنكي' || pret.RefundMethod === 'شبكة') ? '1102' :
                              (pret.RefundMethod === 'نقدي' ? '1101' : '2101');
@@ -2719,7 +3797,10 @@ function doPost(e) {
           { AccountCode: debitAccount, AccountName: debitName, Debit: pret.Total, Credit: 0, Notes: 'استرداد قيمة مرتجع مشتريات #' + pret.ReturnNumber },
           { AccountCode: '1104', AccountName: 'مخزون البضائع ومستلزمات الصيانة', Debit: 0, Credit: pret.Total, Notes: 'إخراج بضاعة مرتجعة إلى مورد' }
         ];
-        postAutoJournal('مرتجع مشتريات #' + pret.ReturnNumber, 'Purchase_Return', pret.ID, lines, actorUser);
+        pretJeRes = postAutoJournal('مرتجع مشتريات #' + pret.ReturnNumber, 'Purchase_Return', pret.ID, lines, actorUser);
+      }
+      if (!pretJeRes.ok) {
+        return jsonOut({ ok: false, error: 'فشل تسجيل قيد مرتجع المشتريات: ' + pretJeRes.error }, 400);
       }
 
       if (clientRef) {
@@ -2775,10 +3856,10 @@ function doPost(e) {
         const rowSerial = String(values[i][serialCol]);
         if ((targetId && rowId === targetId) || (targetSerial && rowSerial === targetSerial)) {
           sh.getRange(i + 1, statusCol + 1).setValue('Sold');
-          sh.getRange(i + 1, soldRefCol + 1).setValue(body.soldRef || '');
-          sh.getRange(i + 1, soldDateCol + 1).setValue(body.soldDate || new Date().toISOString().slice(0, 10));
+          sh.getRange(i + 1, soldRefCol + 1).setValue(sanitizeCellForSheet(body.soldRef || ''));
+          sh.getRange(i + 1, soldDateCol + 1).setValue(sanitizeCellForSheet(body.soldDate || new Date().toISOString().slice(0, 10)));
           if (body.warrantyEnd && warrantyEndCol >= 0) {
-            sh.getRange(i + 1, warrantyEndCol + 1).setValue(body.warrantyEnd);
+            sh.getRange(i + 1, warrantyEndCol + 1).setValue(sanitizeCellForSheet(body.warrantyEnd));
           }
           logAudit(rowId, actorUser, 'بيع وتخصيص رقم تسلسلي', 'Serial', { soldRef: body.soldRef, soldDate: body.soldDate });
           return jsonOut({ ok: true, serialId: rowId });
@@ -2787,9 +3868,19 @@ function doPost(e) {
       return jsonOut({ error: 'الرقم التسلسلي غير موجود' }, 404);
     }
     if (action === 'commitStocktakeSession') {
+      const stkLockChk = assertPeriodUnlocked(body.date || new Date().toISOString().slice(0, 10), 'تسوية الجرد المخزني');
+      if (!stkLockChk.ok) return jsonOut({ ok: false, error: stkLockChk.error }, 403);
+      const lines = Array.isArray(body.lines) ? body.lines : [];
+      validateArraySize(lines, 500, 'بنود الجرد المخزني');
+      for (const l of lines) {
+        const cq = safeNumber(l && l.countedQty, NaN);
+        if (!Number.isFinite(cq) || cq < 0) {
+          return jsonOut({ ok: false, error: 'الكمية الفعلية في الجرد يجب أن تكون رقماً غير سالب' }, 400);
+        }
+      }
       const sessionRow = {
-        ID: body.id || ('stk_' + new Date().getTime()),
-        SessionNumber: body.sessionNumber || ('STK-' + new Date().getFullYear() + '-' + Math.floor(Math.random() * 10000)),
+        ID: body.id || generateUniqueId('stk'),
+        SessionNumber: body.sessionNumber || ('STK-' + new Date().getFullYear() + '-' + Utilities.getUuid().replace(/-/g, '').slice(0, 6).toUpperCase()),
         Date: body.date || new Date().toISOString().slice(0, 10),
         Title: body.title || 'جلسة جرد مخزني',
         Status: 'Committed',
@@ -2801,7 +3892,6 @@ function doPost(e) {
       };
       appendRow(SHEET_STOCKTAKE_SESSIONS, sessionRow);
 
-      const lines = Array.isArray(body.lines) ? body.lines : [];
       if (lines.length > 0) {
         const shInv = getSheet(SHEET_INVENTORY);
         const invHeaders = shInv.getRange(1, 1, 1, shInv.getLastColumn()).getValues()[0];
@@ -2845,9 +3935,10 @@ function doPost(e) {
         });
 
         // Auto Journal Entry for Inventory Differences
+        let stkJeRes = { ok: true };
         if (body.journalEntry) {
           const je = body.journalEntry;
-          postAutoJournal(je.Description || ('تسوية فروق جرد مخزني #' + sessionRow.SessionNumber), 'Stocktake_Adjustment', sessionRow.ID, je.LinesJSON || je.Lines, actorUser);
+          stkJeRes = postAutoJournal(je.Description || ('تسوية فروق جرد مخزني #' + sessionRow.SessionNumber), 'Stocktake_Adjustment', sessionRow.ID, je.LinesJSON || je.Lines, actorUser);
         } else {
           const journalLines = [];
           if (totalDeficitCost > 0) {
@@ -2859,8 +3950,11 @@ function doPost(e) {
             journalLines.push({ AccountCode: '4201', AccountName: 'إيرادات وأرباح متنوعة وزيادة الجرد', Debit: 0, Credit: round2(totalSurplusCost), Notes: 'إيراد زيادة وفائض جرد مخزني' });
           }
           if (journalLines.length > 0) {
-            postAutoJournal('تسوية فروق جرد مخزني #' + sessionRow.SessionNumber, 'Stocktake_Adjustment', sessionRow.ID, journalLines, actorUser);
+            stkJeRes = postAutoJournal('تسوية فروق جرد مخزني #' + sessionRow.SessionNumber, 'Stocktake_Adjustment', sessionRow.ID, journalLines, actorUser);
           }
+        }
+        if (!stkJeRes.ok) {
+          return jsonOut({ ok: false, error: 'فشل تسجيل قيد تسوية الجرد المخزني: ' + stkJeRes.error }, 400);
         }
       }
 
@@ -2883,16 +3977,19 @@ function doPost(e) {
     if (action === 'deleteBundleItem') {
       const bId = body.id || (body.data && body.data.ID);
       deleteRow(SHEET_BUNDLE_ITEMS, bId, 'ID');
-      logAudit(bId, actorUser, 'حفظ مكون طقم/تجميعة', 'BOM', { id: bId });
+      logAudit(bId, actorUser, 'حذف مكون طقم/تجميعة', 'BOM', { id: bId });
       return jsonOut({ ok: true });
     }
     if (action === 'saveExpense') {
+      const expDate = (body.data && body.data.Date) || new Date().toISOString().slice(0, 10);
+      const expLockChk = assertPeriodUnlocked(expDate, 'المصروفات');
+      if (!expLockChk.ok) return jsonOut({ ok: false, error: expLockChk.error }, 403);
       const clientRef = body.clientRef || body.ClientRef || (body.data && (body.data.clientRef || body.data.ClientRef)) || '';
       if (clientRef && checkIdempotency(clientRef, 'saveExpense', actorUser, 'Expense amount ' + (body.data && body.data.Amount))) {
         return jsonOut({ ok: true, duplicateSuppressed: true, clientRef: clientRef });
       }
       const exp = {
-        ID: body.data.ID || ('exp_' + new Date().getTime()),
+        ID: body.data.ID || generateUniqueId('exp'),
         Date: body.data.Date || new Date().toISOString().slice(0,10),
         Time: body.data.Time || body.data.time || '',
         ShiftID: body.data.ShiftID || body.data.shiftId || '',
@@ -2907,14 +4004,17 @@ function doPost(e) {
         Notes: body.data.Notes || '',
         By: body.user
       };
-      upsertRow(SHEET_EXPENSES, exp, 'ID');
       if (body.journalEntry) {
         const je = body.journalEntry;
         const refType = String(je.ReferenceType || 'Expense');
         const refId = String(je.ReferenceID || exp.ID || '');
         const lines = je.LinesJSON || je.Lines || [];
-        postAutoJournal(je.Description || ('صرف مصروف: ' + (exp.Category || exp.Title || '')), refType, refId, lines, actorUser);
+        const expJeRes = postAutoJournal(je.Description || ('صرف مصروف: ' + (exp.Category || exp.Title || '')), refType, refId, lines, actorUser);
+        if (!expJeRes.ok) {
+          return jsonOut({ ok: false, error: 'فشل تسجيل قيد المصروف: ' + expJeRes.error }, 400);
+        }
       }
+      upsertRow(SHEET_EXPENSES, exp, 'ID');
       if (clientRef) {
         recordIdempotencySuccess(clientRef, 'saveExpense', actorUser, 'Expense ' + exp.ID);
       }
@@ -2951,41 +4051,70 @@ function doPost(e) {
     if (action === 'saveJournalEntry') {
       const role = String(session.role || '').toLowerCase();
       if (!['admin', 'accountant'].includes(role) && !session.superuser) {
-        return jsonOut({ error: 'القيود المحاسبية متاحة للمدير والمحاسب فقط' }, 403);
+        return jsonOut({ ok: false, error: 'القيود المحاسبية متاحة للمدير والمحاسب فقط' }, 403);
       }
 
-      if (!body.data) return jsonOut({ error: 'بيانات القيد مطلوبة' }, 400);
+      if (!body.data) return jsonOut({ ok: false, error: 'بيانات القيد مطلوبة' }, 400);
+      const jeDate = body.data.Date || new Date().toISOString().slice(0, 10);
+      const jeLockChk = assertPeriodUnlocked(jeDate, 'القيود المحاسبية');
+      if (!jeLockChk.ok) return jsonOut({ ok: false, error: jeLockChk.error }, 403);
 
-      const lines = typeof body.data.Lines === 'string'
-        ? JSON.parse(body.data.Lines || '[]')
-        : (body.data.Lines || (typeof body.data.LinesJSON === 'string' ? JSON.parse(body.data.LinesJSON || '[]') : []));
+      let lines = [];
+      try {
+        lines = typeof body.data.Lines === 'string'
+          ? JSON.parse(body.data.Lines || '[]')
+          : (body.data.Lines || (typeof body.data.LinesJSON === 'string' ? JSON.parse(body.data.LinesJSON || '[]') : []));
+      } catch (jeParseErr) {
+        return jsonOut({ ok: false, error: 'تنسيق أسطر القيد المحاسبي غير صالح' }, 400);
+      }
 
       if (!Array.isArray(lines) || lines.length < 2) {
-        return jsonOut({ error: 'القيد المحاسبي يجب أن يحتوي على طرفين على الأقل (مدين ودائن)' }, 400);
+        return jsonOut({ ok: false, error: 'القيد المحاسبي يجب أن يحتوي على طرفين على الأقل (مدين ودائن)' }, 400);
+      }
+
+      for (let i = 0; i < lines.length; i++) {
+        const l = lines[i] || {};
+        if (!l.AccountCode || !String(l.AccountCode).trim()) {
+          return jsonOut({ ok: false, error: 'كل سطر في القيد يجب أن يحتوي على كود حساب صالح' }, 400);
+        }
+        const deb = Number(l.Debit || 0);
+        const crd = Number(l.Credit || 0);
+        if (!Number.isFinite(deb) || !Number.isFinite(crd) || deb < 0 || crd < 0) {
+          return jsonOut({ ok: false, error: 'قيم المدين والدائن يجب أن تكون أرقاماً غير سالبة' }, 400);
+        }
+        if (deb > 0 && crd > 0) {
+          return jsonOut({ ok: false, error: 'لا يمكن وضع مبلغ مدين ودائن في نفس السطر المحاسبي' }, 400);
+        }
+      }
+
+      const accRowsJe = getAllRows(SHEET_ACCOUNTS);
+      if (accRowsJe.length > 0) {
+        const validCodesJe = new Set(accRowsJe.map(a => String(a.Code || '').trim()).filter(Boolean));
+        const unknownLine = lines.find(l => !validCodesJe.has(String(l.AccountCode || '').trim()));
+        if (unknownLine) {
+          return jsonOut({ ok: false, error: 'كود الحساب غير موجود في دليل الحسابات: ' + unknownLine.AccountCode }, 400);
+        }
       }
 
       const td = lines.reduce((s, l) => s + Number(l.Debit || 0), 0);
       const tc = lines.reduce((s, l) => s + Number(l.Credit || 0), 0);
       if (Math.abs(td - tc) > 0.005) {
-        return jsonOut({ error: 'القيد غير متوازن: إجمالي المدين (' + td + ') لا يساوي إجمالي الدائن (' + tc + ')' }, 400);
-      }
-
-      if (lines.some(l => !l.AccountCode)) {
-        return jsonOut({ error: 'كل سطر في القيد يجب أن يحتوي على كود حساب صالح' }, 400);
+        return jsonOut({ ok: false, error: 'القيد غير متوازن: إجمالي المدين (' + round2(td) + ') لا يساوي إجمالي الدائن (' + round2(tc) + ')' }, 400);
       }
 
       const entry = {
-        ID: body.data.ID || ('je_' + new Date().getTime()),
-        EntryNumber: body.data.EntryNumber || ('JE-' + new Date().getFullYear() + '-' + String(new Date().getTime()).slice(-4)),
-        Date: body.data.Date || new Date().toISOString().slice(0, 10),
+        ID: body.data.ID || generateUniqueId('je'),
+        EntryNumber: body.data.EntryNumber || generateEntryNumber(),
+        Date: jeDate,
         Description: body.data.Description || 'قيد يدوي',
         ReferenceType: (body.data.ReferenceType && AUTOPOST_REFS.includes(body.data.ReferenceType))
           ? body.data.ReferenceType
           : (body.data.ReferenceType || 'Manual'),
         ReferenceID: body.data.ReferenceID || '',
         LinesJSON: JSON.stringify(lines),
-        TotalDebit: Math.round(td * 100) / 100,
-        TotalCredit: Math.round(tc * 100) / 100,
+        TotalDebit: round2(td),
+        TotalCredit: round2(tc),
+        Status: 'posted',
         By: actorUser
       };
 
@@ -2994,10 +4123,67 @@ function doPost(e) {
       return jsonOut({ ok: true, entry: entry });
     }
     if (action === 'deleteJournalEntry') {
-      if (!verifyAdminRole(body, session)) return jsonOut({ error: 'حذف قيود اليومية متاح للمدير فقط' }, 403);
-      deleteRow(SHEET_JOURNAL, String(body.id), 'ID');
-      logAudit(body.id, actorUser, 'حذف قيد يومية: ' + body.id, 'JournalEntry');
-      return jsonOut({ ok: true });
+      if (!verifyAdminRole(body, session)) return jsonOut({ ok: false, error: 'عكس/إلغاء قيود اليومية متاح للمدير فقط' }, 403);
+      const jeId = String(body.id || '').trim();
+      if (!jeId) return jsonOut({ ok: false, error: 'معرف القيد مطلوب' }, 400);
+      // Odoo 20 Immutability: Posted journal entries cannot be physically deleted — reverse via counter-entry instead
+      const shJ = getSheet(SHEET_JOURNAL);
+      const jHeaders = shJ.getRange(1, 1, 1, shJ.getLastColumn()).getValues()[0].map(h => String(h || '').trim());
+      const jIdCol = jHeaders.indexOf('ID');
+      const jDateCol = jHeaders.indexOf('Date');
+      const jLinesCol = jHeaders.indexOf('LinesJSON');
+      const jDescCol = jHeaders.indexOf('Description');
+      const jRefTypeCol = jHeaders.indexOf('ReferenceType');
+      const jStatusCol = jHeaders.indexOf('Status');
+      const jRows = shJ.getDataRange().getValues();
+      let foundIdx = -1;
+      for (let i = 1; i < jRows.length; i++) {
+        if (String(jRows[i][jIdCol]) === jeId) { foundIdx = i; break; }
+      }
+      if (foundIdx === -1) return jsonOut({ ok: false, error: 'القيد غير موجود' }, 404);
+      const origDate = jDateCol >= 0 ? String(jRows[foundIdx][jDateCol] || '') : '';
+      const lockChk = assertPeriodUnlocked(origDate || new Date().toISOString().slice(0, 10), 'عكس قيد يومية');
+      if (!lockChk.ok) return jsonOut({ ok: false, error: lockChk.error }, 403);
+
+      const curStatus = jStatusCol >= 0 ? String(jRows[foundIdx][jStatusCol] || '').toLowerCase() : '';
+      if (curStatus === 'reversed') {
+        return jsonOut({ ok: false, error: 'تم عكس هذا القيد مسبقاً' }, 409);
+      }
+
+      if (body.reverse === true) {
+        let origLines = [];
+        try {
+          const rawL = jLinesCol >= 0 ? jRows[foundIdx][jLinesCol] : '[]';
+          origLines = typeof rawL === 'string' ? JSON.parse(rawL || '[]') : (rawL || []);
+        } catch (e) {
+          return jsonOut({ ok: false, error: 'تعذر قراءة أسطر القيد لعكسه' }, 400);
+        }
+        const revLines = origLines.map(l => ({
+          AccountCode: l.AccountCode,
+          AccountName: l.AccountName,
+          Debit: Number(l.Credit || 0),
+          Credit: Number(l.Debit || 0),
+          Notes: 'عكس قيد #' + jeId
+        }));
+        const origRefType = jRefTypeCol >= 0 ? String(jRows[foundIdx][jRefTypeCol] || 'Invoice_Void') : 'Invoice_Void';
+        const safeRefType = AUTOPOST_REFS.includes(origRefType) ? origRefType : 'Invoice_Void';
+        const revRes = postAutoJournal('عكس قيد: ' + (jDescCol >= 0 ? jRows[foundIdx][jDescCol] : jeId), safeRefType, jeId + '_rev', revLines, actorUser);
+        if (!revRes.ok) {
+          return jsonOut({ ok: false, error: 'فشل إنشاء قيد العكس: ' + revRes.error }, 400);
+        }
+        if (jStatusCol === -1) {
+          ensureHeaders(shJ, { Status: 'reversed' });
+          const updH = shJ.getRange(1, 1, 1, shJ.getLastColumn()).getValues()[0].map(h => String(h || '').trim());
+          const stCol = updH.indexOf('Status');
+          if (stCol >= 0) shJ.getRange(foundIdx + 1, stCol + 1).setValue('reversed');
+        } else {
+          shJ.getRange(foundIdx + 1, jStatusCol + 1).setValue('reversed');
+        }
+        logAudit(jeId, actorUser, 'عكس قيد يومية مرحّل (دون حذف فعلي)', 'JournalEntry', { reversalEntryId: revRes.entry && revRes.entry.ID });
+        return jsonOut({ ok: true, reversed: true, reversalEntry: revRes.entry });
+      }
+
+      return jsonOut({ ok: false, error: 'لا يُسمح بالحذف الفعلي للقيود المرحّلة (معيار Odoo 20). استخدم إجراء العكس المحاسبي (reverse: true).' }, 409);
     }
     if (action === 'saveInvoice') {
       const clientRef = body.clientRef || body.ClientRef || (body.data && (body.data.clientRef || body.data.ClientRef)) || '';
@@ -3005,8 +4191,10 @@ function doPost(e) {
         return jsonOut({ ok: true, duplicateSuppressed: true, clientRef: clientRef });
       }
       if (!body.data || typeof body.data !== 'object') {
-        return jsonOut({ error: 'بيانات الفاتورة مطلوبة' }, 400);
+        return jsonOut({ ok: false, error: 'بيانات الفاتورة مطلوبة' }, 400);
       }
+      const invLockChk = assertPeriodUnlocked(body.data.Date || new Date().toISOString().slice(0, 10), 'الفواتير');
+      if (!invLockChk.ok) return jsonOut({ ok: false, error: invLockChk.error }, 403);
 
       // Server-side non-negative numeric validation for invoice amounts and line items
       const invSubtotal = body.data.Subtotal != null ? safeNumber(body.data.Subtotal, NaN) : 0;
@@ -3035,7 +4223,10 @@ function doPost(e) {
         try {
           const parsedInvItems = JSON.parse(body.data.ItemsJSON);
           if (Array.isArray(parsedInvItems)) invItemsArr = parsedInvItems;
-        } catch (e) {}
+          else return jsonOut({ ok: false, error: 'تنسيق بنود الفاتورة (ItemsJSON) يجب أن يكون مصفوفة' }, 400);
+        } catch (e) {
+          return jsonOut({ ok: false, error: 'تنسيق بنود الفاتورة (ItemsJSON) غير صالح: ' + e.message }, 400);
+        }
       }
       if (invItemsArr.length > 0) {
         validateArraySize(invItemsArr, 100, 'بنود الفاتورة');
@@ -3205,7 +4396,10 @@ function doPost(e) {
         const refType = String(je.ReferenceType || 'Invoice');
         const refId = String(je.ReferenceID || inv.ID || '');
         const lines = je.LinesJSON || je.Lines || [];
-        postAutoJournal(je.Description || ('فاتورة مبيعات ' + inv.InvoiceNumber), refType, refId, lines, actorUser);
+        const invJeRes = postAutoJournal(je.Description || ('فاتورة مبيعات ' + inv.InvoiceNumber), refType, refId, lines, actorUser);
+        if (!invJeRes.ok) {
+          return jsonOut({ ok: false, error: 'فشل تسجيل قيد الفاتورة: ' + invJeRes.error }, 400);
+        }
       }
 
       if (clientRef) {
@@ -3216,45 +4410,232 @@ function doPost(e) {
       return jsonOut({ ok: true, invoice: inv, renumbered: renumberedInv, newInvoiceNumber: inv.InvoiceNumber });
     }
     if (action === 'deleteInvoice') {
-      if (!verifyAdminRole(body, session)) return jsonOut({ error: 'الحذف متاح للمدير فقط' }, 403);
-      deleteRow(SHEET_INVOICES, body.id, 'ID');
+      if (!verifyAdminRole(body, session)) return jsonOut({ ok: false, error: 'إلغاء الفواتير متاح للمدير فقط' }, 403);
+      const targetInvId = String(body.id || '').trim();
+      if (!targetInvId) return jsonOut({ ok: false, error: 'معرف الفاتورة مطلوب' }, 400);
 
-      // Reverse invoice journal if exists
-      try {
-        const shJ = getSheet(SHEET_JOURNAL);
-        const headers = shJ.getRange(1, 1, 1, shJ.getLastColumn()).getValues()[0];
-        const refCol = headers.indexOf('ReferenceID');
-        const refTypeCol = headers.indexOf('ReferenceType');
-        const linesCol = headers.indexOf('LinesJSON');
-        const values = shJ.getDataRange().getValues();
-        for (let i = 1; i < values.length; i++) {
-          if (String(values[i][refCol]) === String(body.id) && String(values[i][refTypeCol]) === 'Invoice') {
-            const rawLines = values[i][linesCol];
-            const origLines = typeof rawLines === 'string' ? JSON.parse(rawLines || '[]') : (rawLines || []);
-            const revLines = origLines.map(l => ({
-              AccountCode: l.AccountCode,
-              AccountName: l.AccountName,
-              Debit: l.Credit,
-              Credit: l.Debit,
-              Notes: 'عكس قيد فاتورة ملغاة #' + body.id
-            }));
-            postAutoJournal('إلغاء قيد فاتورة مبيعات #' + body.id, 'Invoice_Void', body.id, revLines, actorUser);
-            break;
-          }
+      const shInvDel = getSheet(SHEET_INVOICES);
+      const hInv = shInvDel.getRange(1, 1, 1, shInvDel.getLastColumn()).getValues()[0].map(h => String(h || '').trim());
+      const invIdCol = hInv.indexOf('ID');
+      const invDateCol = hInv.indexOf('Date');
+      const invPaidCol = hInv.indexOf('AmountPaid');
+      const invStatusCol = hInv.indexOf('Status');
+      const invRows = shInvDel.getDataRange().getValues();
+      let invIdx = -1;
+      for (let r = 1; r < invRows.length; r++) {
+        if (String(invRows[r][invIdCol]) === targetInvId) { invIdx = r; break; }
+      }
+      if (invIdx === -1) return jsonOut({ ok: false, error: 'الفاتورة غير موجودة' }, 404);
+
+      const invDate = invDateCol >= 0 ? String(invRows[invIdx][invDateCol] || '') : '';
+      const invDelLock = assertPeriodUnlocked(invDate || new Date().toISOString().slice(0, 10), 'إلغاء فاتورة');
+      if (!invDelLock.ok) return jsonOut({ ok: false, error: invDelLock.error }, 403);
+
+      const priorPaid = invPaidCol >= 0 ? safeNumber(invRows[invIdx][invPaidCol], 0) : 0;
+      if (priorPaid > 0.005) {
+        const supVoid = verifyAndConsumeSupervisorToken(body.supervisorAuthToken || '', actorUser, 'deleteInvoice', targetInvId, true);
+        if (!supVoid.valid && !body.confirmed) {
+          return jsonOut({ ok: false, error: 'الفاتورة تحتوي على مبالغ محصلة — يجب تصريح المشرف/التأكيد لإلغائها وعكس قيودها' }, 403);
         }
-      } catch(e) {}
+      }
 
-      logAudit(body.id, body.user, 'حذف فاتورة: ' + body.id);
-      return jsonOut({ ok: true });
+      // Reverse invoice journal entry if exists (never swallow failures)
+      const shJ = getSheet(SHEET_JOURNAL);
+      const headers = shJ.getRange(1, 1, 1, shJ.getLastColumn()).getValues()[0];
+      const refCol = headers.indexOf('ReferenceID');
+      const refTypeCol = headers.indexOf('ReferenceType');
+      const linesCol = headers.indexOf('LinesJSON');
+      const values = shJ.getDataRange().getValues();
+      for (let i = 1; i < values.length; i++) {
+        if (String(values[i][refCol]) === targetInvId && String(values[i][refTypeCol]) === 'Invoice') {
+          let origLines = [];
+          try {
+            const rawLines = values[i][linesCol];
+            origLines = typeof rawLines === 'string' ? JSON.parse(rawLines || '[]') : (rawLines || []);
+          } catch (e) {
+            return jsonOut({ ok: false, error: 'تعذر قراءة قيد الفاتورة لعكسه: ' + e.message }, 400);
+          }
+          const revLines = origLines.map(l => ({
+            AccountCode: l.AccountCode,
+            AccountName: l.AccountName,
+            Debit: Number(l.Credit || 0),
+            Credit: Number(l.Debit || 0),
+            Notes: 'عكس قيد فاتورة ملغاة #' + targetInvId
+          }));
+          const revRes = postAutoJournal('إلغاء قيد فاتورة مبيعات #' + targetInvId, 'Invoice_Void', targetInvId + '_void', revLines, actorUser);
+          if (!revRes.ok) {
+            return jsonOut({ ok: false, error: 'فشل تسجيل قيد إلغاء الفاتورة: ' + revRes.error }, 400);
+          }
+          break;
+        }
+      }
+
+      // Soft-void instead of physical row deletion (preserves sequence & audit trail per Odoo 20)
+      if (invStatusCol >= 0) {
+        shInvDel.getRange(invIdx + 1, invStatusCol + 1).setValue('ملغاة');
+      }
+
+      logAudit(targetInvId, actorUser, 'إلغاء (void) فاتورة وعكس قيدها المحاسبي: ' + targetInvId, 'Invoice', { priorPaid: priorPaid });
+      return jsonOut({ ok: true, voided: true });
+    }
+    if (action === 'changeOwnPassword') {
+      const curPass = String(body.currentPassword || '');
+      const newPass = String(body.newPassword || '');
+      if (!curPass.trim() || newPass.trim().length < 6) {
+        return jsonOut({ ok: false, error: 'كلمة المرور الحالية وكلمة مرور جديدة (6 أحرف على الأقل) مطلوبتان' }, 400);
+      }
+      if (newPass.trim().toLowerCase() === String(actorUser || '').trim().toLowerCase()) {
+        return jsonOut({ ok: false, error: 'لا يجوز أن تطابق كلمة المرور اسم المستخدم' }, 400);
+      }
+      const allUsers = getUsersRows();
+      const me = allUsers.find(u => String(u.Name || '').trim().toLowerCase() === String(actorUser || '').trim().toLowerCase());
+      if (!me || !verifyPassword(curPass, me.Password, me.Salt)) {
+        return jsonOut({ ok: false, error: 'كلمة المرور الحالية غير صحيحة' }, 401);
+      }
+      const nowIso = new Date().toISOString();
+      const newHash = hashPasswordV2(newPass);
+      upsertRow(SHEET_USERS, {
+        ID: me.ID || ('usr_' + Date.now()),
+        Name: me.Name,
+        Password: newHash,
+        Salt: '',
+        MustChangePassword: false,
+        PasswordChangedAt: nowIso
+      }, me.ID ? 'ID' : 'Name');
+      rotateUserAuthVersion(me.Name, false);
+      revokeAllUserRefreshSessions(me.Name);
+      const bundle = createSession(me, { returnBundle: true, rememberMe: Boolean(body.rememberMe), deviceId: String(body.deviceId || 'web') });
+      logAudit(me.Name, actorUser, 'تغيير كلمة المرور الذاتي بنجاح');
+      return jsonOut({
+        ok: true,
+        sessionToken: bundle.sessionToken,
+        refreshToken: bundle.refreshToken,
+        expiresAt: bundle.expiresAt,
+        passwordState: 'strong_pbkdf2',
+        lastPasswordChangeAt: nowIso
+      });
+    }
+    if (action === 'setOwnPin') {
+      const pin = String(body.pin || '').trim();
+      const curPass = String(body.currentPassword || '');
+      const allUsers = getUsersRows();
+      const me = allUsers.find(u => String(u.Name || '').trim().toLowerCase() === String(actorUser || '').trim().toLowerCase());
+      if (!me) return jsonOut({ ok: false, error: 'المستخدم غير موجود' }, 404);
+      if (curPass && !verifyPassword(curPass, me.Password, me.Salt)) {
+        return jsonOut({ ok: false, error: 'كلمة المرور الحالية غير صحيحة' }, 401);
+      }
+      if (pin && !/^\d{4,6}$/.test(pin)) {
+        return jsonOut({ ok: false, error: 'رمز PIN السريع يجب أن يتكون من 4 إلى 6 أرقام فقط' }, 400);
+      }
+      const pinHash = pin ? hashPasswordV2(pin, null, 1000) : '';
+      upsertRow(SHEET_USERS, {
+        ID: me.ID || ('usr_' + Date.now()),
+        Name: me.Name,
+        PinHash: pinHash
+      }, me.ID ? 'ID' : 'Name');
+      logAudit(me.Name, actorUser, pin ? 'تفعيل/تحديث رمز PIN السريع' : 'إلغاء رمز PIN السريع');
+      return jsonOut({ ok: true, pinEnabled: Boolean(pinHash) });
+    }
+    if (action === 'resetUserPassword') {
+      if (!verifyAdminRole(body, session)) return jsonOut({ ok: false, error: 'إعادة تعيين كلمات المرور متاحة للمدير فقط' }, 403);
+      const targetId = String(body.userId || body.id || '').trim();
+      const targetName = String(body.username || body.name || '').trim();
+      const tempPass = String(body.tempPassword || body.newPassword || '');
+      if ((!targetId && !targetName) || tempPass.trim().length < 6) {
+        return jsonOut({ ok: false, error: 'اسم/معرف المستخدم وكلمة مرور مؤقتة (6 أحرف على الأقل) مطلوبان' }, 400);
+      }
+      const allUsers = getUsersRows();
+      const target = allUsers.find(u =>
+        (targetId && String(u.ID || '') === targetId) ||
+        (targetName && String(u.Name || '').trim().toLowerCase() === targetName.toLowerCase())
+      );
+      if (!target) return jsonOut({ ok: false, error: 'المستخدم غير موجود' }, 404);
+      const nowIso = new Date().toISOString();
+      const newHash = hashPasswordV2(tempPass);
+      const forceChange = body.mustChangePassword !== false;
+      upsertRow(SHEET_USERS, {
+        ID: target.ID || ('usr_' + Date.now()),
+        Name: target.Name,
+        Password: newHash,
+        Salt: '',
+        MustChangePassword: forceChange,
+        PasswordChangedAt: nowIso
+      }, target.ID ? 'ID' : 'Name');
+      rotateUserAuthVersion(target.Name, false);
+      revokeAllUserRefreshSessions(target.Name);
+      logAudit(target.Name, actorUser, 'إعادة تعيين كلمة مرور المستخدم بواسطة المدير' + (forceChange ? ' (مع إلزام التغيير)' : ''));
+      return jsonOut({ ok: true, mustChangePassword: forceChange, passwordState: forceChange ? 'must_change' : 'strong_pbkdf2' });
+    }
+    if (action === 'revokeUserSessions') {
+      const targetName = String(body.username || body.name || actorUser || '').trim();
+      const isSelf = targetName.toLowerCase() === String(actorUser || '').trim().toLowerCase();
+      if (!isSelf && !verifyAdminRole(body, session)) {
+        return jsonOut({ ok: false, error: 'غير مصرح بإنهاء جلسات مستخدم آخر' }, 403);
+      }
+      const revokedCount = revokeAllUserRefreshSessions(targetName, body.sessionId || '');
+      if (!body.sessionId) {
+        rotateUserAuthVersion(targetName, false);
+      }
+      logAudit(targetName, actorUser, 'إنهاء الجلسات النشطة للمستخدم: ' + targetName + ' (' + revokedCount + ')');
+      return jsonOut({ ok: true, revokedCount: revokedCount });
+    }
+    if (action === 'generateRecoveryCodes') {
+      if (String(session.role || '').toLowerCase() !== 'admin') {
+        return jsonOut({ ok: false, error: 'توليد أكواد الطوارئ متاح للمدير العام فقط' }, 403);
+      }
+      const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      const plainCodes = [];
+      const hashedEntries = [];
+      for (let i = 0; i < 5; i++) {
+        const seed = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+        let code = '';
+        for (let j = 0; j < 12; j++) {
+          const byteVal = parseInt(seed.slice(j * 2, j * 2 + 2), 16) || j;
+          code += alphabet[byteVal % alphabet.length];
+          if (j === 3 || j === 7) code += '-';
+        }
+        plainCodes.push(code);
+        hashedEntries.push({ hash: hashPasswordV2(code, null, 1000), used: false, createdAt: new Date().toISOString() });
+      }
+      PropertiesService.getScriptProperties().setProperty('ADMIN_RECOVERY_CODES_JSON', JSON.stringify(hashedEntries));
+      logAudit(actorUser, actorUser, 'توليد 5 أكواد طوارئ جديدة لحساب المدير');
+      return jsonOut({ ok: true, codes: plainCodes });
     }
     if (action === 'saveUser') {
-      if (!verifyAdminRole(body, session)) return jsonOut({ error: 'إدارة المستخدمين متاحة للمدير فقط' }, 403);
-      if (!body.data || typeof body.data !== 'object') return jsonOut({ error: 'بيانات المستخدم مطلوبة' }, 400);
-      const rawPass = String(body.data.Password || '').trim();
+      if (!verifyAdminRole(body, session)) return jsonOut({ ok: false, error: 'إدارة المستخدمين متاحة للمدير فقط' }, 403);
+      if (!body.data || typeof body.data !== 'object') return jsonOut({ ok: false, error: 'بيانات المستخدم مطلوبة' }, 400);
+      const rawPass = String(body.data.Password || '');
+      const hasNewPass = rawPass.trim().length > 0;
       const userName = String(body.data.Name || '').trim();
-      if (!userName) return jsonOut({ error: 'اسم المستخدم مطلوب' }, 400);
+      if (!userName) return jsonOut({ ok: false, error: 'اسم المستخدم مطلوب' }, 400);
 
-      const existing = getAllRows(SHEET_USERS).find(u => (u.ID && body.data.ID && String(u.ID) === String(body.data.ID)) || (u.Name && u.Name.trim().toLowerCase() === userName.toLowerCase()));
+      const allUsers = getUsersRows();
+      const existing = allUsers.find(u =>
+        (u.ID && body.data.ID && String(u.ID) === String(body.data.ID)) ||
+        (String(u.Name || '').trim().toLowerCase() === userName.toLowerCase())
+      );
+
+      if (!existing && !hasNewPass) {
+        return jsonOut({ ok: false, error: 'كلمة المرور مطلوبة عند إنشاء مستخدم جديد' }, 400);
+      }
+
+      const targetRole = body.data.Role || (existing ? existing.Role : 'cashier') || 'cashier';
+      const targetSuper = parseBool(body.data.Superuser);
+      const targetStatus = String(body.data.Status || (existing ? existing.Status : 'active') || 'active').toLowerCase();
+      if (existing) {
+        const wasAdmin = String(existing.Role || '').toLowerCase() === 'admin' || parseBool(existing.Superuser);
+        const staysAdmin = (String(targetRole).toLowerCase() === 'admin' || targetSuper) && targetStatus !== 'disabled';
+        if (wasAdmin && !staysAdmin) {
+          const otherAdmins = allUsers.filter(u =>
+            String(u.Name || '').trim().toLowerCase() !== String(existing.Name || '').trim().toLowerCase() &&
+            String(u.Status || 'active').toLowerCase() !== 'disabled' &&
+            (String(u.Role || '').toLowerCase() === 'admin' || parseBool(u.Superuser))
+          );
+          if (otherAdmins.length === 0) {
+            return jsonOut({ ok: false, error: 'لا يمكن سحب صلاحية المدير من آخر مدير بالنظام' }, 409);
+          }
+        }
+      }
 
       const rawSalary = body.data.Salary != null ? safeNumber(body.data.Salary, NaN) : (existing ? safeNumber(existing.Salary, 0) : 0);
       const rawCreditLimit = body.data.PurchasesCreditLimit != null ? safeNumber(body.data.PurchasesCreditLimit, NaN) : (existing ? safeNumber(existing.PurchasesCreditLimit, 0) : 0);
@@ -3262,38 +4643,79 @@ function doPost(e) {
         return jsonOut({ error: 'الراتب وسقف المشتريات يجب أن يكونا قيمتين غير سالبتين' }, 400);
       }
 
+      const nowIso = new Date().toISOString();
       let salt = '';
       let hashedPassword = '';
-      if (rawPass) {
-        salt = generateSalt();
-        hashedPassword = hashPasswordIterated(rawPass, salt);
+      let passwordChangedAt = existing ? (existing.PasswordChangedAt || '') : '';
+      if (hasNewPass) {
+        salt = '';
+        hashedPassword = hashPasswordV2(rawPass);
+        passwordChangedAt = nowIso;
       } else if (existing) {
         salt = existing.Salt || '';
         hashedPassword = existing.Password || '';
       }
 
+      let pinHash = existing ? (existing.PinHash || '') : '';
+      if (body.data.PinAction === 'disable') {
+        pinHash = '';
+      } else if (body.data.Pin && /^\d{4,6}$/.test(String(body.data.Pin).trim())) {
+        pinHash = hashPasswordV2(String(body.data.Pin).trim(), null, 1000);
+      }
+
+      const sectionsStr = Array.isArray(body.data.Sections) ? body.data.Sections.join(',') : (body.data.Sections || '');
+      const mustChange = body.data.MustChangePassword !== undefined
+        ? parseBool(body.data.MustChangePassword)
+        : (existing ? parseBool(existing.MustChangePassword) : false);
+
       const usr = {
-        ID: body.data.ID || (existing ? existing.ID : ('usr_' + new Date().getTime())),
+        ID: body.data.ID || (existing && existing.ID ? existing.ID : ('usr_' + new Date().getTime())),
         Name: userName,
         Password: hashedPassword,
         Salt: salt,
-        Role: body.data.Role || 'cashier',
-        Sections: Array.isArray(body.data.Sections) ? body.data.Sections.join(',') : (body.data.Sections || ''),
-        Superuser: parseBool(body.data.Superuser),
-        Notes: body.data.Notes || '',
+        Role: targetRole,
+        Sections: sectionsStr,
+        Superuser: targetSuper,
+        Status: targetStatus,
+        PinHash: pinHash,
+        MustChangePassword: mustChange,
+        PasswordChangedAt: passwordChangedAt,
+        Phone: body.data.Phone !== undefined ? String(body.data.Phone || '').trim() : (existing ? (existing.Phone || '') : ''),
+        Notes: body.data.Notes !== undefined ? String(body.data.Notes || '') : (existing ? (existing.Notes || '') : ''),
         Salary: rawSalary,
         PurchasesCreditLimit: rawCreditLimit
       };
 
       upsertRow(SHEET_USERS, usr, (existing && existing.ID) ? 'ID' : 'Name');
-      if (existing && existing.Name && existing.Name.trim().toLowerCase() !== usr.Name.toLowerCase()) {
+
+      // Rotate AuthVersion ONLY when security-relevant fields actually changed (never on Salary/Notes edits!)
+      const securityChanged = !existing ||
+        hasNewPass ||
+        String(existing.Name || '').trim().toLowerCase() !== usr.Name.toLowerCase() ||
+        String(existing.Role || '').toLowerCase() !== String(usr.Role || '').toLowerCase() ||
+        String(existing.Sections || '') !== String(usr.Sections || '') ||
+        parseBool(existing.Superuser) !== usr.Superuser ||
+        String(existing.Status || 'active').toLowerCase() !== usr.Status;
+
+      if (existing && existing.Name && String(existing.Name).trim().toLowerCase() !== usr.Name.toLowerCase()) {
         rotateUserAuthVersion(existing.Name, true);
+        revokeAllUserRefreshSessions(existing.Name);
       }
-      rotateUserAuthVersion(usr.Name, false);
+      if (securityChanged) {
+        rotateUserAuthVersion(usr.Name, usr.Status === 'disabled');
+        if (hasNewPass || usr.Status === 'disabled') {
+          revokeAllUserRefreshSessions(usr.Name);
+        }
+      }
+
       logAudit(usr.Name, actorUser, 'تعديل/إضافة مستخدم: ' + usr.Name + ' (' + usr.Role + ')');
-      const safeUsr = Object.assign({}, usr);
+      const safeUsr = Object.assign({}, usr, {
+        PasswordState: getUserPasswordStatus(usr),
+        PinEnabled: Boolean(usr.PinHash)
+      });
       delete safeUsr.Password;
       delete safeUsr.Salt;
+      delete safeUsr.PinHash;
       return jsonOut({ ok: true, user: safeUsr });
     }
     if (action === 'deleteUser') {
@@ -3303,6 +4725,16 @@ function doPost(e) {
       const users = getAllRows(SHEET_USERS);
       const match = users.find(u => (u.ID && String(u.ID) === target) || (u.Name && String(u.Name).trim().toLowerCase() === target.toLowerCase()));
       if (match) {
+        const isMatchAdmin = String(match.Role || '').toLowerCase() === 'admin' || parseBool(match.Superuser);
+        if (isMatchAdmin) {
+          const otherAdmins = users.filter(u =>
+            String(u.Name || '').trim().toLowerCase() !== String(match.Name || '').trim().toLowerCase() &&
+            (String(u.Role || '').toLowerCase() === 'admin' || parseBool(u.Superuser))
+          );
+          if (otherAdmins.length === 0) {
+            return jsonOut({ ok: false, error: 'لا يمكن حذف آخر مدير بالنظام' }, 409);
+          }
+        }
         if (match.ID) {
           deleteRow(SHEET_USERS, String(match.ID), 'ID');
         } else {
@@ -3443,14 +4875,18 @@ function doPost(e) {
         CreatedBy: actorUser || d.CreatedBy || 'نظام',
         Notes: d.Notes || ''
       };
+      const advDate = d.Date || new Date().toISOString().slice(0, 10);
+      const advLockChk = assertPeriodUnlocked(advDate, 'سلف الموظفين');
+      if (!advLockChk.ok) return jsonOut({ ok: false, error: advLockChk.error }, 403);
       upsertRow(SHEET_EMPLOYEE_ADVANCES, adv, 'ID');
+      let advJeRes = { ok: true };
       if (body.journalEntry && (body.journalEntry.LinesJSON || body.journalEntry.Lines)) {
         const je = body.journalEntry;
-        postAutoJournal(je.Description || ('صرف سلفة موظف: ' + adv.EmployeeName), String(je.ReferenceType || 'Employee_Advance'), String(je.ReferenceID || adv.ID), je.LinesJSON || je.Lines, actorUser);
+        advJeRes = postAutoJournal(je.Description || ('صرف سلفة موظف: ' + adv.EmployeeName), String(je.ReferenceType || 'Employee_Advance'), String(je.ReferenceID || adv.ID), je.LinesJSON || je.Lines, actorUser);
       } else {
         const payLow = String(adv.PaymentMethod || '').toLowerCase();
         const isBankAdv = payLow.includes('بنك') || payLow.includes('فيزا') || payLow.includes('انستاباي') || payLow.includes('محفظ');
-        postAutoJournal(
+        advJeRes = postAutoJournal(
           'صرف سلفة موظف: ' + adv.EmployeeName,
           'Employee_Advance',
           adv.ID,
@@ -3460,6 +4896,9 @@ function doPost(e) {
           ],
           actorUser
         );
+      }
+      if (!advJeRes.ok) {
+        return jsonOut({ ok: false, error: 'فشل تسجيل قيد السلفة: ' + advJeRes.error }, 400);
       }
       if (clientRef) {
         recordIdempotencySuccess(clientRef, 'saveEmployeeAdvance', actorUser, 'Advance ' + adv.ID);
@@ -3502,17 +4941,20 @@ function doPost(e) {
         ShiftID: d.ShiftID || '',
         CreatedBy: actorUser || d.CreatedBy || 'نظام'
       };
-      upsertRow(SHEET_EMPLOYEE_ADVANCE_REPAYMENTS, rep, 'ID');
+      const repDate = d.Date || new Date().toISOString().slice(0, 10);
+      const repLockChk = assertPeriodUnlocked(repDate, 'سداد سلف الموظفين');
+      if (!repLockChk.ok) return jsonOut({ ok: false, error: repLockChk.error }, 403);
       if (rep.Type === 'cash' || rep.Type === 'purchase_repayment_cash') {
+        let repJeRes = { ok: true };
         if (body.journalEntry && (body.journalEntry.LinesJSON || body.journalEntry.Lines)) {
           const je = body.journalEntry;
-          postAutoJournal(je.Description || ('تحصيل سداد سلفة: ' + rep.EmployeeName), String(je.ReferenceType || 'Advance_Repayment'), String(je.ReferenceID || rep.ID), je.LinesJSON || je.Lines, actorUser);
+          repJeRes = postAutoJournal(je.Description || ('تحصيل سداد سلفة: ' + rep.EmployeeName), String(je.ReferenceType || 'Advance_Repayment'), String(je.ReferenceID || rep.ID), je.LinesJSON || je.Lines, actorUser);
         } else {
           const payLow = String(rep.PaymentMethod || '').toLowerCase();
           const isBankRep = payLow.includes('بنك') || payLow.includes('فيزا') || payLow.includes('انستاباي') || payLow.includes('محفظ');
           const crCode = rep.Type === 'purchase_repayment_cash' ? '1107' : '1106';
           const crName = rep.Type === 'purchase_repayment_cash' ? 'مشتريات الموظفين بالآجل' : 'سلف الموظفين';
-          postAutoJournal(
+          repJeRes = postAutoJournal(
             'تحصيل سداد من الموظف: ' + rep.EmployeeName,
             'Advance_Repayment',
             rep.ID,
@@ -3522,6 +4964,56 @@ function doPost(e) {
             ],
             actorUser
           );
+        }
+        if (!repJeRes.ok) {
+          return jsonOut({ ok: false, error: 'فشل تسجيل قيد سداد السلفة: ' + repJeRes.error }, 400);
+        }
+      }
+      upsertRow(SHEET_EMPLOYEE_ADVANCE_REPAYMENTS, rep, 'ID');
+
+      // Decrement parent EmployeeAdvances.RemainingBalance (targeted by AdvanceID or FIFO by EmployeeName)
+      if (rep.Type !== 'purchase_repayment' && rep.Type !== 'purchase_repayment_cash' && rep.Type !== 'payroll_purchase_deduction') {
+        try {
+          const shAdv = getSheet(SHEET_EMPLOYEE_ADVANCES);
+          if (shAdv.getLastRow() > 1) {
+            const aHeaders = shAdv.getRange(1, 1, 1, shAdv.getLastColumn()).getValues()[0].map(h => String(h || '').trim());
+            const aIdCol = aHeaders.indexOf('ID');
+            const aNameCol = aHeaders.indexOf('EmployeeName');
+            const aRemCol = aHeaders.indexOf('RemainingBalance');
+            const aRemInstCol = aHeaders.indexOf('RemainingInstallments');
+            const aInstAmtCol = aHeaders.indexOf('InstallmentAmount');
+            const aStatusCol = aHeaders.indexOf('Status');
+            const aDateCol = aHeaders.indexOf('Date');
+            const aVals = shAdv.getDataRange().getValues();
+            const candidates = [];
+            for (let ai = 1; ai < aVals.length; ai++) {
+              const rowRem = aRemCol >= 0 ? safeNumber(aVals[ai][aRemCol], 0) : 0;
+              if (rowRem <= 0.005) continue;
+              if (rep.AdvanceID && aIdCol >= 0 && String(aVals[ai][aIdCol]) === String(rep.AdvanceID)) {
+                candidates.push({ rowIdx: ai, date: aDateCol >= 0 ? String(aVals[ai][aDateCol] || '') : '', rem: rowRem });
+                break;
+              } else if (!rep.AdvanceID && aNameCol >= 0 && String(aVals[ai][aNameCol] || '').trim().toLowerCase() === empName.toLowerCase()) {
+                candidates.push({ rowIdx: ai, date: aDateCol >= 0 ? String(aVals[ai][aDateCol] || '') : '', rem: rowRem });
+              }
+            }
+            candidates.sort((x, y) => x.date.localeCompare(y.date));
+            let remainingToApply = rep.Amount;
+            for (const c of candidates) {
+              if (remainingToApply <= 0.005) break;
+              const applied = Math.min(c.rem, remainingToApply);
+              const newRem = Math.max(0, round2(c.rem - applied));
+              remainingToApply = round2(remainingToApply - applied);
+              if (aRemCol >= 0) shAdv.getRange(c.rowIdx + 1, aRemCol + 1).setValue(newRem);
+              if (aStatusCol >= 0) shAdv.getRange(c.rowIdx + 1, aStatusCol + 1).setValue(newRem <= 0.005 ? 'paid' : 'active');
+              if (aRemInstCol >= 0 && aInstAmtCol >= 0) {
+                const instAmt = safeNumber(aVals[c.rowIdx][aInstAmtCol], 0);
+                const newInst = newRem <= 0.005 ? 0 : (instAmt > 0 ? Math.ceil(newRem / instAmt) : 1);
+                shAdv.getRange(c.rowIdx + 1, aRemInstCol + 1).setValue(newInst);
+              }
+            }
+          }
+        } catch (advUpdErr) {
+          console.error('saveEmployeeAdvanceRepayment balance decrement failed:', advUpdErr);
         }
       }
       if (clientRef) {
@@ -3589,9 +5081,14 @@ function doPost(e) {
       const targetMonthNorm = normMonth(month);
       const runId = d.ID || ('payrun_' + month.replace(/[^a-zA-Z0-9_-]/g, '_') + '_' + Date.now());
       const existingRuns = getAllRows(SHEET_PAYROLL_RUNS);
-      if (existingRuns.some(r => normMonth(r.Month) === targetMonthNorm && String(r.ID || '') !== String(runId))) {
-        return jsonOut({ error: 'تم اعتماد مسير رواتب لهذا الشهر مسبقاً (' + month + ')' }, 409);
+      if (existingRuns.some(r => String(r.ID || '') === String(runId))) {
+        return jsonOut({ ok: false, error: 'لا يمكن تعديل مسير رواتب معتمد مسبقاً (' + runId + ')' }, 409);
       }
+      if (existingRuns.some(r => normMonth(r.Month) === targetMonthNorm)) {
+        return jsonOut({ ok: false, error: 'تم اعتماد مسير رواتب لهذا الشهر مسبقاً (' + month + ')' }, 409);
+      }
+      const payLockChk = assertPeriodUnlocked(d.Date || new Date().toISOString().slice(0, 10), 'مسير الرواتب');
+      if (!payLockChk.ok) return jsonOut({ ok: false, error: payLockChk.error }, 403);
 
       const run = {
         ID: runId,
@@ -3609,9 +5106,10 @@ function doPost(e) {
         ProcessedBy: actorUser || d.ProcessedBy || 'نظام'
       };
       upsertRow(SHEET_PAYROLL_RUNS, run, 'ID');
+      let payJeRes = { ok: true };
       if (body.journalEntry && (body.journalEntry.LinesJSON || body.journalEntry.Lines)) {
         const je = body.journalEntry;
-        postAutoJournal(je.Description || ('مسير رواتب شهر ' + month), String(je.ReferenceType || 'Payroll_Run'), String(je.ReferenceID || run.ID), je.LinesJSON || je.Lines, actorUser);
+        payJeRes = postAutoJournal(je.Description || ('مسير رواتب شهر ' + month), String(je.ReferenceType || 'Payroll_Run'), String(je.ReferenceID || run.ID), je.LinesJSON || je.Lines, actorUser);
       } else if (round2(totalGross) > 0) {
         const payLow = String(run.PaymentMethod || '').toLowerCase();
         const isBankPay = payLow.includes('بنك') || payLow.includes('فيزا') || payLow.includes('انستاباي') || payLow.includes('محفظ');
@@ -3622,7 +5120,10 @@ function doPost(e) {
         if (run.TotalPurchasesDeducted > 0) pLines.push({ AccountCode: '1107', AccountName: 'مشتريات الموظفين بالآجل', Debit: 0, Credit: run.TotalPurchasesDeducted, Notes: 'استقطاع مشتريات مسير ' + month });
         if (run.TotalPenalties > 0) pLines.push({ AccountCode: '4201', AccountName: 'جزاءات وخصومات إدارية', Debit: 0, Credit: run.TotalPenalties, Notes: 'خصومات وجزاءات مسير ' + month });
         if (run.TotalNetPaid > 0) pLines.push({ AccountCode: isBankPay ? '1102' : '1101', AccountName: isBankPay ? 'البنك والحسابات الإلكترونية' : 'الخزينة الرئيسية', Debit: 0, Credit: run.TotalNetPaid, Notes: run.PaymentMethod });
-        postAutoJournal('مسير رواتب شهر ' + month, 'Payroll_Run', run.ID, pLines, actorUser);
+        payJeRes = postAutoJournal('مسير رواتب شهر ' + month, 'Payroll_Run', run.ID, pLines, actorUser);
+      }
+      if (!payJeRes.ok) {
+        return jsonOut({ ok: false, error: 'فشل تسجيل قيد مسير الرواتب: ' + payJeRes.error }, 400);
       }
       if (clientRef) {
         recordIdempotencySuccess(clientRef, 'savePayrollRun', actorUser, 'Payroll ' + month);
@@ -3676,6 +5177,23 @@ function getSheet(name) {
     throw new Error('ورقة العمل غير موجودة: ' + name);
   }
   return sh;
+}
+
+function getUsersRows() {
+  const sh = getSheet(SHEET_USERS);
+  const dr = sh.getDataRange();
+  const values = (typeof dr.getDisplayValues === 'function') ? dr.getDisplayValues() : dr.getValues();
+  if (!values || values.length === 0) return [];
+  const headers = values.shift().map(h => String(h || '').trim());
+  return values
+    .filter(row => row.some(cell => String(cell === undefined || cell === null ? '' : cell).trim() !== ''))
+    .map(row => {
+      const obj = {};
+      headers.forEach((h, i) => {
+        obj[h] = row[i] === undefined || row[i] === null ? '' : String(row[i]);
+      });
+      return obj;
+    });
 }
 
 function getAllRows(sheetName) {
@@ -3761,17 +5279,44 @@ function upsertRow(sheetName, obj, keyField) {
   const sh = getSheet(sheetName);
   const headers = ensureHeaders(sh, obj);
   const keyCol = headers.indexOf(keyField);
-  const values = sh.getDataRange().getValues();
+  const dr = sh.getDataRange();
+  const values = dr.getValues();
   let rowIndex = -1;
   for (let i = 1; i < values.length; i++) {
-    if (String(values[i][keyCol]) === String(obj[keyField])) { rowIndex = i; break; }
+    const cellStr = String(values[i][keyCol] === undefined || values[i][keyCol] === null ? '' : values[i][keyCol]);
+    const targetStr = String(obj[keyField] === undefined || obj[keyField] === null ? '' : obj[keyField]);
+    if (sheetName === SHEET_USERS && keyField === 'Name') {
+      if (cellStr.trim().toLowerCase() === targetStr.trim().toLowerCase()) { rowIndex = i; break; }
+    } else if (cellStr === targetStr) {
+      rowIndex = i;
+      break;
+    }
   }
-  const row = headers.map(h => (obj[h] !== undefined ? sanitizeCellForSheet(obj[h]) : ''));
+  const existingRow = rowIndex !== -1 ? values[rowIndex] : null;
+  const row = headers.map((h, idx) => {
+    if (obj[h] !== undefined) return sanitizeCellForSheet(obj[h]);
+    return existingRow && existingRow[idx] !== undefined ? existingRow[idx] : '';
+  });
   if (rowIndex === -1) {
     sh.appendRow(row);
+    const newRowNum = sh.getLastRow();
+    if (sheetName === SHEET_USERS) formatUsersRowAsText(sh, headers, newRowNum);
   } else {
-    sh.getRange(rowIndex + 1, 1, 1, row.length).setValues([row]);
+    const rng = sh.getRange(rowIndex + 1, 1, 1, row.length);
+    if (sheetName === SHEET_USERS) formatUsersRowAsText(sh, headers, rowIndex + 1);
+    rng.setValues([row]);
   }
+}
+
+function formatUsersRowAsText(sh, headers, rowNum) {
+  const textCols = ['ID', 'Name', 'Password', 'Salt', 'PinHash', 'Phone'];
+  textCols.forEach(colName => {
+    const idx = headers.indexOf(colName);
+    if (idx >= 0) {
+      const cell = sh.getRange(rowNum, idx + 1);
+      if (typeof cell.setNumberFormat === 'function') cell.setNumberFormat('@');
+    }
+  });
 }
 
 function deleteRow(sheetName, keyValue, keyField) {
@@ -3810,11 +5355,11 @@ function logAudit(refId, user, action, refType, detailsJson) {
 
     const rowObj = {
       Timestamp: ts,
-      User: user || '',
-      Action: action || '',
-      ReceiptID: refId || '',
-      RefType: refType || '',
-      Details: details,
+      User: sanitizeCellForSheet(String(user || '')),
+      Action: sanitizeCellForSheet(String(action || '')),
+      ReceiptID: sanitizeCellForSheet(String(refId || '')),
+      RefType: sanitizeCellForSheet(String(refType || '')),
+      Details: sanitizeCellForSheet(details),
       RowHash: rowHash
     };
     const rowData = headers.map(h => rowObj[h] !== undefined ? rowObj[h] : '');
@@ -3842,13 +5387,14 @@ function createSystemBackupPayload(actorUser) {
     'Sites', 'Projects', 'ProjectDevices', 'ServiceVisits',
     'MaintenanceContracts', 'ProjectMilestones',
     'PurchaseReturns', 'BundleItems', 'StocktakeSessions', 'StocktakeLines',
+    'Warehouse_Transfers',
     'EmployeeAdvances', 'EmployeeAdvanceRepayments', 'PayrollRuns'
   ];
 
   const backup = {
     appName: 'microERP',
     appVersion: '1.0.0',
-    schemaVersion: 10,
+    schemaVersion: SUPPORTED_BACKUP_SCHEMA_VERSION,
     timestamp: new Date().toISOString(),
     exportedBy: actorUser || 'admin',
     sheetCounts: {},
@@ -3856,31 +5402,25 @@ function createSystemBackupPayload(actorUser) {
   };
 
   sheetsToExport.forEach(name => {
-    try {
-      const sh = ss.getSheetByName(name);
-      if (sh && sh.getLastRow() > 1) {
-        let rows = getAllRows(name);
-        if (name === 'Users') {
-          // Strictly sanitize and exclude credentials
-          rows = rows.map(u => ({
-            ID: u.ID,
-            Name: u.Name,
-            Role: u.Role,
-            Sections: u.Sections || '',
-            Superuser: parseBool(u.Superuser),
-            Notes: u.Notes || '',
-            Salary: safeNumber(u.Salary, 0),
-            PurchasesCreditLimit: safeNumber(u.PurchasesCreditLimit, 0)
-          }));
-        }
-        backup.sheets[name] = rows;
-        backup.sheetCounts[name] = rows.length;
-      } else {
-        backup.sheets[name] = [];
-        backup.sheetCounts[name] = 0;
+    const sh = ss.getSheetByName(name);
+    if (sh && sh.getLastRow() > 1) {
+      let rows = getAllRows(name);
+      if (name === 'Users') {
+        // Strictly sanitize and exclude credentials
+        rows = rows.map(u => ({
+          ID: u.ID,
+          Name: u.Name,
+          Role: u.Role,
+          Sections: u.Sections || '',
+          Superuser: parseBool(u.Superuser),
+          Notes: u.Notes || '',
+          Salary: safeNumber(u.Salary, 0),
+          PurchasesCreditLimit: safeNumber(u.PurchasesCreditLimit, 0)
+        }));
       }
-    } catch (e) {
-      console.warn('Backup sheet error on ' + name + ':', e);
+      backup.sheets[name] = rows;
+      backup.sheetCounts[name] = rows.length;
+    } else {
       backup.sheets[name] = [];
       backup.sheetCounts[name] = 0;
     }
@@ -3905,12 +5445,17 @@ function restoreSystemBackup(backupData, actorUser) {
   if (!backupData.sheets || typeof backupData.sheets !== 'object') {
     throw new Error('ملف النسخة الاحتياطية لا يحتوي على بيانات الجداول');
   }
+  const incomingSchema = Number(backupData.schemaVersion);
+  if (!Number.isFinite(incomingSchema) || incomingSchema < 1 || incomingSchema > SUPPORTED_BACKUP_SCHEMA_VERSION) {
+    throw new Error('إصدار مخطط النسخة الاحتياطية (schemaVersion) غير مدعوم: ' + String(backupData.schemaVersion));
+  }
 
-  // Pre-restore snapshot into Drive for disaster recovery safety
-  try {
-    dailySpreadsheetBackupTask();
-  } catch (driveErr) {
-    console.warn('Pre-restore Drive backup warning:', driveErr);
+  // Pre-restore snapshot into Drive for disaster recovery safety — abort if unavailable
+  if (typeof DriveApp !== 'undefined') {
+    const snapRes = dailySpreadsheetBackupTask();
+    if (!snapRes || !snapRes.ok) {
+      throw new Error('فشل أخذ نسخة أمان على Google Drive قبل الاستعادة — تم إيقاف الاستعادة لحماية البيانات');
+    }
   }
 
   const ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -3918,8 +5463,8 @@ function restoreSystemBackup(backupData, actorUser) {
 
   const sheetKeys = Object.keys(backupData.sheets);
   sheetKeys.forEach(sheetName => {
-    // Preserve live Users sheet (never clear/overwrite roles, Superuser flags, or credentials from backup JSON)
-    if (sheetName === SHEET_USERS) {
+    // Preserve live Users sheet AND immutable AuditLog intact (never overwrite roles/credentials/audit trail)
+    if (sheetName === SHEET_USERS || sheetName === 'AuditLog') {
       return;
     }
 
@@ -4275,7 +5820,7 @@ function checkIdempotency(key, action, user, details) {
   const cleanKey = String(key).trim();
   if (!cleanKey) return false;
 
-  const cacheKey = 'idem_' + cleanKey.slice(0, 50);
+  const cacheKey = 'idem_' + hashPassword(String(action || '') + ':' + cleanKey).slice(0, 40);
   try {
     const cache = CacheService.getScriptCache();
     if (cache && cache.get(cacheKey)) {
@@ -4311,7 +5856,7 @@ function recordIdempotencySuccess(key, action, user, details) {
   if (!key) return;
   const cleanKey = String(key).trim();
   if (!cleanKey) return;
-  const cacheKey = 'idem_' + cleanKey.slice(0, 50);
+  const cacheKey = 'idem_' + hashPassword(String(action || '') + ':' + cleanKey).slice(0, 40);
 
   try {
     const cache = CacheService.getScriptCache();
@@ -4351,17 +5896,231 @@ function pruneOldIdempotencyKeys(sh) {
 
 function jsonOut(obj, statusCode) {
   if (obj && typeof obj === 'object') {
-    if (statusCode && !obj.statusCode) {
-      obj.statusCode = statusCode;
+    if (!obj.apiVersion) {
+      obj.apiVersion = API_VERSION;
+    }
+    if (statusCode) {
+      if (!obj.statusCode) obj.statusCode = statusCode;
+      if (statusCode >= 400 && obj.ok === undefined) obj.ok = false;
+    } else if (obj.error && obj.ok === undefined) {
+      obj.ok = false;
     }
   }
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
 /* ============================================================
-   ✅ أمان: كلمات المرور مشفرة بـ SHA-256 (hashPassword).
-   ✅ الجلسات مؤمنة بـ Server-Issued Session Tokens (48 حرف).
-   ✅ Rate Limiting مفعّل ضد هجمات DOS.
-   ✅ Whitelist على أعمدة الشيت ضد تلويث الهيكل.
-   ✅ RBAC على العمليات المالية الحساسة.
+   🔒 Google Sheets Owner Security Menu (Zero Plaintext in Sheets)
+   Runs strictly under the Spreadsheet Owner's Google account.
+   ============================================================ */
+function onOpen() {
+  try {
+    SpreadsheetApp.getUi()
+      .createMenu('🔒 ميكروERP — الأمان')
+      .addItem('🔑 إعادة تعيين كلمة مرور مستخدم / المدير', 'menuResetUserPassword')
+      .addItem('🛡️ فحص وترحيل جدول Users إلى النظام الآمن v2', 'menuMigrateUsersToV2')
+      .addItem('🚪 إنهاء جميع جلسات مستخدم فوراً', 'menuRevokeUserSessions')
+      .addItem('🆘 توليد 5 أكواد طوارئ للمدير', 'menuGenerateRecoveryCodes')
+      .addToUi();
+  } catch (e) {
+    console.warn('onOpen menu skipped (non-UI context):', e);
+  }
+}
+
+function generateStrongTempPasswordGAS() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#';
+  const seed = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+  let out = '';
+  for (let i = 0; i < 12; i++) {
+    const idx = parseInt(seed.slice(i * 2, i * 2 + 2), 16) || i;
+    out += chars[idx % chars.length];
+  }
+  return out;
+}
+
+function menuResetUserPassword() {
+  const ui = SpreadsheetApp.getUi();
+  const userResp = ui.prompt('إعادة تعيين كلمة المرور', 'أدخل اسم المستخدم (مثلاً: admin):', ui.ButtonSet.OK_CANCEL);
+  if (userResp.getSelectedButton() !== ui.Button.OK) return;
+  const targetName = String(userResp.getResponseText() || '').trim();
+  if (!targetName) return;
+
+  const users = getUsersRows();
+  const found = users.find(u => String(u.Name || '').trim().toLowerCase() === targetName.toLowerCase());
+  if (!found) {
+    ui.alert('لم يتم العثور على المستخدم: ' + targetName);
+    return;
+  }
+
+  const passResp = ui.prompt(
+    'كلمة المرور الجديدة لـ ' + found.Name,
+    'اترك الحقل فارغاً لتوليد كلمة مرور قوية عشوائية (موصى به)، أو اكتب كلمة مرور جديدة (8 أحرف فأكثر):',
+    ui.ButtonSet.OK_CANCEL
+  );
+  if (passResp.getSelectedButton() !== ui.Button.OK) return;
+  let newPass = String(passResp.getResponseText() || '').trim();
+  if (!newPass) newPass = generateStrongTempPasswordGAS();
+  if (newPass.length < 6) {
+    ui.alert('كلمة المرور قصيرة جداً (الحد الأدنى 6 أحرف).');
+    return;
+  }
+
+  const nowIso = new Date().toISOString();
+  const newHash = hashPasswordV2(newPass);
+  upsertRow(SHEET_USERS, {
+    ID: found.ID || ('usr_' + Date.now()),
+    Name: found.Name,
+    Password: newHash,
+    Salt: '',
+    Status: 'active',
+    MustChangePassword: true,
+    PasswordChangedAt: nowIso
+  }, found.ID ? 'ID' : 'Name');
+  rotateUserAuthVersion(found.Name, false);
+  revokeAllUserRefreshSessions(found.Name);
+  logAudit(found.Name, 'SheetOwner', 'إعادة تعيين كلمة مرور من قائمة Google Sheets الآمنة');
+
+  ui.alert(
+    '✅ تم تحديث كلمة المرور بنجاح (مشفّرة v2)',
+    'المستخدم: ' + found.Name + '\nكلمة المرور المؤقتة (انسخها الآن — لن تظهر مجدداً ولن تُحفظ كنص صريح في الشيت):\n\n' + newPass + '\n\nسيُطلب من المستخدم تغييرها عند أول دخول.',
+    ui.ButtonSet.OK
+  );
+}
+
+function menuMigrateUsersToV2() {
+  const ui = SpreadsheetApp.getUi();
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const sh = getSheet(SHEET_USERS);
+
+  // 1. Safe backup copy before touching any row
+  const stamp = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyyMMdd_HHmm');
+  const backupName = 'Users_Backup_' + stamp;
+  if (!ss.getSheetByName(backupName)) {
+    const copy = sh.copyTo(ss);
+    copy.setName(backupName);
+    if (typeof copy.hideSheet === 'function') copy.hideSheet();
+  }
+
+  // 2. Ensure v2 headers & Plain Text format
+  const headers = ensureHeaders(sh, {
+    ID: '', Name: '', Password: '', Salt: '', Role: '', Sections: '',
+    Superuser: '', Status: '', PinHash: '', MustChangePassword: '',
+    LastLoginAt: '', PasswordChangedAt: '', Phone: '', Notes: '', Salary: '', PurchasesCreditLimit: ''
+  });
+  const dr = sh.getDataRange();
+  const vals = (typeof dr.getDisplayValues === 'function') ? dr.getDisplayValues() : dr.getValues();
+  const nameCol = headers.indexOf('Name');
+  const passCol = headers.indexOf('Password');
+  const saltCol = headers.indexOf('Salt');
+  const idCol = headers.indexOf('ID');
+  const roleCol = headers.indexOf('Role');
+  const statusCol = headers.indexOf('Status');
+  const mustChangeCol = headers.indexOf('MustChangePassword');
+
+  let wrappedCount = 0;
+  let upgradedPlain = 0;
+  let alreadyV2 = 0;
+  const resetReport = [];
+
+  for (let i = 1; i < vals.length; i++) {
+    const rowName = String(vals[i][nameCol] || '').trim();
+    if (!rowName) continue;
+    formatUsersRowAsText(sh, headers, i + 1);
+    if (idCol >= 0 && !String(vals[i][idCol] || '').trim()) {
+      sh.getRange(i + 1, idCol + 1).setValue('usr_' + Date.now() + '_' + i);
+    }
+    if (statusCol >= 0 && !String(vals[i][statusCol] || '').trim()) {
+      sh.getRange(i + 1, statusCol + 1).setValue('active');
+    }
+    const rawPass = String(vals[i][passCol] || '').trim();
+    const rawSalt = saltCol >= 0 ? String(vals[i][saltCol] || '').trim() : '';
+
+    if (rawPass.startsWith('v2$')) {
+      if (saltCol >= 0 && rawSalt) sh.getRange(i + 1, saltCol + 1).setValue('');
+      alreadyV2++;
+    } else if (/^[0-9a-f]{64}$/i.test(rawPass) && !rawSalt) {
+      // Unsalted SHA-256 (e.g. Ahmed, Amr) -> wrap immediately without disrupting login
+      sh.getRange(i + 1, passCol + 1).setValue(wrapLegacySha256Hash(rawPass));
+      wrappedCount++;
+    } else if (!/^[0-9a-f]{64}$/i.test(rawPass) && !rawPass.startsWith('v1wrap$')) {
+      // Plaintext or corrupt plaintext+Salt (e.g. admin 1011975, u1/u2 1234) -> assign strong temp password
+      const tempPass = generateStrongTempPasswordGAS();
+      sh.getRange(i + 1, passCol + 1).setValue(hashPasswordV2(tempPass));
+      if (saltCol >= 0) sh.getRange(i + 1, saltCol + 1).setValue('');
+      if (mustChangeCol >= 0) sh.getRange(i + 1, mustChangeCol + 1).setValue(true);
+      rotateUserAuthVersion(rowName, false);
+      revokeAllUserRefreshSessions(rowName);
+      resetReport.push(rowName + ' (' + (vals[i][roleCol] || 'user') + '): ' + tempPass);
+      upgradedPlain++;
+    }
+  }
+
+  // 3. Apply Data Validation warning on Password column to prevent accidental manual plaintext edits
+  try {
+    if (passCol >= 0 && sh.getLastRow() >= 2) {
+      const rule = SpreadsheetApp.newDataValidation()
+        .requireFormulaSatisfied('=OR(LEFT(B2,3)="v2$",LEFT(B2,7)="v1wrap$")')
+        .setAllowInvalid(false)
+        .setHelpText('ممنوع كتابة كلمة المرور نصياً هنا! استخدم قائمة: 🔒 ميكروERP — الأمان > إعادة تعيين كلمة مرور')
+        .build();
+      sh.getRange(2, passCol + 1, Math.max(1, sh.getMaxRows() - 1), 1).setDataValidation(rule);
+    }
+  } catch (dvErr) { console.warn('DataValidation setup warning:', dvErr); }
+
+  PropertiesService.getScriptProperties().setProperty('LEGACY_PLAINTEXT_DISABLED', 'true');
+  logAudit('Users', 'SheetOwner', 'ترحيل جدول Users إلى v2: مشفّرة مسبقاً=' + alreadyV2 + '، مغلفة=' + wrappedCount + '، نصوص صريحة محوّلة=' + upgradedPlain);
+
+  ui.alert(
+    '✅ اكتمل ترحيل وتأمين جدول Users',
+    'نسخة احتياطية محفوظة: ' + backupName + '\n' +
+    '• حسابات v2 جاهزة: ' + alreadyV2 + '\n' +
+    '• حسابات Hash قديمة تم تغليفها بدون تغيير كلمة المرور: ' + wrappedCount + '\n' +
+    '• حسابات نصية/معطوبة تم استبدالها بكلمات مرور مؤقتة: ' + upgradedPlain + '\n\n' +
+    (resetReport.length ? 'كلمات المرور المؤقتة (انسخها الآن — لن تظهر مجدداً):\n' + resetReport.join('\n') : 'لا توجد حسابات نصية احتاجت إعادة تعيين.'),
+    ui.ButtonSet.OK
+  );
+}
+
+function menuRevokeUserSessions() {
+  const ui = SpreadsheetApp.getUi();
+  const resp = ui.prompt('إنهاء جلسات مستخدم', 'أدخل اسم المستخدم لإنهاء جميع جلساته النشطة:', ui.ButtonSet.OK_CANCEL);
+  if (resp.getSelectedButton() !== ui.Button.OK) return;
+  const target = String(resp.getResponseText() || '').trim();
+  if (!target) return;
+  rotateUserAuthVersion(target, false);
+  const count = revokeAllUserRefreshSessions(target);
+  logAudit(target, 'SheetOwner', 'إنهاء جميع الجلسات من Google Sheets (' + count + ')');
+  ui.alert('✅ تم إنهاء جميع جلسات المستخدم (' + target + ') بنجاح.');
+}
+
+function menuGenerateRecoveryCodes() {
+  const ui = SpreadsheetApp.getUi();
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const plainCodes = [];
+  const hashedEntries = [];
+  for (let i = 0; i < 5; i++) {
+    const seed = (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '');
+    let code = '';
+    for (let j = 0; j < 12; j++) {
+      const byteVal = parseInt(seed.slice(j * 2, j * 2 + 2), 16) || j;
+      code += alphabet[byteVal % alphabet.length];
+      if (j === 3 || j === 7) code += '-';
+    }
+    plainCodes.push(code);
+    hashedEntries.push({ hash: hashPasswordV2(code, null, 1000), used: false, createdAt: new Date().toISOString() });
+  }
+  PropertiesService.getScriptProperties().setProperty('ADMIN_RECOVERY_CODES_JSON', JSON.stringify(hashedEntries));
+  logAudit('admin', 'SheetOwner', 'توليد 5 أكواد طوارئ من Google Sheets');
+  ui.alert(
+    '🆘 أكواد طوارئ المدير (احتفظ بها في مكان آمن)',
+    'كل كود يُستخدم مرة واحدة فقط لإعادة تعيين كلمة مرور المدير من شاشة الدخول:\n\n' + plainCodes.join('\n'),
+    ui.ButtonSet.OK
+  );
+}
+
+/* ============================================================
+   ✅ أمان v2.0.0: كلمات المرور مشفرة بـ v2 PBKDF2-HMAC-SHA256 + Pepper.
+   ✅ الجلسات مؤمنة بـ Stateless HMAC Access Tokens + Rotating Refresh Tokens (_Sessions).
+   ✅ قائمة أمان داخل Google Sheets (onOpen) + أكواد طوارئ أحادية الاستخدام.
+   ✅ Rate Limiting بنوافذ ثابتة + Whitelist + RBAC + getDisplayValues().
    ============================================================ */

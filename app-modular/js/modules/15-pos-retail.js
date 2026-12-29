@@ -1,4 +1,32 @@
 /* ---------------- POS Section ---------------- */
+let _posSaleBusy = false;
+function _posR2(n){
+  return typeof round2 === 'function' ? round2(n) : (Math.round((Number(n)||0) * 100) / 100);
+}
+function _posToday(){
+  if(typeof localDateStr === 'function') return localDateStr();
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+function _posIsQueued(res){
+  return !!(res && (res.queued || res.offline));
+}
+function _posComputeTotals(cart, ps, posSettings){
+  const subtotal = _posR2((cart || []).reduce((s, c) => s + (Math.max(0, Number(c.qty)||0) * Math.max(0, Number(c.price)||0)), 0));
+  const rawDisc = Math.max(0, Number(ps && ps.discountValue) || 0);
+  const discVal = (ps && ps.discountType === 'percent') ? Math.min(100, rawDisc) : rawDisc;
+  const discountAmount = (ps && ps.discountType === 'percent')
+    ? _posR2(subtotal * (discVal / 100))
+    : _posR2(Math.min(subtotal, discVal));
+  const afterDiscount = Math.max(0, _posR2(subtotal - discountAmount));
+  const isTaxEnabled = Boolean(posSettings.enableTax != null ? posSettings.enableTax : posSettings.applyTax);
+  const rawRate = Number(posSettings.taxRate != null ? posSettings.taxRate : (posSettings.taxPercent != null ? posSettings.taxPercent : 14));
+  const effectiveTaxRate = Number.isFinite(rawRate) && rawRate >= 0 ? rawRate : 0;
+  const taxAmount = isTaxEnabled ? _posR2(afterDiscount * (effectiveTaxRate / 100)) : 0;
+  const grandTotal = _posR2(afterDiscount + taxAmount);
+  return { subtotal, discountVal: discVal, discountAmount, afterDiscount, isTaxEnabled, effectiveTaxRate, taxAmount, grandTotal };
+}
+
 function renderPosApp(app){
   if(!state.posTab) state.posTab = 'sell';
   const hasHelpTools = canUserAccessSection('finance') || canUserAccessSection('barcode') || canUserAccessSection('inventory') || canUserAccessSection('cashdrawer') || canUserAccessSection('daily') || canUserAccessSection('settings');
@@ -92,7 +120,9 @@ function getHeldCarts(){
         return state.heldCarts;
       }
     }
-  } catch(e){}
+  } catch(e){
+    console.warn('[getHeldCarts] read error:', e);
+  }
   state.heldCarts = [];
   return state.heldCarts;
 }
@@ -101,7 +131,12 @@ function saveHeldCarts(carts){
   state.heldCarts = Array.isArray(carts) ? carts : [];
   try {
     localStorage.setItem('mterp_held_carts', JSON.stringify(state.heldCarts));
-  } catch(e){}
+    return true;
+  } catch(e){
+    console.warn('[saveHeldCarts] storage error:', e);
+    if(typeof showToast === 'function') showToast('تعذر حفظ الفاتورة المعلقة محلياً (مساحة التخزين ممتلئة)', 'error');
+    return false;
+  }
 }
 
 function formatTimeAgo(isoString){
@@ -123,15 +158,8 @@ function holdCurrentCart(){
     return;
   }
   const ps = state.posState || {};
-  const subtotal = cart.reduce((s, c) => s + (Number(c.qty)||1) * (Number(c.price)||0), 0);
-  const discountVal = Number(ps.discountValue) || 0;
-  const discountAmount = ps.discountType === 'percent' 
-    ? Math.round(subtotal * (discountVal / 100))
-    : Math.min(subtotal, discountVal);
-  const afterDiscount = Math.max(0, subtotal - discountAmount);
   const posSettings = typeof getPosSettings === 'function' ? getPosSettings() : {};
-  const taxAmount = posSettings.enableTax ? Math.round(afterDiscount * (Number(posSettings.taxRate)||14) / 100) : 0;
-  const grandTotal = afterDiscount + taxAmount;
+  const { subtotal, discountVal, grandTotal } = _posComputeTotals(cart, ps, posSettings);
 
   const heldList = getHeldCarts();
   const nextNum = heldList.length > 0 ? (Math.max(...heldList.map(h => h.holdNum || 1)) + 1) : 1;
@@ -148,6 +176,9 @@ function holdCurrentCart(){
     discountType: ps.discountType || 'fixed',
     discountValue: discountVal,
     paymentMethod: ps.paymentMethod || 'cash',
+    splitCash: ps.splitCash != null ? Math.max(0, Number(ps.splitCash) || 0) : null,
+    splitCard: ps.splitCard != null ? Math.max(0, Number(ps.splitCard) || 0) : null,
+    splitCardType: ps.splitCardType || 'card',
     cart: JSON.parse(JSON.stringify(cart)),
     subtotal: subtotal,
     grandTotal: grandTotal,
@@ -155,7 +186,10 @@ function holdCurrentCart(){
   };
 
   heldList.unshift(heldObj);
-  saveHeldCarts(heldList);
+  if(!saveHeldCarts(heldList)){
+    heldList.shift();
+    return;
+  }
 
   // Clear current active cart
   state.cart = [];
@@ -199,17 +233,42 @@ async function resumeHeldCart(holdId){
   state.posState.customerName = target.customerName || 'عميل زائر';
   state.posState.customerPhone = target.customerPhone || '';
   state.posState.discountType = target.discountType || 'fixed';
-  state.posState.discountValue = target.discountValue || 0;
+  state.posState.discountValue = Math.max(0, Number(target.discountValue) || 0);
   state.posState.paymentMethod = target.paymentMethod || 'cash';
+  state.posState.splitCash = target.splitCash != null ? Math.max(0, Number(target.splitCash) || 0) : null;
+  state.posState.splitCard = target.splitCard != null ? Math.max(0, Number(target.splitCard) || 0) : null;
+  state.posState.splitCardType = target.splitCardType || 'card';
   state.posState.notes = target.notes || '';
   state.posState.amountPaid = '';
+
+  // Revalidate live stock & price drift on resumed held cart
+  const posSettings = typeof getPosSettings === 'function' ? getPosSettings() : {};
+  const allowNeg = !!(posSettings.allowNegativeStock || (state.settings && state.settings.allowNegativeStock));
+  const warnings = [];
+  state.cart.forEach(c => {
+    if(!c.itemId || String(c.itemId).startsWith('srv_')) return;
+    const inv = (state.inventory || []).find(x => String(x.ID || x.id) === String(c.itemId));
+    if(!inv){ warnings.push(`صنف غير موجود: ${c.name}`); return; }
+    const stock = Number(inv.Quantity || 0);
+    if(!allowNeg && Number(c.qty || 0) > stock){
+      warnings.push(`نقص رصيد (${c.name}): المطلوب ${c.qty} والمتاح ${stock}`);
+    }
+    const livePrice = Number(inv.SellPrice || inv.PurchasePrice || c.price || 0);
+    if(Math.abs(livePrice - Number(c.price || 0)) > 0.01){
+      warnings.push(`تغير سعر (${c.name}): من ${c.price} إلى ${livePrice}`);
+    }
+  });
 
   saveHeldCarts(heldList.filter(h => h.id !== holdId));
 
   const existingOverlay = document.getElementById('posHeldCartsModal');
   if(existingOverlay) existingOverlay.remove();
 
-  showToast(`تم استرجاع الفاتورة المعلقة #${target.holdNum} بنجاح`, 'success');
+  if(warnings.length > 0){
+    showToast(`استُرجعت الفاتورة #${target.holdNum} مع تنبيهات: ${warnings.join(' | ')}`, 'warning', 6000);
+  } else {
+    showToast(`تم استرجاع الفاتورة المعلقة #${target.holdNum} بنجاح`, 'success');
+  }
   const main = document.getElementById('main') || document.querySelector('main');
   if(main) renderPosSell(main);
 }
@@ -369,28 +428,19 @@ function renderPosSell(main){
   }
   const ps = state.posState;
 
-  // Financial calculations
-  const subtotal = cart.reduce((s, c) => s + (Number(c.qty)||1) * (Number(c.price)||0), 0);
-  const discountVal = Number(ps.discountValue) || 0;
-  const discountAmount = ps.discountType === 'percent' 
-    ? Math.round(subtotal * (discountVal / 100))
-    : Math.min(subtotal, discountVal);
-  const afterDiscount = Math.max(0, subtotal - discountAmount);
-  const isTaxEnabledRender = Boolean(posSettings.enableTax != null ? posSettings.enableTax : posSettings.applyTax);
-  const effectiveTaxRateRender = Number(posSettings.taxRate != null ? posSettings.taxRate : (posSettings.taxPercent != null ? posSettings.taxPercent : 14));
-  const taxAmount = isTaxEnabledRender ? Math.round(afterDiscount * ((Number.isFinite(effectiveTaxRateRender) ? effectiveTaxRateRender : 0) / 100)) : 0;
-  const grandTotal = afterDiscount + taxAmount;
-  
-  const currentPaid = ps.amountPaid !== '' ? Number(ps.amountPaid) : grandTotal;
-  const changeDue = Math.max(0, currentPaid - grandTotal);
+  // Financial calculations (unified round2, clamped >= 0)
+  const { subtotal, discountVal, discountAmount, taxAmount, grandTotal } = _posComputeTotals(cart, ps, posSettings);
 
-  let splitCashVal = ps.splitCash != null ? Number(ps.splitCash) : round2(grandTotal / 2);
-  let splitCardVal = ps.splitCard != null ? Number(ps.splitCard) : round2(grandTotal - splitCashVal);
+  const currentPaid = ps.amountPaid !== '' ? Math.max(0, Number(ps.amountPaid) || 0) : grandTotal;
+  const changeDue = Math.max(0, _posR2(currentPaid - grandTotal));
+
+  let splitCashVal = ps.splitCash != null ? Math.max(0, Number(ps.splitCash) || 0) : _posR2(grandTotal / 2);
+  let splitCardVal = ps.splitCard != null ? Math.max(0, Number(ps.splitCard) || 0) : _posR2(grandTotal - splitCashVal);
   if (ps.splitCash == null && ps.splitCard == null) {
     ps.splitCash = splitCashVal;
     ps.splitCard = splitCardVal;
   }
-  const splitDiff = round2((splitCashVal + splitCardVal) - grandTotal);
+  const splitDiff = _posR2((splitCashVal + splitCardVal) - grandTotal);
 
   // Discount & Pricing Controls [F10]
   const maxPct = Number(posSettings.maxDiscountPercent != null ? posSettings.maxDiscountPercent : 10);
@@ -420,12 +470,13 @@ function renderPosSell(main){
     filteredItems = filteredItems.filter(it => (it.Category || 'صيانة') === ps.activeCategory);
   }
 
-  // Text / Barcode Search Filter
+  // Text / Barcode Search Filter (Name, Barcode, SKU, Category)
   if(ps.searchQuery && ps.searchQuery.trim()){
     const q = ps.searchQuery.trim().toLowerCase();
     filteredItems = filteredItems.filter(it => 
       (it.Name && it.Name.toLowerCase().includes(q)) || 
-      (it.Barcode && String(it.Barcode).includes(q)) ||
+      (it.Barcode && String(it.Barcode).toLowerCase().includes(q)) ||
+      (it.SKU && String(it.SKU).toLowerCase().includes(q)) ||
       (it.Category && it.Category.toLowerCase().includes(q))
     );
   }
@@ -723,12 +774,12 @@ function renderPosSell(main){
           <div class="pos-change-box">
             <div style="flex:1;">
               <div style="font-size:10.5px;color:var(--ink-secondary);margin-bottom:1px;">المبلغ المدفوع (ج.م):</div>
-              <input type="number" id="posAmountPaidInput" value="${ps.amountPaid!==''?ps.amountPaid:grandTotal}" class="mono font-bold" style="width:85px;padding:3px 6px;font-size:12.5px;">
+              <input type="number" id="posAmountPaidInput" min="0" step="any" value="${ps.amountPaid!==''?ps.amountPaid:grandTotal}" class="mono font-bold" style="width:85px;padding:3px 6px;font-size:12.5px;">
             </div>
             <div style="text-align:left;">
-              <div style="font-size:10.5px;color:var(--ink-secondary);margin-bottom:1px;">الباقي للعميل:</div>
-              <div class="mono font-bold" style="font-size:15px;color:${changeDue>0?'var(--green-text)':'var(--ink)'};">
-                ${changeDue.toLocaleString()} ج.م
+              <div style="font-size:10.5px;color:var(--ink-secondary);margin-bottom:1px;">${currentPaid < grandTotal - 0.005 ? 'المتبقي (آجل):' : 'الباقي للعميل:'}</div>
+              <div class="mono font-bold" style="font-size:15px;color:${currentPaid < grandTotal - 0.005 ? 'var(--orange-text, #c2410c)' : (changeDue>0?'var(--green-text)':'var(--ink)')};">
+                ${currentPaid < grandTotal - 0.005 ? _posR2(grandTotal - currentPaid).toLocaleString() : changeDue.toLocaleString()} ج.م
               </div>
             </div>
           </div>
@@ -866,8 +917,13 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
       state.settings.pos = posSettings;
       setCache('settings', state.settings);
       try {
-        await saveSettingRemote('pos', JSON.stringify(posSettings));
-      } catch(err){}
+        const res = await saveSettingRemote('pos', JSON.stringify(posSettings));
+        if(res && res.ok === false && !_posIsQueued(res)){
+          showToast('تعذر حفظ الأصناف السريعة: ' + (res.error || ''), 'warning');
+        }
+      } catch(err){
+        showToast('تم تحديث الأصناف السريعة محلياً فقط', 'warning');
+      }
       renderPosSell(main);
     };
   });
@@ -909,32 +965,59 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
     };
   });
 
-  // Search input & Scanner Enter
+  // Search input & Scanner Enter (filter tiles grid DOM only — never destroy focus/drop fast scans!)
   const barcodeInp = document.getElementById('posBarcodeInput');
   if(barcodeInp){
+    let _posFilterTimer = null;
     barcodeInp.oninput = (e)=>{
-      ps.searchQuery = e.target.value;
-      // Auto-filter if non-enter typing
-      if(!e.target.value.endsWith('\n')){
-        // Debounced or live re-render
-        renderPosSell(main);
-        const refoc = document.getElementById('posBarcodeInput');
-        if(refoc){ refoc.focus(); refoc.setSelectionRange(refoc.value.length, refoc.value.length); }
-      }
+      const rawVal = e.target.value;
+      ps.searchQuery = rawVal;
+      if(_posFilterTimer) clearTimeout(_posFilterTimer);
+      _posFilterTimer = setTimeout(()=>{
+        const q = rawVal.trim().toLowerCase();
+        const tiles = main.querySelectorAll('.pos-touch-tile[data-positemid]');
+        if(tiles.length > 0){
+          tiles.forEach(tile => {
+            const id = tile.dataset.positemid;
+            const it = (state.inventory || []).find(x => String(x.ID || x.id) === String(id));
+            if(!it){ tile.style.display = ''; return; }
+            const match = !q ||
+              (it.Name && it.Name.toLowerCase().includes(q)) ||
+              (it.Barcode && String(it.Barcode).toLowerCase().includes(q)) ||
+              (it.SKU && String(it.SKU).toLowerCase().includes(q)) ||
+              (it.Category && it.Category.toLowerCase().includes(q));
+            tile.style.display = match ? '' : 'none';
+          });
+        } else if(q === ''){
+          renderPosSell(main);
+        }
+      }, 60);
     };
 
     barcodeInp.onkeydown = async (e)=>{
       if(e.key === 'Enter'){
         const code = barcodeInp.value.trim();
         if(!code) return;
-        
-        // Exact barcode match or serial number match
-        let it = (state.inventory||[]).find(x => String(x.Barcode||'').trim() === code || String(x.ID||x.id) === code);
+        const codeLow = code.toLowerCase();
+
+        // Exact barcode, SKU, ID, or serial number match
+        let it = (state.inventory||[]).find(x =>
+          String(x.Barcode||'').trim().toLowerCase() === codeLow ||
+          String(x.SKU||'').trim().toLowerCase() === codeLow ||
+          String(x.ID||x.id) === code
+        );
         let matchedSerial = null;
         if(!it && typeof findSerialInfo === 'function'){
           matchedSerial = findSerialInfo(code);
-          if(matchedSerial && matchedSerial.ItemID){
-            it = (state.inventory||[]).find(x => String(x.ID) === String(matchedSerial.ItemID));
+          if(matchedSerial){
+            const sStatus = String(matchedSerial.Status || 'In Stock').trim();
+            if(sStatus && sStatus !== 'In Stock' && sStatus !== 'في المخزن'){
+              showToast(`عفواً، السيريال (${matchedSerial.Serial}) غير متاح للبيع — حالته الحالية: ${sStatus}`, 'error');
+              return;
+            }
+            if(matchedSerial.ItemID){
+              it = (state.inventory||[]).find(x => String(x.ID) === String(matchedSerial.ItemID));
+            }
           }
         }
 
@@ -944,23 +1027,21 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
             return;
           }
           ps.searchQuery = '';
-          await addItemToCart(it.ID||it.id, 1, main);
-          if(matchedSerial){
-            const lastCart = state.cart[state.cart.length - 1];
-            if(lastCart) lastCart.serialNumber = matchedSerial.Serial;
+          const addedLine = await addItemToCart(it.ID||it.id, 1, main, matchedSerial ? matchedSerial.Serial : null);
+          if(matchedSerial && addedLine){
             showToast(`تم مسح السيريال (${matchedSerial.Serial}) وإضافة: ${it.Name}`, 'success');
           } else {
             showToast(`تم مسح وإضافة: ${it.Name}`, 'success');
           }
         } else {
-          // If 1 item filtered
-          const filtered = (state.inventory||[]).filter(x => (x.Name&&x.Name.toLowerCase().includes(code.toLowerCase())));
+          // If 1 item matches substring
+          const filtered = (state.inventory||[]).filter(x => (x.Name&&x.Name.toLowerCase().includes(codeLow)));
           if(filtered.length === 1){
             ps.searchQuery = '';
             await addItemToCart(filtered[0].ID||filtered[0].id, 1, main);
             showToast(`تمت إضافة: ${filtered[0].Name}`, 'success');
           } else {
-            showToast('لا يوجد صنف مطابق لهذا الباركود أو السيريال', 'error');
+            showToast('لا يوجد صنف مطابق لهذا الباركود أو SKU أو السيريال', 'error');
           }
         }
       }
@@ -975,13 +1056,14 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
     };
   }
 
-  // Cart Quantities & Delete Handlers
+  // Cart Quantities & Delete Handlers (respect allowNegativeStock consistently!)
+  const allowNegCart = !!(posSettings.allowNegativeStock || (state.settings && state.settings.allowNegativeStock));
   main.querySelectorAll('[data-cartinc]').forEach(btn => {
     btn.onclick = ()=>{
       const idx = Number(btn.dataset.cartinc);
       const cItem = cart[idx];
       if(cItem){
-        if(cItem.itemId && !String(cItem.itemId).startsWith('srv_')){
+        if(!allowNegCart && cItem.itemId && !String(cItem.itemId).startsWith('srv_')){
           const it = (state.inventory||[]).find(x => String(x.ID||x.id) === String(cItem.itemId));
           const stock = it ? Number(it.Quantity || 0) : 0;
           if((Number(cItem.qty)||1) + 1 > stock){
@@ -1024,7 +1106,7 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
       if(!newQty || newQty <= 0) cart.splice(idx, 1);
       else {
         const cItem = cart[idx];
-        if(cItem && cItem.itemId && !String(cItem.itemId).startsWith('srv_')){
+        if(!allowNegCart && cItem && cItem.itemId && !String(cItem.itemId).startsWith('srv_')){
           const it = (state.inventory||[]).find(x => String(x.ID||x.id) === String(cItem.itemId));
           const stock = it ? Number(it.Quantity || 0) : 0;
           if(newQty > stock){
@@ -1081,7 +1163,8 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
   const discInp = document.getElementById('posDiscountInput');
   if(discInp){
     discInp.oninput = (e)=>{
-      ps.discountValue = Number(e.target.value) || 0;
+      const raw = Math.max(0, Number(e.target.value) || 0);
+      ps.discountValue = ps.discountType === 'percent' ? Math.min(100, raw) : raw;
       renderPosSell(main);
     };
   }
@@ -1090,6 +1173,7 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
   if(discTypeSel){
     discTypeSel.onchange = (e)=>{
       ps.discountType = e.target.value;
+      if(ps.discountType === 'percent' && Number(ps.discountValue) > 100) ps.discountValue = 100;
       renderPosSell(main);
     };
   }
@@ -1102,17 +1186,30 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
     };
   });
 
-  // Amount Paid input
+  // Amount Paid input (clamp >= 0 and show remaining debt clearly if underpaid)
   const amtPaidInp = document.getElementById('posAmountPaidInput');
   if(amtPaidInp){
     amtPaidInp.oninput = (e)=>{
-      ps.amountPaid = e.target.value;
-      const num = Number(e.target.value) || 0;
-      const changeEl = main.querySelector('.pos-change-box .mono.font-bold');
-      if(changeEl){
-        const change = Math.max(0, num - grandTotal);
-        changeEl.textContent = `${change.toLocaleString()} ج.م`;
-        changeEl.style.color = change > 0 ? 'var(--green-text)' : 'var(--ink)';
+      const num = Math.max(0, Number(e.target.value) || 0);
+      ps.amountPaid = e.target.value === '' ? '' : num;
+      const box = main.querySelector('.pos-change-box');
+      if(box){
+        const lbl = box.querySelector('div[style*="text-align:left"] div');
+        const changeEl = box.querySelector('.mono.font-bold[style*="font-size:15px"]');
+        if(num < grandTotal - 0.005){
+          if(lbl) lbl.textContent = 'المتبقي (آجل):';
+          if(changeEl){
+            changeEl.textContent = `${_posR2(grandTotal - num).toLocaleString()} ج.م`;
+            changeEl.style.color = 'var(--orange-text, #c2410c)';
+          }
+        } else {
+          const change = Math.max(0, _posR2(num - grandTotal));
+          if(lbl) lbl.textContent = 'الباقي للعميل:';
+          if(changeEl){
+            changeEl.textContent = `${change.toLocaleString()} ج.م`;
+            changeEl.style.color = change > 0 ? 'var(--green-text)' : 'var(--ink)';
+          }
+        }
       }
     };
   }
@@ -1126,18 +1223,18 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
     };
   });
 
-  // Split Payment Inputs [U11]
+  // Split Payment Inputs [U11] — clamp >= 0 to prevent negative cash manipulation
   const splitCashInp = document.getElementById('posSplitCashInput');
   if(splitCashInp){
     splitCashInp.oninput = (e)=>{
-      ps.splitCash = e.target.value === '' ? 0 : Number(e.target.value);
+      ps.splitCash = e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0);
       renderPosSell(main);
     };
   }
   const splitCardInp = document.getElementById('posSplitCardInput');
   if(splitCardInp){
     splitCardInp.oninput = (e)=>{
-      ps.splitCard = e.target.value === '' ? 0 : Number(e.target.value);
+      ps.splitCard = e.target.value === '' ? 0 : Math.max(0, Number(e.target.value) || 0);
       renderPosSell(main);
     };
   }
@@ -1213,20 +1310,37 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
     posShiftsHistoryBtn.onclick = () => openShiftsHistoryModal();
   }
 
-  // Complete Sale Logic
+  // Complete Sale Logic (synchronous mutex + live recomputed totals + full rollback)
   async function processSale(isTaxInvoice){
+    if(_posSaleBusy) return;
+    _posSaleBusy = true;
+
+    const btnFast = document.getElementById('completeSaleBtn');
+    const btnTax = document.getElementById('completeSaleWithTaxInvBtn');
+    const activeBtn = isTaxInvoice ? btnTax : btnFast;
+    const prevFastHtml = btnFast ? btnFast.innerHTML : '';
+    const prevTaxHtml = btnTax ? btnTax.innerHTML : '';
+    if(btnFast) btnFast.disabled = true;
+    if(btnTax) btnTax.disabled = true;
+    if(activeBtn) activeBtn.textContent = 'جارٍ التحقق وتسجيل العملية...';
+
+    const releaseButtons = () => {
+      _posSaleBusy = false;
+      if(btnFast){ btnFast.disabled = cart.length === 0; btnFast.innerHTML = prevFastHtml; }
+      if(btnTax){ btnTax.disabled = cart.length === 0; btnTax.innerHTML = prevTaxHtml; }
+    };
+
     const posSettings = getPosSettings();
-    const isTaxEnabled = Boolean(posSettings.enableTax != null ? posSettings.enableTax : posSettings.applyTax);
-    const effectiveTaxRate = Number(posSettings.taxRate != null ? posSettings.taxRate : (posSettings.taxPercent != null ? posSettings.taxPercent : 14)) || 0;
-    const discountVal = Math.max(0, Number(ps.discountValue || 0));
-    const discountAmount = ps.discountType === 'percent' 
-      ? Math.round(subtotal * (discountVal / 100))
-      : Math.min(subtotal, discountVal);
-    const afterDiscount = Math.max(0, subtotal - discountAmount);
-    const taxAmount = isTaxEnabled ? Math.round(afterDiscount * (effectiveTaxRate / 100)) : 0;
+    const liveTotals = _posComputeTotals(cart, ps, posSettings);
+    const liveSubtotal = liveTotals.subtotal;
+    const discountAmount = liveTotals.discountAmount;
+    const taxAmount = liveTotals.taxAmount;
+    const liveGrandTotal = liveTotals.grandTotal;
+    const effectiveTaxRate = liveTotals.effectiveTaxRate;
 
     if(!state.activeShift){
       showToast('لا يمكن إتمام البيع دون فتح وردية نشطة. يرجى فتح الوردية أولاً.', 'error');
+      releaseButtons();
       if(typeof openStartShiftModal === 'function'){
         openStartShiftModal(() => {
           if(typeof renderPosSell === 'function') renderPosSell(main);
@@ -1234,9 +1348,10 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
       }
       return;
     }
-    if(!cart.length){ showToast('السلة فارغة', 'error'); return; }
+    if(!cart.length){ showToast('السلة فارغة', 'error'); releaseButtons(); return; }
 
     const saleId = 'sale_' + Date.now();
+    const saleClientRef = 'pos_ref_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9);
     let supervisorAuthToken = '';
     const allowNegative = !!(posSettings.allowNegativeStock || (state.settings && state.settings.allowNegativeStock));
 
@@ -1247,6 +1362,7 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
         const stock = it ? Number(it.Quantity || 0) : 0;
         if(!allowNegative && Number(c.qty || 1) > stock){
           showToast(`عفواً، الكمية المطلوبة من (${c.name}) غير متوفرة. الرصيد الحالي: ${stock}`, 'error');
+          releaseButtons();
           return;
         }
       }
@@ -1263,23 +1379,23 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
     let payMethodName = '';
 
     if (ps.paymentMethod === 'split') {
-      const splitCash = Number(ps.splitCash != null ? ps.splitCash : 0);
-      const splitCard = Number(ps.splitCard != null ? ps.splitCard : 0);
-      const totalSplitPaid = splitCash + splitCard;
+      const splitCash = Math.max(0, Number(ps.splitCash != null ? ps.splitCash : 0));
+      const splitCard = Math.max(0, Number(ps.splitCard != null ? ps.splitCard : 0));
+      const totalSplitPaid = _posR2(splitCash + splitCard);
       const cardType = ps.splitCardType || 'card';
       const cardName = cardType === 'vodafone' ? 'فودافون كاش ومحافظ' : (cardType === 'instapay' ? 'إنستاباي InstaPay' : 'فيزا وبطاقات بنكية');
 
       payMethodName = 'دفع مركب (نقدي + شبكة)';
       paidAmount = totalSplitPaid;
-      if (totalSplitPaid > grandTotal) {
-        finalChangeDue = round2(totalSplitPaid - grandTotal);
+      if (totalSplitPaid > liveGrandTotal) {
+        finalChangeDue = _posR2(totalSplitPaid - liveGrandTotal);
       }
 
-      const netSplitCash = splitCash > finalChangeDue ? round2(splitCash - finalChangeDue) : 0;
+      const netSplitCash = splitCash > finalChangeDue ? _posR2(splitCash - finalChangeDue) : 0;
       if (netSplitCash > 0) splits.push({ methodId: 'cash', methodName: 'نقدي', amount: netSplitCash });
       if (splitCard > 0) splits.push({ methodId: cardType, methodName: cardName, amount: splitCard });
 
-      const diff = round2(totalSplitPaid - grandTotal);
+      const diff = _posR2(totalSplitPaid - liveGrandTotal);
       if (diff < -0.005) {
         const remainingDebt = Math.abs(diff);
         splits.push({ methodId: 'credit', methodName: 'آجل / على الحساب', amount: remainingDebt });
@@ -1290,18 +1406,18 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
       if (ps.paymentMethod === 'employee_credit') {
         paidAmount = 0;
         finalChangeDue = 0;
-        splits.push({ methodId: 'employee_credit', methodName: 'آجل موظف (سقف الائتمان)', amount: grandTotal });
+        splits.push({ methodId: 'employee_credit', methodName: 'آجل موظف (سقف الائتمان)', amount: liveGrandTotal });
       } else if (ps.paymentMethod === 'credit') {
         paidAmount = 0;
         finalChangeDue = 0;
-        splits.push({ methodId: 'credit', methodName: 'آجل / على الحساب', amount: grandTotal });
+        splits.push({ methodId: 'credit', methodName: 'آجل / على الحساب', amount: liveGrandTotal });
       } else {
-        paidAmount = ps.amountPaid !== '' ? Number(ps.amountPaid) : grandTotal;
-        finalChangeDue = Math.max(0, round2(paidAmount - grandTotal));
-        const actualAppliedPaid = Math.min(grandTotal, paidAmount);
+        paidAmount = ps.amountPaid !== '' ? Math.max(0, Number(ps.amountPaid)) : liveGrandTotal;
+        finalChangeDue = Math.max(0, _posR2(paidAmount - liveGrandTotal));
+        const actualAppliedPaid = Math.min(liveGrandTotal, paidAmount);
         splits.push({ methodId: ps.paymentMethod, methodName: payMethodName, amount: actualAppliedPaid });
-        if (actualAppliedPaid < grandTotal - 0.005) {
-          splits.push({ methodId: 'credit', methodName: 'آجل / على الحساب', amount: round2(grandTotal - actualAppliedPaid) });
+        if (actualAppliedPaid < liveGrandTotal - 0.005) {
+          splits.push({ methodId: 'credit', methodName: 'آجل / على الحساب', amount: _posR2(liveGrandTotal - actualAppliedPaid) });
         }
       }
     }
@@ -1312,12 +1428,12 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
       const isEmployeeUser = customerName && customerName !== 'عميل زائر' && (state.users || []).some(u => (u.Name || '').trim().toLowerCase() === customerName.toLowerCase());
       if (!isEmployeeUser) {
         showToast('مبيعات آجل الموظفين تتطلب اختيار موظف مسجل بالنظام', 'error');
+        releaseButtons();
         return;
       }
 
-      // Enforce credit ceiling check
-      const empDebtAmt = splits.find(s => s.methodId === 'employee_credit')?.amount || grandTotal;
-      const creditCheck = (typeof checkEmployeeCreditLimit === 'function') 
+      const empDebtAmt = splits.find(s => s.methodId === 'employee_credit')?.amount || liveGrandTotal;
+      const creditCheck = (typeof checkEmployeeCreditLimit === 'function')
         ? checkEmployeeCreditLimit(customerName, empDebtAmt, state)
         : { allowed: true };
 
@@ -1330,30 +1446,52 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
         });
         if (!auth || !auth.approved) {
           showToast(creditCheck.message, 'error');
+          releaseButtons();
           return;
         }
-        if (auth.supervisorAuthToken) {
-          supervisorAuthToken = auth.supervisorAuthToken;
-        }
+        if (auth.supervisorAuthToken) supervisorAuthToken = auth.supervisorAuthToken;
       }
     } else {
-      // Require registered customer for general credit sales [U11]
-      const remainingDebt = Math.max(0, round2(grandTotal - paidAmount));
+      // Require registered customer & enforce B2B CreditLimit for credit sales
+      const remainingDebt = Math.max(0, _posR2(liveGrandTotal - paidAmount));
       const isCreditSale = ps.paymentMethod === 'credit' || remainingDebt > 0.005;
 
       if (isCreditSale) {
-        const isRegistered = customerName && customerName !== 'عميل زائر' && (state.customers || []).some(c => (c.name || '').trim().toLowerCase() === customerName.toLowerCase());
-        if (!isRegistered) {
+        const matchedCustomer = (state.customers || []).find(c => (c.name || '').trim().toLowerCase() === customerName.toLowerCase());
+        if (!customerName || customerName === 'عميل زائر' || !matchedCustomer) {
           showToast('البيع الآجل يتطلب اختيار عميل مسجَّل حتى يمكن تحصيل الدين', 'error');
+          releaseButtons();
           return;
+        }
+        const creditLimit = Number(matchedCustomer.CreditLimit || matchedCustomer.creditLimit || 0);
+        if (creditLimit > 0) {
+          const liveDebt = (typeof getCustomerLiveBalance === 'function')
+            ? Math.max(0, Number(getCustomerLiveBalance(matchedCustomer.name) || 0))
+            : Math.max(0, Number(matchedCustomer.Debt || 0));
+          if (liveDebt + remainingDebt > creditLimit + 0.005) {
+            const auth = await promptSupervisorApproval({
+              action: 'تجاوز السقف الائتماني للعميل',
+              details: `العميل (${matchedCustomer.name}) — الرصيد الحالي ${liveDebt} + الفاتورة ${remainingDebt} تتجاوز السقف (${creditLimit} ج.م)`,
+              targetAction: 'saveSale',
+              targetId: saleId
+            });
+            if (!auth || !auth.approved) {
+              showToast(`العملية تتجاوز السقف الائتماني للعميل (${creditLimit.toLocaleString()} ج.م)`, 'error');
+              releaseButtons();
+              return;
+            }
+            if (auth.supervisorAuthToken) supervisorAuthToken = auth.supervisorAuthToken;
+          }
         }
       }
     }
 
-    const btn = document.getElementById(isTaxInvoice ? 'completeSaleWithTaxInvBtn' : 'completeSaleBtn');
-    if(btn){ btn.disabled = true; btn.textContent = 'جارٍ تسجيل العملية...'; }
-
     let inventoryBackup = null;
+    let salesBackup = null;
+    let journalBackup = null;
+    let customersBackup = null;
+    let serialsBackup = null;
+
     try {
       // Capture items snapshot with unit cost at sale time (costAtSale) [F4]
       let hasZeroCost = false;
@@ -1364,13 +1502,16 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
           const it = (state.inventory||[]).find(x => String(x.ID) === String(c.itemId));
           if(it && Number(it.PurchasePrice) > 0){
             cost = Number(it.PurchasePrice);
-          } else if(c.itemId && !String(c.itemId).startsWith('srv_')){
+          } else {
             hasZeroCost = true;
             zeroCostItems.push(c.name);
           }
         }
+        const snArr = Array.isArray(c.serialNumbers) ? c.serialNumbers.filter(Boolean) : (c.serialNumber ? [c.serialNumber] : []);
         return {
           ...c,
+          serialNumbers: snArr,
+          serialNumber: snArr[0] || '',
           costAtSale: cost,
           purchasePrice: cost
         };
@@ -1394,21 +1535,16 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
           targetId: saleId
         });
         if(!auth || !auth.approved){
-          if(btn){
-            btn.disabled = false;
-            btn.textContent = isTaxInvoice ? 'إتمام وطباعة فاتورة رسمية' : 'إتمام البيع السريع (Enter)';
-          }
+          releaseButtons();
           return;
         }
-        if(auth.supervisorAuthToken){
-          supervisorAuthToken = auth.supervisorAuthToken;
-        }
+        if(auth.supervisorAuthToken) supervisorAuthToken = auth.supervisorAuthToken;
       }
 
       // 2. Check Discount Cap [F10]
       const maxPct = Number(posSettings.maxDiscountPercent != null ? posSettings.maxDiscountPercent : 10);
       const maxAmt = Number(posSettings.maxDiscountAmount || 0);
-      const isDiscountOver = (subtotal > 0 && discountAmount > 0) && ((discountAmount > subtotal * (maxPct / 100) + 0.005) || (maxAmt > 0 && discountAmount > maxAmt));
+      const isDiscountOver = (liveSubtotal > 0 && discountAmount > 0) && ((discountAmount > liveSubtotal * (maxPct / 100) + 0.005) || (maxAmt > 0 && discountAmount > maxAmt));
 
       if(isDiscountOver){
         const auth = await promptSupervisorApproval({
@@ -1418,39 +1554,77 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
           targetId: saleId
         });
         if(!auth || !auth.approved){
-          if(btn){
-            btn.disabled = false;
-            btn.textContent = isTaxInvoice ? 'إتمام وطباعة فاتورة رسمية' : 'إتمام البيع السريع (Enter)';
-          }
+          releaseButtons();
           return;
         }
-        if(auth.supervisorAuthToken){
-          supervisorAuthToken = auth.supervisorAuthToken;
-        }
+        if(auth.supervisorAuthToken) supervisorAuthToken = auth.supervisorAuthToken;
       }
 
-      // Take snapshot of inventory before deducting, for rollback on unexpected failure
+      // Full snapshots for atomic rollback on any failure
       inventoryBackup = JSON.parse(JSON.stringify(state.inventory || []));
+      salesBackup = JSON.parse(JSON.stringify(state.sales || []));
+      journalBackup = JSON.parse(JSON.stringify(state.journalEntries || []));
+      customersBackup = JSON.parse(JSON.stringify(state.customers || []));
+      serialsBackup = JSON.parse(JSON.stringify(state.serials || []));
 
-      // Update local inventory quantities immediately (respecting allowNegativeStock) [U11]
+      const itemsSummary = cartSnapshot.map(c => `${c.name} × ${c.qty} (${_posR2(c.qty*c.price).toLocaleString()} ج.م)`).join('، ');
+      const itemsJson = JSON.stringify(cartSnapshot.map(c => ({
+        name: c.name,
+        qty: c.qty,
+        price: c.price,
+        itemId: c.itemId,
+        costAtSale: c.costAtSale,
+        purchasePrice: c.purchasePrice,
+        serialNumber: c.serialNumber || '',
+        serialNumbers: c.serialNumbers || []
+      })));
+
+      // Send clean customerName (without prepending "Title /") so customer debt matching works accurately!
+      const saleRes = await saveSaleRemote(
+        itemsSummary,
+        itemsJson,
+        liveGrandTotal,
+        customerName,
+        customerPhone,
+        payMethodName,
+        paidAmount,
+        cartSnapshot,
+        taxAmount,
+        finalChangeDue,
+        splits,
+        allowNegative,
+        { id: saleId, clientRef: saleClientRef, supervisorAuthToken, customerTitle, discountAmount, taxPercent: liveTotals.isTaxEnabled ? effectiveTaxRate : 0 }
+      );
+
+      if(saleRes && saleRes.ok === false && !_posIsQueued(saleRes)){
+        throw new Error(saleRes.error || 'فشل تسجيل عملية البيع على الخادم');
+      }
+      const isQueuedSale = _posIsQueued(saleRes);
+
+      // Deduct inventory, BOM components & serials ONLY after saveSaleRemote succeeds or queues cleanly
       for(const c of cartSnapshot){
         if(c.itemId && !String(c.itemId).startsWith('srv_')){
-          const it = (state.inventory||[]).find(x => x.ID === c.itemId);
+          const it = (state.inventory||[]).find(x => String(x.ID) === String(c.itemId));
           if(it) {
             const currentQ = Number(it.Quantity || 0);
             const deductQ = Number(c.qty || 1);
-            it.Quantity = allowNegative ? (currentQ - deductQ) : Math.max(0, currentQ - deductQ);
+            it.Quantity = allowNegative ? _posR2(currentQ - deductQ) : Math.max(0, _posR2(currentQ - deductQ));
             if (allowNegative && (currentQ - deductQ < 0)) {
               recordAuditLog('تجاوز رصيد مخزون سالب', 'المبيعات', `تم بيع صنف (${it.Name}) برصيد سالب. الرصيد بعد البيع: ${it.Quantity}`, customerName);
             }
           }
-          // U12: BOM Bundle components deduction
           if(typeof deductBundleComponentsStock === 'function'){
             deductBundleComponentsStock(c.itemId, Number(c.qty || 1));
           }
-          // U12: Mark serial sold if serial was tracked/selected
-          if(c.serialNumber && typeof markSerialSoldRemote === 'function'){
-            markSerialSoldRemote(c.serialNumber, 'POS Sale', new Date().toISOString().slice(0, 10));
+          const soldSerials = Array.isArray(c.serialNumbers) ? c.serialNumbers : (c.serialNumber ? [c.serialNumber] : []);
+          for(const sn of soldSerials){
+            if(sn && typeof markSerialSoldRemote === 'function'){
+              try {
+                await markSerialSoldRemote(sn, saleId, _posToday());
+              } catch(snErr){
+                console.warn('[processSale] markSerialSoldRemote failed for', sn, snErr);
+              }
+            }
           }
         }
       }
@@ -1460,50 +1634,38 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
         recordAuditLog('تحذير تكلفة المخزون', 'المبيعات', `تم بيع أصناف بدون سعر تكلفة مسجل: (${zeroCostItems.join('، ')}) - تم تسجيل COGS بـ 0 والتنبيه لتحديث سعر التكلفة بالمخزن`, customerName);
       }
 
-      const itemsSummary = cartSnapshot.map(c => `${c.name} × ${c.qty} (${(c.qty*c.price).toLocaleString()} ج.م)`).join('، ');
-      const itemsJson = JSON.stringify(cartSnapshot.map(c => ({
-        name: c.name,
-        qty: c.qty,
-        price: c.price,
-        itemId: c.itemId,
-        costAtSale: c.costAtSale,
-        purchasePrice: c.purchasePrice
-      })));
-      
-      const fullCustName = isEmployeeCreditSale ? customerName : (customerTitle ? `${customerTitle} / ${customerName}` : customerName);
-      const saleRes = await saveSaleRemote(
-        itemsSummary,
-        itemsJson,
-        grandTotal,
-        fullCustName,
-        customerPhone,
-        payMethodName,
-        paidAmount,
-        cartSnapshot,
-        taxAmount,
-        finalChangeDue,
-        splits,
-        allowNegative,
-        { id: saleId, supervisorAuthToken }
-      );
-      
-      showToast('تمت عملية البيع بنجاح', 'success');
+      if(isQueuedSale){
+        showToast('حُفظت عملية البيع في طابور المزامنة (سيتم رفعها عند عودة الاتصال)', 'warning', 5000);
+      } else {
+        showToast('تمت عملية البيع بنجاح', 'success');
+      }
 
       if(discountAmount > 0){
-        recordAuditLog('تطبيق خصم مبيعات POS', 'المبيعات', `تم تطبيق خصم بقيمة ${discountAmount} ج.م (${ps.discountType === 'percent' ? ps.discountValue + '%' : 'مبلغ مباشر'}) على فاتورة بقيمة ${subtotal} ج.م للعميل (${fullCustName})`, saleRes?.sale?.ID || saleId);
+        recordAuditLog('تطبيق خصم مبيعات POS', 'المبيعات', `تم تطبيق خصم بقيمة ${discountAmount} ج.م (${ps.discountType === 'percent' ? ps.discountValue + '%' : 'مبلغ مباشر'}) على فاتورة بقيمة ${liveSubtotal} ج.م للعميل (${customerName})`, saleRes?.sale?.ID || saleId);
       }
 
       const saleData = saleRes.sale || {
         ID: saleId,
-        Date: new Date().toISOString().slice(0,10),
-        Total: grandTotal,
+        Date: _posToday(),
+        Total: liveGrandTotal,
+        Subtotal: liveSubtotal,
+        Discount: discountAmount,
+        TaxAmount: taxAmount,
+        TaxPercent: liveTotals.isTaxEnabled ? effectiveTaxRate : 0,
         AmountPaid: paidAmount,
+        ChangeDue: finalChangeDue,
         PaymentMethod: payMethodName,
         CustomerTitle: customerTitle,
         CustomerName: customerName,
         CustomerPhone: customerPhone,
+        By: state.user ? state.user.name : 'الكاشير',
         SplitsJSON: splits.length > 0 ? JSON.stringify(splits) : ''
       };
+      // Ensure Discount/Tax fields stay attached for POS->Invoice conversion & reprint
+      saleData.Discount = discountAmount;
+      saleData.TaxAmount = taxAmount;
+      saleData.TaxPercent = liveTotals.isTaxEnabled ? effectiveTaxRate : 0;
+      if(!saleData.By && state.user) saleData.By = state.user.name;
 
       // Reset Cart and State
       state.cart = [];
@@ -1512,25 +1674,25 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
       state.posState.splitCard = null;
       state.posState.discountValue = 0;
       state.posState.searchQuery = '';
+      _posSaleBusy = false;
       renderPosSell(main);
 
       if(isTaxInvoice){
         convertSaleToInvoice(saleData.ID);
       } else {
         if(posSettings.autoPrintReceipt !== false){
-          openSalePrint(saleData, cartSnapshot, { subtotal, discountAmount, taxAmount, grandTotal, paidAmount, changeDue: finalChangeDue, payMethodName, splits });
+          openSalePrint(saleData, cartSnapshot, { subtotal: liveSubtotal, discountAmount, taxAmount, grandTotal: liveGrandTotal, paidAmount, changeDue: finalChangeDue, payMethodName, splits });
         }
       }
     } catch(e) {
-      if(inventoryBackup){
-        state.inventory = inventoryBackup;
-        setCache('inventory', state.inventory);
-      }
-      showToast('خطأ في إتمام عملية البيع: ' + (e.message || e), 'error');
-      if(btn){
-        btn.disabled = false;
-        btn.textContent = isTaxInvoice ? 'إتمام وطباعة فاتورة رسمية' : 'إتمام البيع السريع (Enter)';
-      }
+      // Full atomic rollback of all local caches on failure
+      if(inventoryBackup){ state.inventory = inventoryBackup; setCache('inventory', state.inventory); }
+      if(salesBackup){ state.sales = salesBackup; setCache('sales', state.sales); }
+      if(journalBackup){ state.journalEntries = journalBackup; setCache('journal', state.journalEntries); }
+      if(customersBackup){ state.customers = customersBackup; setCache('customers', state.customers); }
+      if(serialsBackup){ state.serials = serialsBackup; setCache('serials', state.serials); }
+      showToast('خطأ في إتمام عملية البيع (تم التراجع بالكامل لمنع التضارب): ' + (e.message || e), 'error');
+      releaseButtons();
     }
   }
 
@@ -1540,10 +1702,10 @@ function attachPosTerminalEvents(main, grandTotal, subtotal){
   if(completeTaxBtn) completeTaxBtn.onclick = ()=>processSale(true);
 }
 
-async function addItemToCart(itemId, qty, main){
+async function addItemToCart(itemId, qty, main, serialNumber = null){
   if(!state.cart) state.cart = [];
   const item = (state.inventory||[]).find(x => String(x.ID||x.id) === String(itemId));
-  if(!item) return;
+  if(!item) return null;
 
   const posSettings = getPosSettings();
   const allowNegative = !!(posSettings.allowNegativeStock || (state.settings && state.settings.allowNegativeStock));
@@ -1551,32 +1713,52 @@ async function addItemToCart(itemId, qty, main){
 
   if(!allowNegative && currentStock <= 0){
     showToast(`عفواً، صنف (${item.Name || item.name}) غير متوفر بالمخزن`, 'error');
-    return;
+    return null;
   }
 
   const existing = state.cart.find(c => String(c.itemId) === String(itemId));
   const currentCartQty = existing ? Number(existing.qty || 0) : 0;
   if(!allowNegative && currentCartQty + qty > currentStock){
     showToast(`الكمية المطلوبة تتجاوز الرصيد المتوفر (${currentStock})`, 'error');
-    return;
+    return null;
+  }
+
+  if(serialNumber){
+    const dupInCart = state.cart.some(c =>
+      (Array.isArray(c.serialNumbers) && c.serialNumbers.includes(serialNumber)) || c.serialNumber === serialNumber
+    );
+    if(dupInCart){
+      showToast(`السيريال (${serialNumber}) مضاف بالفعل في السلة`, 'warning');
+      return existing || null;
+    }
   }
 
   if(allowNegative && currentStock <= 0){
     showToast(`تنبيه: بيع صنف برصيد نافد/سالب مسموح (${item.Name || item.name})`, 'warning', 2500);
   }
 
+  let targetLine = existing;
   if(existing){
     existing.qty += qty;
+    if(!Array.isArray(existing.serialNumbers)) existing.serialNumbers = existing.serialNumber ? [existing.serialNumber] : [];
+    if(serialNumber){
+      existing.serialNumbers.push(serialNumber);
+      existing.serialNumber = existing.serialNumbers[0];
+    }
   } else {
-    state.cart.push({
+    targetLine = {
       itemId: item.ID || item.id,
       name: item.Name || item.name,
       qty: qty,
       price: Number(item.SellPrice || item.PurchasePrice || item.price || 0),
-      cost: Number(item.PurchasePrice || item.cost || 0)
-    });
+      cost: Number(item.PurchasePrice || item.cost || 0),
+      serialNumber: serialNumber || '',
+      serialNumbers: serialNumber ? [serialNumber] : []
+    };
+    state.cart.push(targetLine);
   }
   renderPosSell(main);
+  return targetLine;
 }
 
 function addServiceToCart(serviceName, servicePrice, main){
@@ -1606,8 +1788,9 @@ function openSalePrint(sale, cartItems, meta={}){
   if(old) old.remove();
 
   const shopName = (state.settings && state.settings.shopName) || 'صيانة ميكروتك';
-  const logoUrl = state.settings && state.settings.logoUrl;
-  const cashierName = state.user ? state.user.name : 'الكاشير';
+  const rawLogoUrl = state.settings && state.settings.logoUrl;
+  const logoUrl = rawLogoUrl ? (typeof safeImageUrl === 'function' ? safeImageUrl(rawLogoUrl) : escapeHtml(rawLogoUrl)) : '';
+  const cashierName = (sale && sale.By) ? sale.By : (state.user ? state.user.name : 'الكاشير');
   const paperSize = rPrn.paperSize || posSettings.receiptPaperSize || '80mm';
   const is58mm = paperSize === '58mm';
   const fontScale = rPrn.fontScale || 'compact'; // 'compact' (نصف الحجم موفر للورق), 'normal', 'large'
@@ -1880,7 +2063,7 @@ function openSalePrint(sale, cartItems, meta={}){
         fontSize: isCompact ? 9 : 10.5,
         margin: 0
       });
-    } catch(e){}
+    } catch(e){ console.warn('[openSalePrint] JsBarcode render error:', e); }
   }
 
   const cleanupReceipt = ()=>{
@@ -1921,15 +2104,18 @@ function openSalePrint(sale, cartItems, meta={}){
 }
 
 async function convertSaleToInvoice(saleId){
-  const s = state.sales.find(x => x.ID === saleId) || (saleId.startsWith('s_') ? { ID: saleId, Date: new Date().toISOString().slice(0,10), Total: 0 } : null);
+  const s = state.sales.find(x => x.ID === saleId) || (saleId.startsWith('s_') ? { ID: saleId, Date: _posToday(), Total: 0 } : null);
   if(!s){ showToast('تعذر العثور على عملية البيع', 'error'); return; }
 
-  // Check if this sale already has an invoice issued
-  const existing = state.invoices.find(inv => inv.ReferenceType==='POS' && (inv.ReferenceID===s.ID || inv.ReferenceID===s.ID.slice(-8)));
+  // Check if this sale already has an invoice issued (match full ID or legacy slice(-8))
+  const existing = state.invoices.find(inv =>
+    (inv.ReferenceType==='POS' || inv.ReferenceType==='POS_Sale') &&
+    (String(inv.ReferenceID)===String(s.ID) || String(inv.ReferenceID)===String(s.ID).slice(-8))
+  );
   if(existing){
     const ok = await openConfirmModal({
       title: 'فاتورة ضريبية مسجلة',
-      message: `تم إصدار فاتورة ضريبية سابقة لهذه العملية برقم (${existing.InvoiceNumber}). هل ترغب في فتح الفاتورة المسجلة؟`,
+      message: `تم إصدار فاتورة ضريبية سابقة لهذه العملية برقم (${escapeHtml(existing.InvoiceNumber)}). هل ترغب في فتح الفاتورة المسجلة؟`,
       confirmText: 'فتح الفاتورة',
       cancelText: 'إلغاء'
     });
@@ -1949,10 +2135,10 @@ async function convertSaleToInvoice(saleId){
           Name: p.name || p.Name || 'صنف مباع',
           Qty: Number(p.qty || p.Qty || 1),
           Price: Number(p.price || p.Price || 0),
-          Total: Number(p.qty || p.Qty || 1) * Number(p.price || p.Price || 0)
+          Total: _posR2(Number(p.qty || p.Qty || 1) * Number(p.price || p.Price || 0))
         }));
       }
-    }catch(e){}
+    }catch(e){ console.warn('[convertSaleToInvoice] invalid ItemsJSON:', e); }
   }
   if(!items.length && s.ItemsSummary){
     items = [{
@@ -1963,33 +2149,48 @@ async function convertSaleToInvoice(saleId){
     }];
   }
 
-  const subtotal = items.reduce((sum,it)=>sum+Number(it.Total||0),0) || Number(s.Total||0);
-  const paid = Number(s.AmountPaid!=null ? s.AmountPaid : s.Total);
-  const remaining = Math.max(0, subtotal - paid);
+  // Preserve exact discount, VAT, total & B2B tax number from the original POS sale!
+  const subtotal = _posR2(items.reduce((sum,it)=>sum+Number(it.Total||0),0) || Number(s.Total||0));
+  const origTaxAmt = Math.max(0, Number(s.TaxAmount || 0));
+  const origTotal = Number(s.Total || subtotal);
+  const netBeforeTax = Math.max(0, _posR2(origTotal - origTaxAmt));
+  const origDiscount = s.Discount != null
+    ? Math.max(0, Number(s.Discount))
+    : (subtotal > netBeforeTax + 0.005 ? _posR2(subtotal - netBeforeTax) : 0);
+  const origTaxPct = s.TaxPercent != null
+    ? Number(s.TaxPercent)
+    : (origTaxAmt > 0 && netBeforeTax > 0 ? _posR2((origTaxAmt / netBeforeTax) * 100) : 0);
+  const paid = Math.min(origTotal, Math.max(0, Number(s.AmountPaid!=null ? s.AmountPaid : origTotal) - Number(s.ChangeDue || 0)));
+  const remaining = Math.max(0, _posR2(origTotal - paid));
+  const matchedCust = (state.customers || []).find(c =>
+    (s.CustomerPhone && c.phone === s.CustomerPhone) ||
+    (s.CustomerName && String(c.name || '').trim().toLowerCase() === String(s.CustomerName || '').trim().toLowerCase())
+  );
 
   const prefilled = {
     ID: 'inv_' + Date.now(),
     InvoiceNumber: (typeof nextInvoiceNumber === 'function') ? nextInvoiceNumber() : ('INV-' + new Date().getFullYear() + '-0001'),
-    Date: cleanDate(s.Date) || new Date().toISOString().slice(0,10),
-    DueDate: cleanDate(s.Date) || new Date().toISOString().slice(0,10),
+    Date: cleanDate(s.Date) || _posToday(),
+    DueDate: cleanDate(s.Date) || _posToday(),
     CustomerName: s.CustomerName || 'عميل زائر',
     CustomerPhone: s.CustomerPhone || '',
-    CustomerTaxNumber: '',
-    CustomerAddress: '',
+    CustomerTaxNumber: s.CustomerTaxNumber || (matchedCust ? (matchedCust.taxNumber || matchedCust.TaxNumber || '') : ''),
+    CustomerAddress: s.CustomerAddress || (matchedCust ? (matchedCust.address || matchedCust.Address || '') : ''),
     Items: items,
     ItemsSummary: s.ItemsSummary || items.map(i=>i.Name).join(' + '),
     Subtotal: subtotal,
-    TaxPercent: 0,
-    TaxAmount: 0,
-    Discount: 0,
-    Total: subtotal,
+    TaxPercent: origTaxPct,
+    TaxAmount: origTaxAmt,
+    Discount: origDiscount,
+    Total: origTotal,
     AmountPaid: paid,
     Remaining: remaining,
-    Status: remaining <= 0 ? 'مدفوعة بالكامل' : 'مدفوعة جزئياً',
+    Status: remaining <= 0.005 ? 'مدفوعة بالكامل' : (paid > 0 ? 'مدفوعة جزئياً' : 'غير مدفوعة (آجلة)'),
     PaymentMethod: s.PaymentMethod || 'نقدي',
+    SplitsJSON: s.SplitsJSON || '',
     ReferenceType: 'POS',
-    ReferenceID: s.ID.slice(-8),
-    Notes: `فاتورة ضريبية رسمية صادرة عن عملية مبيعات نقطة البيع رقم #${s.ID.slice(-8)}`
+    ReferenceID: String(s.ID),
+    Notes: `فاتورة ضريبية رسمية صادرة عن عملية مبيعات نقطة البيع رقم #${String(s.ID).slice(-8)}`
   };
 
   openInvoiceModal(prefilled, true);
@@ -2002,7 +2203,7 @@ function exportSalesToExcel(sales){
     `"${s.ID.slice(-8)}"`, cleanDate(s.Date), `"${s.CustomerName||'عميل زائر'}"`, `"${s.CustomerPhone||''}"`,
     `"${(s.ItemsSummary||'').replace(/"/g, '""')}"`, s.Total||0, s.AmountPaid!=null?s.AmountPaid:s.Total, `"${s.PaymentMethod||'نقدي'}"`
   ]);
-  downloadCSV(`POS_Sales_${new Date().toISOString().slice(0,10)}.csv`, headers, rows);
+  downloadCSV(`POS_Sales_${_posToday()}.csv`, headers, rows);
 }
 
 function renderPosSalesLog(main){
@@ -2020,7 +2221,7 @@ function renderPosSalesLog(main){
     );
   }
 
-  const todayStr = new Date().toISOString().slice(0,10);
+  const todayStr = _posToday();
   const totalSalesCount = rawList.length;
   const totalSalesRevenue = rawList.reduce((sum,s)=>sum+Number(s.Total||0),0);
   const todaySalesRevenue = rawList.filter(s=>cleanDate(s.Date)===todayStr).reduce((sum,s)=>sum+Number(s.Total||0),0);
@@ -2055,7 +2256,7 @@ function renderPosSalesLog(main){
 
     <!-- Search Bar -->
     <div class="filters-bar" style="margin-bottom:14px;">
-      <input id="posSalesSearchInp" placeholder="بحث برقم العملية، اسم العميل، الهاتف، أو اسم الصنف المباع..." value="${state.posSalesSearchQ}" style="flex:1;">
+      <input id="posSalesSearchInp" placeholder="بحث برقم العملية، اسم العميل، الهاتف، أو اسم الصنف المباع..." value="${escapeHtml(state.posSalesSearchQ)}" style="flex:1;">
       ${state.posSalesSearchQ ? `<button class="btn btn-ghost btn-sm" id="clearPosSalesSearch">مسح البحث</button>` : ''}
     </div>
 
@@ -2169,10 +2370,10 @@ function getPreviouslyReturnedQty(sale, idx, itemId, itemName){
 
   allReturns.forEach(ret => {
     (ret.returnedItems || []).forEach(rit => {
-      if(idx != null && rit.idx !== undefined && Number(rit.idx) === Number(idx)){
-        returned += Number(rit.qty || 0);
-      } else if(itemId && rit.itemId && String(rit.itemId) === String(itemId)){
-        returned += Number(rit.qty || 0);
+      if(idx != null && rit.idx !== undefined){
+        if(Number(rit.idx) === Number(idx)) returned += Number(rit.qty || 0);
+      } else if(itemId && rit.itemId){
+        if(String(rit.itemId) === String(itemId)) returned += Number(rit.qty || 0);
       } else if(itemName && rit.name && rit.name === itemName){
         returned += Number(rit.qty || 0);
       }
@@ -2201,23 +2402,26 @@ function openPosReturnModal(sale){
     try {
       const p = typeof sale.ItemsJSON === 'string' ? JSON.parse(sale.ItemsJSON) : sale.ItemsJSON;
       if(Array.isArray(p)) items = p;
-    } catch(e){}
+    } catch(e){ console.warn('[openPosReturnModal] invalid ItemsJSON:', e); }
   }
   if(!items.length){
     items = [{ name: sale.ItemsSummary || 'مبيعات POS', qty: 1, price: Number(sale.Total||0), itemId: null, costAtSale: 0 }];
   }
 
-  // Discount-adjusted net unit refund prices when original sale had a discount
-  const origSubtotal = round2(items.reduce((sum, it) => sum + (Math.max(0, Number(it.qty || 1)) * Math.max(0, Number(it.price || 0))), 0));
-  const netSaleExTax = Math.max(0, Number(sale.Total || 0) - Math.max(0, Number(sale.TaxAmount || 0)));
+  // Exact tax-inclusive net unit refund price (so customers who paid VAT + discount get refunded accurately!)
+  const origSubtotal = _posR2(items.reduce((sum, it) => sum + (Math.max(0, Number(it.qty || 1)) * Math.max(0, Number(it.price || 0))), 0));
+  const origTaxAmt = Math.max(0, Number(sale.TaxAmount || 0));
+  const netSaleExTax = Math.max(0, Number(sale.Total || 0) - origTaxAmt);
   const explicitDiscount = sale.Discount != null ? Number(sale.Discount) : (sale.discountAmount != null ? Number(sale.discountAmount) : null);
   const origDiscount = explicitDiscount != null
     ? Math.max(0, explicitDiscount)
-    : (origSubtotal > netSaleExTax ? round2(origSubtotal - netSaleExTax) : 0);
+    : (origSubtotal > netSaleExTax ? _posR2(origSubtotal - netSaleExTax) : 0);
   const saleDiscountRatio = origSubtotal > 0 ? Math.min(1, Math.max(0, origDiscount / origSubtotal)) : 0;
+  const saleTaxRatio = (origTaxAmt > 0 && netSaleExTax > 0) ? (origTaxAmt / netSaleExTax) : 0;
   const getNetUnitPrice = (it) => {
     const unitPrice = Math.max(0, Number(it && it.price ? it.price : 0));
-    return round2(unitPrice * (1 - saleDiscountRatio));
+    const afterDisc = unitPrice * (1 - saleDiscountRatio);
+    return _posR2(afterDisc * (1 + saleTaxRatio));
   };
 
   // Pre-check: if all items already fully returned
@@ -2570,7 +2774,7 @@ function openPosReturnModal(sale){
         const returnDetails = {
           voucherNumber: cnNumber,
           clientRef: clientRef,
-          returnDate: new Date().toISOString().slice(0,10),
+          returnDate: _posToday(),
           returnTime: new Date().toLocaleTimeString('ar-EG'),
           returnedItems: returnedItems,
           totalRefund: totalRefund,
@@ -2620,20 +2824,33 @@ function openPosReturnModal(sale){
           throw new Error((saveRetRes && saveRetRes.error) || 'فشل تسجيل المرتجع على السيرفر');
         }
 
-        // Restock local inventory only after saveReturn succeeds (server already restocks in saveReturn)
+        // Restock local inventory & revert linked serials only after saveReturn succeeds
         let inventoryUpdated = false;
+        let serialsUpdated = false;
         returnedItems.forEach(rit => {
           if(rit.restocked && rit.itemId && !String(rit.itemId).startsWith('srv_')){
             const invItem = (state.inventory || []).find(x => String(x.ID || x.id) === String(rit.itemId));
             if(invItem){
-              invItem.Quantity = Number(invItem.Quantity || 0) + Number(rit.qty || 0);
+              invItem.Quantity = _posR2(Number(invItem.Quantity || 0) + Number(rit.qty || 0));
               inventoryUpdated = true;
             }
+            const origLine = items[rit.idx] || {};
+            const retSerials = Array.isArray(origLine.serialNumbers) ? origLine.serialNumbers : (origLine.serialNumber ? [origLine.serialNumber] : []);
+            retSerials.forEach(sn => {
+              const sObj = (state.serials || []).find(s => String(s.Serial || '').trim() === String(sn).trim());
+              if(sObj){
+                sObj.Status = 'Returned';
+                sObj.SoldRef = cnNumber;
+                serialsUpdated = true;
+                if(typeof saveSerialRemote === 'function'){
+                  saveSerialRemote(sObj).catch(err => console.warn('[posReturn] serial update error:', err));
+                }
+              }
+            });
           }
         });
-        if(inventoryUpdated){
-          setCache('inventory', state.inventory);
-        }
+        if(inventoryUpdated) setCache('inventory', state.inventory);
+        if(serialsUpdated) setCache('serials', state.serials);
 
         // Maintain cumulative returns array on sale
         sale.Returns = projectedReturns;
@@ -2674,9 +2891,13 @@ function openPosReturnModal(sale){
         if(!state.invoices) state.invoices = [];
         state.invoices.push(creditNote);
         setCache('invoices', state.invoices);
+        let cnSyncWarn = '';
         try {
-          saveInvoiceRemote(creditNote).catch(e => console.warn('CreditNote remote sync error:', e));
-        } catch(e){}
+          const cnRes = await saveInvoiceRemote(creditNote);
+          if(cnRes && cnRes.ok === false && !_posIsQueued(cnRes)) cnSyncWarn = cnRes.error || 'تعذر مزامنة الإشعار الدائن';
+        } catch(e){
+          cnSyncWarn = (e && e.message) || String(e);
+        }
 
         // F9-3: Record directly in state.returns without saving duplicate expense
         const returnRecord = {
@@ -2698,33 +2919,55 @@ function openPosReturnModal(sale){
         state.returns.push(returnRecord);
         setCache('returns', state.returns);
 
-        // Auto Journal Entry with dual reversal (Revenue & COGS using costAtSale)
-        const isBank = (refundMethod.includes('فيزا') || refundMethod.includes('visa') || refundMethod.includes('card') || refundMethod.includes('instapay') || refundMethod.includes('محفظ') || refundMethod.includes('wallet'));
-        const isCredit = (refundMethod.includes('آجل') || refundMethod.includes('اجل') || refundMethod.includes('حساب'));
-        const creditAccCode = isBank ? '1102' : (isCredit ? '1103' : '1101');
-        const creditAccName = isBank ? 'البنك وحسابات الدفع الإلكتروني' : (isCredit ? 'حساب العميل (مدينون آجل)' : 'الخزينة الرئيسية (النقدية بالدرج)');
+        // Auto Journal Entry with dual reversal (Revenue & COGS + split-payment channel accuracy!)
+        const saleTaxRate = Number(sale.TaxPercent || 0) > 0 ? (Number(sale.TaxPercent) / 100) : (Number(sale.TaxAmount || 0) > 0 && Number(sale.Total || 0) > 0 ? (Number(sale.TaxAmount) / (Number(sale.Total) - Number(sale.TaxAmount))) : 0);
+        let retTax = 0;
+        let retNet = Number(totalRefund);
+        if (saleTaxRate > 0) {
+          retTax = _posR2(totalRefund - (totalRefund / (1 + saleTaxRate)));
+          retNet = _posR2(totalRefund - retTax);
+        }
+
+        const retJournalLines = [
+          {AccountCode:'4102', AccountName:'مردودات ومسموحات مبيعات الأجهزة والإكسسوار', Debit:retNet, Credit:0, Notes:`مرتجع أصناف للعميل ${sale.CustomerName||'عميل زائر'}`},
+          ...(retTax > 0 ? [{AccountCode:'2104', AccountName:'ضريبة القيمة المضافة المستحقة (مخرجات)', Debit:retTax, Credit:0, Notes:`عكس ضريبة مخرجات لمرتجع مبيعات فاتورة #${sale.ID.slice(-8)}`}] : [])
+        ];
+
+        // Pro-rate split payment refunds across original tender channels so card isn't drained from cash drawer!
+        let parsedSplits = [];
+        if(sale.SplitsJSON){
+          try { parsedSplits = typeof sale.SplitsJSON === 'string' ? JSON.parse(sale.SplitsJSON) : sale.SplitsJSON; } catch(e){ console.warn('[posReturn] invalid SplitsJSON:', e); }
+        }
+        if(Array.isArray(parsedSplits) && parsedSplits.length > 1 && Number(sale.Total || 0) > 0){
+          const origSum = parsedSplits.reduce((s, sp) => s + Number(sp.amount || 0), 0) || Number(sale.Total);
+          let allocated = 0;
+          parsedSplits.forEach((sp, sIdx) => {
+            const share = sIdx === parsedSplits.length - 1
+              ? _posR2(totalRefund - allocated)
+              : _posR2(totalRefund * (Number(sp.amount || 0) / origSum));
+            allocated = _posR2(allocated + share);
+            if(share <= 0) return;
+            const mid = String(sp.methodId || '').toLowerCase();
+            const cCode = mid === 'employee_credit' ? '1107' : (mid === 'credit' ? '1103' : ((mid === 'card' || mid === 'instapay' || mid === 'vodafone') ? '1102' : '1101'));
+            const cName = cCode === '1107' ? 'مشتريات الموظفين بالآجل' : (cCode === '1103' ? 'حساب العميل (مدينون آجل)' : (cCode === '1102' ? 'البنك وحسابات الدفع الإلكتروني' : 'الخزينة الرئيسية (النقدية بالدرج)'));
+            retJournalLines.push({ AccountCode: cCode, AccountName: cName, Debit: 0, Credit: share, Notes: `رد عبر [${sp.methodName || sp.methodId}] (مرتجع دفع مركب)` });
+          });
+        } else {
+          const isBank = (refundMethod.includes('فيزا') || refundMethod.includes('visa') || refundMethod.includes('card') || refundMethod.includes('instapay') || refundMethod.includes('إنستاباي') || refundMethod.includes('محفظ') || refundMethod.includes('فودافون') || refundMethod.includes('wallet'));
+          const isEmpCr = (refundMethod.includes('موظف') || refundMethod.includes('employee'));
+          const isCredit = !isEmpCr && (refundMethod.includes('آجل') || refundMethod.includes('اجل') || refundMethod.includes('حساب'));
+          const creditAccCode = isEmpCr ? '1107' : (isBank ? '1102' : (isCredit ? '1103' : '1101'));
+          const creditAccName = isEmpCr ? 'مشتريات الموظفين بالآجل' : (isBank ? 'البنك وحسابات الدفع الإلكتروني' : (isCredit ? 'حساب العميل (مدينون آجل)' : 'الخزينة الرئيسية (النقدية بالدرج)'));
+          retJournalLines.push({AccountCode:creditAccCode, AccountName:creditAccName, Debit:0, Credit:Number(totalRefund), Notes:`رد واسترداد بنفس وسيلة الدفع الأصلية (${refundMethod})`});
+        }
 
         let restockedCOGS = 0;
         returnedItems.forEach(it => {
           if(it.restocked && it.itemId && !String(it.itemId).startsWith('srv_')){
             const cost = Number(it.costAtSale != null ? it.costAtSale : 0);
-            restockedCOGS += round2(cost * Number(it.qty||1));
+            restockedCOGS += _posR2(cost * Number(it.qty||1));
           }
         });
-
-        const saleTaxRate = Number(sale.TaxPercent || 0) > 0 ? (Number(sale.TaxPercent) / 100) : (Number(sale.TaxAmount || 0) > 0 && Number(sale.Total || 0) > 0 ? (Number(sale.TaxAmount) / (Number(sale.Total) - Number(sale.TaxAmount))) : 0);
-        let retTax = 0;
-        let retNet = Number(totalRefund);
-        if (saleTaxRate > 0) {
-          retTax = round2(totalRefund - (totalRefund / (1 + saleTaxRate)));
-          retNet = round2(totalRefund - retTax);
-        }
-
-        const retJournalLines = [
-          {AccountCode:'4102', AccountName:'مردودات ومسموحات مبيعات الأجهزة والإكسسوار', Debit:retNet, Credit:0, Notes:`مرتجع أصناف للعميل ${sale.CustomerName||'عميل زائر'}`},
-          ...(retTax > 0 ? [{AccountCode:'2104', AccountName:'ضريبة القيمة المضافة المستحقة (مخرجات)', Debit:retTax, Credit:0, Notes:`عكس ضريبة مخرجات لمرتجع مبيعات فاتورة #${sale.ID.slice(-8)}`}] : []),
-          {AccountCode:creditAccCode, AccountName:creditAccName, Debit:0, Credit:Number(totalRefund), Notes:`رد واسترداد بنفس وسيلة الدفع الأصلية (${refundMethod})`}
-        ];
         if(restockedCOGS > 0){
           retJournalLines.push(
             {AccountCode:'1104', AccountName:'مخزون البضائع وقطع الغيار', Debit:Number(restockedCOGS), Credit:0, Notes:`إعادة إدخال مخزون أصناف مرتجعة (فاتورة #${sale.ID.slice(-8)})`},
@@ -2732,12 +2975,18 @@ function openPosReturnModal(sale){
           );
         }
 
-        recordAutoJournalEntry(
-          `مرتجع مبيعات POS فاتورة #${sale.ID.slice(-8)} (إشعار دائن ${cnNumber})`,
-          'POS_Return',
-          sale.ID,
-          retJournalLines
-        ).catch(e=>{});
+        let jeSyncWarn = '';
+        try {
+          const jeRes = await recordAutoJournalEntry(
+            `مرتجع مبيعات POS فاتورة #${sale.ID.slice(-8)} (إشعار دائن ${cnNumber})`,
+            'POS_Return',
+            clientRef,
+            retJournalLines
+          );
+          if(jeRes && jeRes.ok === false && !_posIsQueued(jeRes)) jeSyncWarn = jeRes.error || 'تعذر ترحيل القيد العكسي';
+        } catch(e){
+          jeSyncWarn = (e && e.message) || String(e);
+        }
 
         // Audit logs
         if(commissionDeducted > 0){
@@ -2757,7 +3006,11 @@ function openPosReturnModal(sale){
         );
 
         overlay.remove();
-        showToast(`تم إتمام الاسترجاع بنجاح (${sale.IsReturned ? 'مرتجع كلياً' : 'مرتجع جزئياً'}) وإصدار إشعار دائن ${cnNumber}`, 'success');
+        if(cnSyncWarn || jeSyncWarn){
+          showToast(`تم الاسترجاع محلياً ولكن توجد تنبيهات مزامنة: ${[cnSyncWarn, jeSyncWarn].filter(Boolean).join(' | ')}`, 'warning', 7000);
+        } else {
+          showToast(`تم إتمام الاسترجاع بنجاح (${sale.IsReturned ? 'مرتجع كلياً' : 'مرتجع جزئياً'}) وإصدار إشعار دائن ${cnNumber}`, 'success');
+        }
 
         // Re-render
         if(state.currentSection === 'pos'){
@@ -2793,9 +3046,10 @@ function openPosReturnVoucherPrint(sale, returnDetails){
   mount.id = 'printMount';
 
   const shopName = (state.settings && state.settings.shopName) || 'صيانة ميكروتك';
-  const logoUrl = state.settings && state.settings.logoUrl;
+  const rawLogoUrl = state.settings && state.settings.logoUrl;
+  const logoUrl = rawLogoUrl ? (typeof safeImageUrl === 'function' ? safeImageUrl(rawLogoUrl) : escapeHtml(rawLogoUrl)) : '';
   const retItems = returnDetails.returnedItems || [];
-  const retDate = returnDetails.returnDate || new Date().toISOString().slice(0,10);
+  const retDate = returnDetails.returnDate || _posToday();
   const retTime = returnDetails.returnTime || new Date().toLocaleTimeString('ar-EG');
   const totalRef = Number(returnDetails.totalRefund || 0);
 
@@ -2805,27 +3059,27 @@ function openPosReturnVoucherPrint(sale, returnDetails){
       <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0f172a;padding-bottom:12px;margin-bottom:14px;">
         <div>
           ${logoUrl ? `<img src="${logoUrl}" style="max-height:36px;max-width:140px;object-fit:contain;margin-bottom:4px;">` : ''}
-          <h2 style="margin:0;font-size:19px;font-weight:900;color:#0f172a;">${shopName}</h2>
+          <h2 style="margin:0;font-size:19px;font-weight:900;color:#0f172a;">${escapeHtml(shopName)}</h2>
           <div style="font-size:12px;color:#475569;margin-top:2px;">إشعار دائن وسند ارتجاع مبيعات (Sales Return & Credit Voucher)</div>
         </div>
         <div style="text-align:left;">
-          <div style="background:#dc2626;color:#fff;font-size:13px;font-weight:900;padding:4px 10px;border-radius:4px;display:inline-block;" class="mono">${returnDetails.voucherNumber || ('RET-' + sale.ID.slice(-8))}</div>
-          <div style="font-size:10.5px;color:#64748b;margin-top:4px;">التاريخ: <b>${retDate} ${retTime}</b></div>
-          <div style="font-size:10.5px;color:#64748b;">مسؤول الارتجاع: <b>${returnDetails.processedBy || (state.user ? state.user.name : 'الكاشير')}</b></div>
+          <div style="background:#dc2626;color:#fff;font-size:13px;font-weight:900;padding:4px 10px;border-radius:4px;display:inline-block;" class="mono">${escapeHtml(returnDetails.voucherNumber || ('RET-' + String(sale.ID||'').slice(-8)))}</div>
+          <div style="font-size:10.5px;color:#64748b;margin-top:4px;">التاريخ: <b>${escapeHtml(retDate)} ${escapeHtml(retTime)}</b></div>
+          <div style="font-size:10.5px;color:#64748b;">مسؤول الارتجاع: <b>${escapeHtml(returnDetails.processedBy || (state.user ? state.user.name : 'الكاشير'))}</b></div>
         </div>
       </div>
 
       <!-- Reference & Customer Meta Grid -->
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:6px;padding:10px 14px;margin-bottom:14px;font-size:11.5px;">
         <div>
-          <div><b>العميل:</b> ${sale.CustomerName || 'عميل زائر'}</div>
-          <div style="margin-top:4px;"><b>الهاتف:</b> <span class="mono">${sale.CustomerPhone || '-'}</span></div>
-          <div style="margin-top:4px;"><b>سبب الارتجاع:</b> ${returnDetails.reason || 'رغبة العميل'}</div>
+          <div><b>العميل:</b> ${escapeHtml(sale.CustomerName || 'عميل زائر')}</div>
+          <div style="margin-top:4px;"><b>الهاتف:</b> <span class="mono">${escapeHtml(sale.CustomerPhone || '-')}</span></div>
+          <div style="margin-top:4px;"><b>سبب الارتجاع:</b> ${escapeHtml(returnDetails.reason || 'رغبة العميل')}</div>
         </div>
         <div>
-          <div><b>الفاتورة الأصلية:</b> <span class="mono font-bold" style="color:#0284c7;">#${sale.ID.slice(-8)}</span></div>
-          <div style="margin-top:4px;"><b>تاريخ البيع الأصلي:</b> <span class="mono">${cleanDate(sale.Date)}</span> (مرّ ${returnDetails.diffDays || 0} يوم)</div>
-          <div style="margin-top:4px;"><b>البائع الأصلي:</b> ${returnDetails.sellerName || sale.By || 'الكاشير'}</div>
+          <div><b>الفاتورة الأصلية:</b> <span class="mono font-bold" style="color:#0284c7;">#${escapeHtml(String(sale.ID||'').slice(-8))}</span></div>
+          <div style="margin-top:4px;"><b>تاريخ البيع الأصلي:</b> <span class="mono">${cleanDate(sale.Date)}</span> (مرّ ${Number(returnDetails.diffDays || 0)} يوم)</div>
+          <div style="margin-top:4px;"><b>البائع الأصلي:</b> ${escapeHtml(returnDetails.sellerName || sale.By || 'الكاشير')}</div>
         </div>
       </div>
 
@@ -2852,7 +3106,7 @@ function openPosReturnVoucherPrint(sale, returnDetails){
           ${retItems.map((it, idx) => `
             <tr style="border-bottom:1px solid #e2e8f0;">
               <td style="padding:6px 10px;color:#64748b;" class="mono">${idx + 1}</td>
-              <td style="padding:6px 10px;font-weight:700;">${it.name}</td>
+              <td style="padding:6px 10px;font-weight:700;">${escapeHtml(it.name)}</td>
               <td style="padding:6px 10px;text-align:center;font-weight:800;" class="mono">${it.qty}</td>
               <td style="padding:6px 10px;text-align:center;" class="mono">${Number(it.price).toLocaleString()} ج.م</td>
               <td style="padding:6px 10px;text-align:center;color:#16a34a;font-weight:700;">${it.restocked ? 'نعم' : 'لا'}</td>
@@ -2868,11 +3122,11 @@ function openPosReturnVoucherPrint(sale, returnDetails){
           <div>
             <div style="font-size:11px;color:#991b1b;font-weight:800;">طريقة الاسترداد المنفذة:</div>
             <div style="font-size:13.5px;font-weight:900;color:#b91c1c;margin-top:2px;">
-              رد المبلغ عبر: <b>${returnDetails.refundMethod || sale.PaymentMethod || 'نقدي (كاش)'}</b> (نفس وسيلة الدفع الأصلية)
+              رد المبلغ عبر: <b>${escapeHtml(returnDetails.refundMethod || sale.PaymentMethod || 'نقدي (كاش)')}</b> (نفس وسيلة الدفع الأصلية)
             </div>
             ${Number(returnDetails.sellerCommissionDeducted) > 0 ? `
               <div style="font-size:11px;color:#78350f;margin-top:4px;font-weight:700;">
-                تم خصم عمولة مبيعات بقيمة <b>${returnDetails.sellerCommissionDeducted} ج.م</b> من البائع (${returnDetails.sellerName || sale.By}).
+                تم خصم عمولة مبيعات بقيمة <b>${Number(returnDetails.sellerCommissionDeducted)} ج.م</b> من البائع (${escapeHtml(returnDetails.sellerName || sale.By)}).
               </div>
             ` : ''}
           </div>

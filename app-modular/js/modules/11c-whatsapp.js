@@ -68,9 +68,25 @@ function saveWaNotificationLog(list){
 function recordWaNotification(entry){
   const log = getWaNotificationLog().slice();
   const normalized = makeWaLogEntry(entry);
+  // Preserve honest delivery state: 'opened' | 'confirmed' | 'blocked'
+  normalized.deliveryState = (entry && entry.deliveryState) ? String(entry.deliveryState) : 'opened';
   log.unshift(normalized);
   saveWaNotificationLog(log);
   return normalized;
+}
+
+function confirmLastWaNotificationSent(receiptId){
+  const log = getWaNotificationLog().slice();
+  const target = String(receiptId || '');
+  const idx = log.findIndex(x => String(x.receiptId || '') === target);
+  if(idx === -1) return null;
+  log[idx] = Object.assign({}, log[idx], {
+    deliveryState: 'confirmed',
+    confirmedAt: new Date().toISOString(),
+    confirmedBy: (typeof state !== 'undefined' && state.user && state.user.name) || ''
+  });
+  saveWaNotificationLog(log);
+  return log[idx];
 }
 
 function getLastWaNotificationFor(receiptId){
@@ -90,7 +106,13 @@ function formatWaLastNotificationLine(receiptId){
   if(!last) return '<span style="color:var(--ink-secondary);">لم يُرسَل أي إشعار واتساب لهذا الإيصال بعد</span>';
   const phone = last.phone ? ` • <span class="mono">${escapeHtml(last.phone)}</span>` : '';
   const who = last.user ? ` • بواسطة ${escapeHtml(last.user)}` : '';
-  return `<span style="color:#047857;font-weight:700;">آخر إشعار: ${escapeHtml(last.label || getWaTemplateTitle(last.key))} — ${escapeHtml(formatWaElapsed(last.at))}</span>${phone}${who}`;
+  const dState = last.deliveryState || 'opened';
+  const stateBadge = dState === 'confirmed'
+    ? '<span class="badge" style="background:#dcfce7;color:#166534;font-size:10px;padding:1px 5px;margin-right:4px;">مؤكد الإرسال</span>'
+    : (dState === 'blocked'
+      ? '<span class="badge" style="background:#fee2e2;color:#991b1b;font-size:10px;padding:1px 5px;margin-right:4px;">محظور / يدوي</span>'
+      : '<span class="badge" style="background:#fef3c7;color:#92400e;font-size:10px;padding:1px 5px;margin-right:4px;">تم فتح المحادثة — غير مؤكد</span>');
+  return `<span style="color:#047857;font-weight:700;">آخر إشعار: ${escapeHtml(last.label || getWaTemplateTitle(last.key))} — ${escapeHtml(formatWaElapsed(last.at))}</span>${stateBadge}${phone}${who}`;
 }
 
 /* ---------------- Central WhatsApp Launcher ----------------
@@ -175,9 +197,11 @@ function showWaManualFallback(url, phone, msg, opts){
         key: o.key,
         label: o.label,
         phone: phone,
-        user: (state.user && state.user.name) || ''
+        user: (state.user && state.user.name) || '',
+        deliveryState: 'opened'
       });
     }
+    showToast('تم فتح رابط المحادثة — اضغط «تأكيد الإرسال» بعد إرسال الرسالة فعلياً', 'info');
     overlay.remove();
   };
   return overlay;
@@ -201,13 +225,30 @@ function openWhatsappChat(rawPhone, msg, opts){
         key: o.key,
         label: o.label,
         phone: normalized,
-        user: (state.user && state.user.name) || ''
+        user: (state.user && state.user.name) || '',
+        deliveryState: 'opened'
       });
     }
     if(o.auditDetails){
-      try { recordAuditLog('إرسال واتساب', o.auditSection || 'صيانة', o.auditDetails, o.receiptId); } catch(e){}
+      try { recordAuditLog('فتح واتساب', o.auditSection || 'صيانة', o.auditDetails + ' (تم فتح المحادثة — بانتظار تأكيد الإرسال)', o.receiptId); } catch(e){ console.warn('audit log failed:', e); }
     }
-    return { ok:true, via: via, url: url, phone: normalized };
+    return { ok:true, state:'opened', via: via, url: url, phone: normalized };
+  };
+
+  const recordBlocked = (reason) => {
+    if(o.receiptId){
+      recordWaNotification({
+        receiptId: o.receiptId,
+        receiptNumber: o.receiptNumber,
+        key: o.key,
+        label: o.label,
+        phone: normalized,
+        user: (state.user && state.user.name) || '',
+        deliveryState: 'blocked'
+      });
+    }
+    showWaManualFallback(url, normalized, msg, o);
+    return { ok:false, state:'blocked', reason: reason, url: url };
   };
 
   // 1) Electron desktop bridge (most reliable, no popup blocking)
@@ -218,24 +259,19 @@ function openWhatsappChat(rawPhone, msg, opts){
       if(res && typeof res.then === 'function'){
         return res.then(ok => {
           if(ok) return finalize('desktop');
-          showWaManualFallback(url, normalized, msg, o);
-          return { ok:false, reason:'open_failed', url: url };
-        }).catch(() => {
-          showWaManualFallback(url, normalized, msg, o);
-          return { ok:false, reason:'open_failed', url: url };
-        });
+          return recordBlocked('open_failed');
+        }).catch(() => recordBlocked('open_failed'));
       }
     } catch(e){ /* fall through to the browser path below */ }
   }
 
   // 2) Browser / PWA build — keep the click gesture so blockers stay quiet
   let win = null;
-  try { win = window.open(url, '_blank', 'noopener'); } catch(e){ win = null; }
+  try { win = window.open(url, '_blank', 'noopener,noreferrer'); } catch(e){ win = null; }
   if(win) return finalize('browser');
 
   // 3) Blocked: hand the operator a copyable fallback instead of losing the message
-  showWaManualFallback(url, normalized, msg, o);
-  return { ok:false, reason:'blocked', url: url };
+  return recordBlocked('blocked');
 }
 
 /* Single source of truth: maps any receipt status / template alias to a template key */
@@ -432,7 +468,7 @@ function openWhatsappStatusNotificationModal(rawR, statusOrKey, onSent){
           </h3>
           <p style="margin:4px 0 0 0;font-size:12px;color:var(--ink-secondary);">معاينة وتخصيص نص الرسالة الذكية قبل إرسالها للعميل مباشرة</p>
         </div>
-        <button class="btn btn-ghost btn-xs" id="closeWaStatusModal" style="font-size:16px;line-height:1;padding:4px 8px;">&times;</button>
+        <button class="btn btn-ghost btn-xs" id="closeWaStatusModal" aria-label="إغلاق" style="font-size:16px;line-height:1;padding:4px 8px;">&times;</button>
       </div>
 
       <!-- Recipient & Device Card -->
@@ -450,8 +486,9 @@ function openWhatsappStatusNotificationModal(rawR, statusOrKey, onSent){
           <input type="text" id="waRecipientPhone" value="${escapeHtml(rawPhone)}" placeholder="مثال: 01012345678" style="padding:4px 8px;font-size:12px;width:150px;font-weight:700;" class="mono">
           <span id="waPhoneStatusMsg" style="font-size:11px;"></span>
         </div>
-        <div id="waLastNotifyLine" style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--line);font-size:11.5px;">
-          ${formatWaLastNotificationLine(r.id)}
+        <div id="waLastNotifyLine" style="margin-top:6px;padding-top:6px;border-top:1px dashed var(--line);font-size:11.5px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+          <span>${formatWaLastNotificationLine(r.id)}</span>
+          ${(()=>{ const last = getLastWaNotificationFor(r.id); return (last && (last.deliveryState || 'opened') !== 'confirmed') ? `<button type="button" class="btn btn-xs btn-ghost" id="btnConfirmWaSent" style="color:#047857;border:1px solid #86efac;padding:1px 7px;font-size:10.5px;font-weight:700;">تأكيد تم الإرسال ✓</button>` : ''; })()}
         </div>
       </div>
 
@@ -588,17 +625,26 @@ function openWhatsappStatusNotificationModal(rawR, statusOrKey, onSent){
 
   // Copy
   overlay.querySelector('#copyWaMsgBtn').onclick = () => {
-    navigator.clipboard.writeText(msgTextarea.value).then(() => {
-      showToast('تم نسخ نص الرسالة إلى الحافظة بنجاح', 'success');
-    }).catch(() => {
-      msgTextarea.select();
-      document.execCommand('copy');
-      showToast('تم نسخ الرسالة', 'info');
-    });
+    const fallbackCopy = () => {
+      try {
+        msgTextarea.select();
+        const ok = document.execCommand('copy');
+        showToast(ok ? 'تم نسخ الرسالة' : 'تعذر النسخ التلقائي — حدد النص وانسخه يدوياً', ok ? 'info' : 'error');
+      } catch(e){
+        showToast('تعذر النسخ التلقائي — حدد النص وانسخه يدوياً', 'error');
+      }
+    };
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(msgTextarea.value).then(() => {
+        showToast('تم نسخ نص الرسالة إلى الحافظة بنجاح', 'success');
+      }).catch(fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
   };
 
   // Send Direct
-  overlay.querySelector('#sendWaDirectBtn').onclick = () => {
+  overlay.querySelector('#sendWaDirectBtn').onclick = async () => {
     const p = normalizePhoneForWa(phoneInput.value);
     if(!p || p.length < 10){
       showToast('يرجى التأكد من كتابة رقم هاتف صالح لإرسال واتساب', 'error');
@@ -609,8 +655,16 @@ function openWhatsappStatusNotificationModal(rawR, statusOrKey, onSent){
     if(phoneInput.value.trim() !== rawPhone.trim()){
       if(!r.customer) r.customer = {};
       r.customer.phone = phoneInput.value.trim();
+      r.CustomerPhone = r.customer.phone;
       rawPhone = phoneInput.value.trim();
-      try{ saveReceiptRemote(r); }catch(e){}
+      try{
+        const phoneRes = await saveReceiptRemote(r);
+        if(phoneRes && (phoneRes.queued || phoneRes.offline)){
+          showToast('تم تحديث رقم الهاتف محلياً وفي طابور المزامنة', 'warning');
+        }
+      }catch(e){
+        showToast('تعذر مزامنة تحديث رقم الهاتف سحابياً: ' + (e.message || e), 'warning');
+      }
     }
     const finalMsg = msgTextarea.value;
     const label = getWaTemplateTitle(currentKey);
@@ -619,16 +673,18 @@ function openWhatsappStatusNotificationModal(rawR, statusOrKey, onSent){
       receiptNumber: r.receiptNumber,
       key: currentKey,
       label: label,
-      auditDetails: `تم إرسال إشعار واتساب [${currentKey}] للإيصال #${r.receiptNumber} للعميل (${(r.customer && r.customer.name) || cFullName})`
+      auditDetails: `فتح واتساب [${currentKey}] للإيصال #${r.receiptNumber} للعميل (${(r.customer && r.customer.name) || cFullName})`
     });
-    if(typeof onSent === 'function') onSent(finalMsg);
 
     const settle = (res) => {
       const lastLine = overlay.querySelector('#waLastNotifyLine');
       if(lastLine) lastLine.innerHTML = formatWaLastNotificationLine(r.id);
       if(!res) { overlay.remove(); return; }
       if(res.reason === 'invalid_phone') return; // Toast already shown — keep the modal open for correction
-      if(res.ok) showToast(`تم فتح واتساب لإرسال «${label}» للعميل`, 'success');
+      if(res.ok){
+        if(typeof onSent === 'function') onSent(finalMsg, res);
+        showToast(`تم فتح محادثة واتساب لـ «${label}» — أكد الإرسال بعد الضغط على إرسال`, 'info');
+      }
       // 'blocked' shows the manual fallback panel, which replaces this modal
       overlay.remove();
     };
@@ -636,6 +692,20 @@ function openWhatsappStatusNotificationModal(rawR, statusOrKey, onSent){
     if(outcome && typeof outcome.then === 'function') outcome.then(settle).catch(() => overlay.remove());
     else settle(outcome);
   };
+
+  // Explicit staff confirmation button for last opened WhatsApp message
+  const wireConfirmWaBtn = () => {
+    const btn = overlay.querySelector('#btnConfirmWaSent');
+    if(btn){
+      btn.onclick = () => {
+        confirmLastWaNotificationSent(r.id);
+        const line = overlay.querySelector('#waLastNotifyLine');
+        if(line) line.innerHTML = `<span>${formatWaLastNotificationLine(r.id)}</span>`;
+        showToast('تم تأكيد إرسال إشعار واتساب بنجاح', 'success');
+      };
+    }
+  };
+  wireConfirmWaBtn();
 
   overlay.querySelector('#closeWaStatusModal').onclick = () => overlay.remove();
   overlay.querySelector('#cancelWaStatusModal').onclick = () => overlay.remove();
@@ -993,9 +1063,23 @@ function openBulkOverdueWhatsappModal(initialDays){
           .map(r => (r.customer && r.customer.phone) || extractCustomerPhone(r))
           .filter(Boolean);
         if(!phones.length){ showToast('لا توجد أرقام هواتف لنسخها', 'error'); return; }
-        navigator.clipboard.writeText(phones.join('\n')).then(() => {
-          showToast(`تم نسخ ${phones.length} رقم هاتف بنجاح`, 'success');
-        });
+        const text = phones.join('\n');
+        if(navigator.clipboard && navigator.clipboard.writeText){
+          navigator.clipboard.writeText(text).then(() => {
+            showToast(`تم نسخ ${phones.length} رقم هاتف بنجاح`, 'success');
+          }).catch(() => {
+            showToast('تعذر النسخ التلقائي إلى الحافظة', 'error');
+          });
+        } else {
+          try {
+            const ta = document.createElement('textarea');
+            ta.value = text; ta.style.position = 'fixed'; ta.style.left = '-9999px';
+            document.body.appendChild(ta); ta.select();
+            const ok = document.execCommand('copy');
+            ta.remove();
+            showToast(ok ? `تم نسخ ${phones.length} رقم هاتف بنجاح` : 'تعذر النسخ التلقائي', ok ? 'success' : 'error');
+          } catch(e){ showToast('تعذر النسخ التلقائي', 'error'); }
+        }
       };
     }
 
@@ -1014,7 +1098,7 @@ function openBulkOverdueWhatsappModal(initialDays){
     function showRunnerStep(){
       if(runnerIndex >= runnerList.length){
         runnerBox.style.display = 'none';
-        showToast('تم الانتهاء من إرسال تذكيرات كافة العملاء المحددين بنجاح', 'success');
+        showToast('تم الانتهاء من فتح محادثات كافة العملاء المحددين', 'success');
         return;
       }
       runnerBox.style.display = 'block';
@@ -1035,15 +1119,25 @@ function openBulkOverdueWhatsappModal(initialDays){
     }
 
     if(runnerNext){
-      runnerNext.onclick = () => {
+      runnerNext.onclick = async () => {
         const cur = runnerList[runnerIndex];
         if(cur){
-          const runnerKey = daysThreshold >= 30 ? 'unclaimed' : 'overdue';
-          const msg = getStatusCustomMessage(cur, runnerKey);
-          sendWhatsapp(cur, msg, runnerKey, getWaTemplateTitle(runnerKey));
-          // Refresh only this row's reminder-status cell (full re-render would reset the runner bar)
-          const cell = overlay.querySelector(`[data-notify-cell="${cur.id}"]`);
-          if(cell) cell.innerHTML = renderNotifyStatus(cur.id);
+          runnerNext.disabled = true;
+          try {
+            const runnerKey = daysThreshold >= 30 ? 'unclaimed' : 'overdue';
+            const msg = getStatusCustomMessage(cur, runnerKey);
+            const rawOutcome = sendWhatsapp(cur, msg, runnerKey, getWaTemplateTitle(runnerKey));
+            const outcome = (rawOutcome && typeof rawOutcome.then === 'function') ? await rawOutcome : rawOutcome;
+            const cell = overlay.querySelector(`[data-notify-cell="${cur.id}"]`);
+            if(cell) cell.innerHTML = renderNotifyStatus(cur.id);
+            if(!outcome || !outcome.ok){
+              // Pause runner so operator never silently skips a failed/blocked send
+              showToast('تم إيقاف الإرسال المتتابع بسبب فشل أو حظر الفتح — راجع العميل الحالي ثم تابع أو تخطَّ', 'warning');
+              return;
+            }
+          } finally {
+            runnerNext.disabled = false;
+          }
         }
         runnerIndex++;
         showRunnerStep();
@@ -1393,10 +1487,16 @@ function openCostEstimateModal(rawR){
         smartDraftBtn.disabled = true;
         smartDraftBtn.innerHTML = '<span>جاري الصياغة الذكية...</span>';
         const drafted = await generateSmartCostEstimateDraft(r, faultsReportInput.value);
-        if(drafted){
-          faultsReportInput.value = drafted;
+        const draftedText = (drafted && typeof drafted === 'object') ? drafted.text : drafted;
+        const draftedSource = (drafted && typeof drafted === 'object') ? drafted.source : 'ai';
+        if(draftedText){
+          faultsReportInput.value = draftedText;
           updatePreview();
-          showToast('تمت صياغة تقرير الفحص بنجاح', 'success');
+          if(draftedSource === 'offline_template'){
+            showToast('تم إدراج صياغة جاهزة (غير متصلة بالذكاء الاصطناعي — راجع النص أو اضبط مفتاح API)', 'warning');
+          } else {
+            showToast('تمت صياغة تقرير الفحص بالذكاء الاصطناعي بنجاح', 'success');
+          }
         }
       } catch(err){
         if(err && err.code === 'NO_API_KEY'){
@@ -1454,9 +1554,13 @@ function openCostEstimateModal(rawR){
       setCache('receipts', state.receipts);
 
       try {
-        await saveReceiptRemote(r);
+        const saveRes = await saveReceiptRemote(r);
+        if(saveRes && (saveRes.queued || saveRes.offline)){
+          showToast('تم حفظ المقايسة في طابور المزامنة', 'warning');
+        }
       } catch(err){
         console.warn('saveReceiptRemote in quote:', err);
+        showToast('تعذر حفظ المقايسة سحابياً: ' + (err.message || err), 'warning');
       }
       if(typeof renderMain === 'function') renderMain();
     }
@@ -1507,7 +1611,8 @@ function openCostEstimateModal(rawR){
       });
       if(!ok) return;
 
-      r.cost = vals.cost;
+      const pCostNow = Number(r.partsCost || 0);
+      r.cost = Math.max(0, vals.cost - pCostNow);
       r.deposit = vals.deposit;
       r.inspectionFee = vals.inspectionFee;
       r.estimateTime = vals.estimateTime;
@@ -1538,16 +1643,26 @@ function openCostEstimateModal(rawR){
       if(typeof safeLocalStorageSet === 'function') safeLocalStorageSet('microerp_cache_receipts', state.receipts);
       if(typeof markReceiptOptimisticallyUpdated === 'function') markReceiptOptimisticallyUpdated(r.id || r.receiptNumber, 'الصيانة');
 
-      overlay.remove();
-      showToast(`✅ تم تسجيل موافقة العميل وتحويل الجهاز إلى الصيانة بنجاح`, 'success');
+      approveBtn.disabled = true;
+      try {
+        const res = await saveReceiptRemote(r);
+        overlay.remove();
+        if(res && (res.queued || res.offline)){
+          showToast('تم تسجيل موافقة العميل في طابور المزامنة', 'warning');
+        } else {
+          showToast(`✅ تم تسجيل موافقة العميل وتحويل الجهاز إلى الصيانة بنجاح`, 'success');
+        }
+      } catch(err){
+        approveBtn.disabled = false;
+        showToast('تعذر حفظ موافقة العميل سحابياً: ' + (err.message || err), 'error');
+        return;
+      }
       if(typeof window.updateReceiptStatusDOM === 'function'){
         window.updateReceiptStatusDOM(r.id || r.receiptNumber, 'الصيانة');
       }
       if(typeof window.updateArchiveListOnly === 'function'){
         window.updateArchiveListOnly();
       } else if(typeof renderMain === 'function') renderMain();
-
-      saveReceiptRemote(r).catch(err => console.warn('Background saveReceiptRemote in approve:', err));
     };
   }
 
@@ -1558,13 +1673,32 @@ function openCostEstimateModal(rawR){
       const vals = getVals();
       const ok = await openConfirmModal({
         title: 'تسجيل رفض العميل',
-        message: `هل أنت متأكد من تسجيل رفض العميل للصيانة؟\n\n- سيتم إعفاء العميل من أي تكاليف صيانة أو قطع غيار.\n- سيتم احتساب رسوم فحص وتشخيص العطل المعتمدة (${vals.inspectionFee} ج.م) فقط.\n- سيتم تحويل حالة الجهاز إلى "رفض العميل".`,
+        message: `هل أنت متأكد من تسجيل رفض العميل للصيانة؟\n\n- سيتم إعفاء العميل من أي تكاليف صيانة أو قطع غيار (وإعادة القطع المخصومة للمخزن).\n- سيتم احتساب رسوم فحص وتشخيص العطل المعتمدة (${vals.inspectionFee} ج.م) فقط.\n- سيتم تحويل حالة الجهاز إلى "رفض العميل".`,
         confirmText: 'تأكيد الرفض',
         confirmClass: 'btn-danger',
         icon: 'alertTriangle'
       });
       if(!ok) return;
 
+      rejectBtn.disabled = true;
+      // Restock any already-deducted spare parts on rejection
+      if(Array.isArray(r.partsList) && r.partsList.length > 0){
+        for(const p of r.partsList){
+          if(p && p.itemId && p.isStockDeducted){
+            try {
+              await adjustInventoryQtyRemote(p.itemId, Number(p.qty || 1));
+              p.isStockDeducted = false;
+            } catch(restockErr){
+              console.warn('Restock on quote rejection failed:', restockErr);
+              showToast(`تحذير: تعذرت إعادة قطعة الغيار (${p.name || p.itemId}) للمخزن تلقائياً`, 'warning');
+            }
+          }
+        }
+      }
+      r.partsList = [];
+      r.partsCost = 0;
+      r.partsBuyCost = 0;
+      r.partsUsed = '';
       r.cost = vals.inspectionFee; // Set receipt billable cost to the diagnosis inspection fee!
       r.deposit = vals.deposit;
       r.inspectionFee = vals.inspectionFee;
@@ -1587,16 +1721,25 @@ function openCostEstimateModal(rawR){
       if(typeof safeLocalStorageSet === 'function') safeLocalStorageSet('microerp_cache_receipts', state.receipts);
       if(typeof markReceiptOptimisticallyUpdated === 'function') markReceiptOptimisticallyUpdated(r.id || r.receiptNumber, 'رفض العميل');
 
-      overlay.remove();
-      showToast(`تم تسجيل رفض العميل واعتماد رسوم الفحص والتشخيص (${vals.inspectionFee} ج.م)`, 'info');
+      try {
+        const res = await saveReceiptRemote(r);
+        overlay.remove();
+        if(res && (res.queued || res.offline)){
+          showToast(`تم تسجيل رفض العميل وإعتماد رسوم الفحص (${vals.inspectionFee} ج.م) في طابور المزامنة`, 'warning');
+        } else {
+          showToast(`تم تسجيل رفض العميل واعتماد رسوم الفحص والتشخيص (${vals.inspectionFee} ج.م)`, 'info');
+        }
+      } catch(err){
+        rejectBtn.disabled = false;
+        showToast('تعذر حفظ رفض العميل سحابياً: ' + (err.message || err), 'error');
+        return;
+      }
       if(typeof window.updateReceiptStatusDOM === 'function'){
         window.updateReceiptStatusDOM(r.id || r.receiptNumber, 'رفض العميل');
       }
       if(typeof window.updateArchiveListOnly === 'function'){
         window.updateArchiveListOnly();
       } else if(typeof renderMain === 'function') renderMain();
-
-      saveReceiptRemote(r).catch(err => console.warn('Background saveReceiptRemote in reject:', err));
     };
   }
 }

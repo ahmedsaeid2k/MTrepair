@@ -79,7 +79,17 @@ const SVG_ICONS = {
   menu: '<line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="18" y2="18"/>',
   checkCircle: '<path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/>',
   alertTriangle: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>',
-  sidebar: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>'
+  sidebar: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+  cloud: '<path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/>',
+  cloudOff: '<path d="m2 2 20 20"/><path d="M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193"/><path d="M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07"/>',
+  wifi: '<path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/>',
+  wifiOff: '<path d="M12 20h.01"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/><path d="M5 12.859a10 10 0 0 1 5.17-2.69"/><path d="M19 12.859a10 10 0 0 0-2.007-1.523"/><path d="M2 8.82a15 15 0 0 1 4.177-2.643"/><path d="M22 8.82a15 15 0 0 0-11.288-3.764"/><path d="m2 2 20 20"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  smartphone: '<rect width="14" height="20" x="5" y="2" rx="2" ry="2"/><path d="M12 18h.01"/>',
+  unlock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 9.9-1"/>',
+  shieldCheck: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/>',
+  shieldAlert: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
+  grid: '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>'
 };
 
 function getSvgIcon(name, size=16, extraClass=''){
@@ -95,11 +105,17 @@ function getSvgIcon(name, size=16, extraClass=''){
    ============================================================ */
 function round2(num) {
   const n = Number(num || 0);
-  return Math.round(n * 100) / 100;
+  if (!Number.isFinite(n)) return 0;
+  const sign = n < 0 ? -1 : 1;
+  const r = (sign * Math.round((Math.abs(n) + Number.EPSILON) * 100)) / 100;
+  return r === 0 ? 0 : r;
 }
 function round4(num) {
   const n = Number(num || 0);
-  return Math.round(n * 10000) / 10000;
+  if (!Number.isFinite(n)) return 0;
+  const sign = n < 0 ? -1 : 1;
+  const r = (sign * Math.round((Math.abs(n) + Number.EPSILON) * 10000)) / 10000;
+  return r === 0 ? 0 : r;
 }
 if (typeof window !== 'undefined') {
   window.round2 = round2;
@@ -168,11 +184,12 @@ function showToast(msg, type='info', duration=2800){
   const container = document.getElementById('toastContainer');
   if(!container) return;
   
-  // Prevent duplicate consecutive toasts with identical message
+  const msgText = String(msg ?? '');
+  // Prevent duplicate consecutive toasts with EXACT same message (avoid substring suppression)
   const existing = container.querySelectorAll('.toast');
   for(const ex of existing){
-    if(ex.textContent.includes(msg)){
-      return; // Already showing this toast
+    if(ex.dataset && ex.dataset.toastMsg === msgText){
+      return; // Already showing this exact toast
     }
   }
 
@@ -183,9 +200,9 @@ function showToast(msg, type='info', duration=2800){
 
   const t = document.createElement('div');
   t.className = `toast ${type}`;
+  t.dataset.toastMsg = msgText;
   t.style.cursor = 'pointer';
   t.title = 'انقر للإغلاق السريع';
-  const msgText = String(msg ?? '');
   const safeMsg = typeof escapeHtml === 'function'
     ? escapeHtml(msgText)
     : msgText.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
@@ -396,10 +413,7 @@ function findCustomerInDirectory(rawName){
     if(cn && cn === rawTrimmed) { score = 100; }
     else if(cNorm && cNorm === clean) { score = 90; }
     else if(combinedNorm && combinedNorm === clean) { score = 85; }
-    else if(cNorm && cNorm.replace('سايمه', 'ساميه') === clean.replace('سايمه', 'ساميه')) { score = 75; }
-    else if(clean.length >= 4 && cNorm && Math.abs(cNorm.length - clean.length) <= 1 && typeof getLevenshteinDistance === 'function') {
-      if(getLevenshteinDistance(cNorm, clean) <= 1) { score = 65; }
-    }
+    // Disabled automatic Levenshtein <= 1 fuzzy matching to prevent merging distinct Arabic customer names
 
     if(score > 0){
       matches.push({ c, score });
@@ -417,26 +431,8 @@ function findCustomerInDirectory(rawName){
     return b.score - a.score;
   });
 
-  const best = matches[0].c;
-
-  // Ensure normalized lowercase properties are populated on best match
-  const bestName = _getRawCustomerNameField(best);
-  const bestPhone = _getRawCustomerPhoneField(best);
-  const bestTitle = _getRawCustomerTitleField(best);
-  if(bestName && !best.name) best.name = bestName;
-  if(bestPhone && !best.phone) best.phone = bestPhone;
-  if(bestTitle && !best.title) best.title = bestTitle;
-
-  // Cross-pollinate phone if best match lacks it but another matched candidate has it
-  const matchWithPhone = matches.find(m => !!_getRawCustomerPhoneField(m.c));
-  if(matchWithPhone && !_getRawCustomerPhoneField(best)){
-    const ph = _getRawCustomerPhoneField(matchWithPhone.c);
-    best.phone = ph;
-    if(best.Phone !== undefined) best.Phone = ph;
-    if(best.CustomerPhone !== undefined) best.CustomerPhone = ph;
-  }
-
-  return best;
+  // Pure lookup: do not mutate shared state.customers objects during read
+  return matches[0].c;
 }
 
 function deduplicateCustomerDirectory(){
@@ -461,16 +457,29 @@ function deduplicateCustomerDirectory(){
     const key = isCustomerPhoneValid(phone) ? ('p_' + phone) : ('n_' + normName);
 
     if(!mergedMap.has(key)){
-      mergedMap.set(key, { title, name: rawName, phone, email, taxNumber, address });
+      // Preserve ALL custom & ERP fields (ID, Debt, CreditLimit, Notes, etc.)
+      mergedMap.set(key, { ...c, title, name: rawName, phone, email, taxNumber, address });
     } else {
       const existing = mergedMap.get(key);
+      // Merge missing fields while preserving existing ID, Debt, CreditLimit, Notes, etc.
+      Object.keys(c).forEach(k => {
+        if (existing[k] == null || existing[k] === '') {
+          existing[k] = c[k];
+        }
+      });
       if(!existing.phone && phone) existing.phone = phone;
       if(!existing.title && title) existing.title = title;
       if(!existing.email && email) existing.email = email;
       if(!existing.taxNumber && taxNumber) existing.taxNumber = taxNumber;
       if(!existing.address && address) existing.address = address;
+      const existingDebt = Number(existing.Debt != null ? existing.Debt : (existing.debt || 0)) || 0;
+      const candDebt = Number(c.Debt != null ? c.Debt : (c.debt || 0)) || 0;
+      if (candDebt > existingDebt) {
+        existing.Debt = candDebt;
+        existing.debt = candDebt;
+      }
 
-      // Prefer canonical spelling without typos (e.g. مصطفى/مصطفي over مضطفي)
+      // Prefer canonical spelling without typos
       if(existing.name.includes('مضط') && !rawName.includes('مضط')){
         existing.name = rawName;
       } else if(rawName.length >= existing.name.length && !rawName.includes('طط') && !rawName.includes('مضط')){
@@ -489,12 +498,20 @@ function deduplicateCustomerDirectory(){
   withPhone.forEach(wp => {
     const wpNorm = normalizeCustomerSearchName(wp.name);
     withoutPhone.forEach(np => {
+      if (handledEmpty.has(np)) return;
       const npNorm = normalizeCustomerSearchName(np.name);
-      if(npNorm === wpNorm || (typeof getLevenshteinDistance === 'function' && wpNorm.length >= 4 && getLevenshteinDistance(wpNorm, npNorm) <= 1)){
+      // Exact normalized name match ONLY (no Levenshtein fuzzy auto-merge)
+      if(npNorm && wpNorm && npNorm === wpNorm){
+        Object.keys(np).forEach(k => {
+          if (wp[k] == null || wp[k] === '') wp[k] = np[k];
+        });
         if(!wp.title && np.title) wp.title = np.title;
         if(!wp.email && np.email) wp.email = np.email;
         if(!wp.address && np.address) wp.address = np.address;
         if(!wp.taxNumber && np.taxNumber) wp.taxNumber = np.taxNumber;
+        const wpDebt = Number(wp.Debt != null ? wp.Debt : (wp.debt || 0)) || 0;
+        const npDebt = Number(np.Debt != null ? np.Debt : (np.debt || 0)) || 0;
+        if (npDebt > wpDebt) { wp.Debt = npDebt; wp.debt = npDebt; }
         handledEmpty.add(np);
       }
     });
@@ -511,7 +528,7 @@ function deduplicateCustomerDirectory(){
   setCache('customers', state.customers);
   const removed = Math.max(0, oldLen - finalCustomers.length);
   if(removed > 0){
-    console.log(`Deduplicated customers: removed ${removed} duplicates, now ${finalCustomers.length} unique customers.`);
+    console.info(`Deduplicated customers: removed ${removed} duplicates, now ${finalCustomers.length} unique customers.`);
   }
   return removed;
 }
@@ -727,7 +744,9 @@ function recoverAndSyncAllCustomerPhones(verbose = false, forceRun = false){
           recoverAndSyncAllCustomerPhones(false, true);
           if(typeof renderMain === 'function') renderMain();
         }
-      }).catch(() => {});
+      }).catch(e => {
+        console.warn('[recoverAndSyncAllCustomerPhones] Cloud bootstrap refresh failed:', e && e.message ? e.message : e);
+      });
     }
   }
 
@@ -1124,11 +1143,15 @@ function normalizeReceipt(r){
   r.otherAccountDesc = String(r.otherAccountDesc != null ? r.otherAccountDesc : (r.OtherAccountDesc || ''));
   r.otherAccountAmount = Number(r.otherAccountAmount != null ? r.otherAccountAmount : (r.OtherAccountAmount || 0));
 
-  // Financial fields normalization
-  r.cost = Number(r.cost != null ? r.cost : (r.Cost || 0));
-  r.partsCost = Number(r.partsCost != null ? r.partsCost : (r.PartsCost || 0));
-  r.deposit = Number(r.deposit != null ? r.deposit : (r.Deposit || 0));
-  r.refunded = Number(r.refunded != null ? r.refunded : (r.Refunded || 0));
+  // Financial fields normalization (safe finite numbers; never propagate NaN)
+  const _safeNum = (v) => {
+    const n = (typeof parseMoney === 'function') ? parseMoney(v) : Number(v || 0);
+    return Number.isFinite(n) ? n : 0;
+  };
+  r.cost = _safeNum(r.cost != null ? r.cost : r.Cost);
+  r.partsCost = _safeNum(r.partsCost != null ? r.partsCost : r.PartsCost);
+  r.deposit = _safeNum(r.deposit != null ? r.deposit : r.Deposit);
+  r.refunded = _safeNum(r.refunded != null ? r.refunded : r.Refunded);
 
   // Normalize Photos (توثيق صور وفيديوهات حالة الجهاز عند الاستلام والتسليم)
   let rawPhotos = r.photos || r.Photos;
@@ -1571,14 +1594,19 @@ if (typeof window !== 'undefined') window.sanitizeSettingsForCache = sanitizeSet
 async function loadSettings(){
   let s = {};
   try {
-    s = (await apiGet('getSettings')) || {};
-  } catch(e){}
+    const raw = await apiGet('getSettings');
+    if (raw && !Array.isArray(raw) && typeof raw === 'object') {
+      s = raw;
+    }
+  } catch(e){
+    console.warn('[loadSettings] Failed to fetch remote settings:', e.message);
+  }
   if(!state.settings) state.settings = {};
 
   // Parse JSON fields if they come as string from Google Sheets / remote
   ['printers', 'pos', 'knownWindowsPrinters', 'waTemplates', 'brands', 'commonFaults'].forEach(k => {
     if(s[k] && typeof s[k] === 'string'){
-      try { s[k] = JSON.parse(s[k]); } catch(e){}
+      try { s[k] = JSON.parse(s[k]); } catch(e){ console.warn(`[loadSettings] Invalid JSON for ${k}:`, e.message); }
     }
   });
 
@@ -1596,9 +1624,9 @@ async function loadSettings(){
         s.knownWindowsPrinters = parsedKnown;
       }
     }
-  } catch(e){}
+  } catch(e){ console.warn('[loadSettings] Local printer restore failed:', e.message); }
 
-  if (!('gemini' in s) && state.settings.gemini) {
+  if (Object.keys(s).length > 0 && !('gemini' in s) && state.settings.gemini) {
     delete state.settings.gemini;
   }
   state.settings = { ...state.settings, ...s };
@@ -1710,11 +1738,12 @@ async function savePaymentRemote(receiptId, amount, note, paymentMethod){
       {AccountCode: debitAccCode, AccountName: debitAccName, Debit: numAmt, Credit: 0, Notes: `تحصيل عبر ${payMethod}`},
       {AccountCode: creditAccCode, AccountName: creditAccName, Debit: 0, Credit: numAmt, Notes: isDeliveredPayment ? `سداد مديونية إيصال #${rNumPayment}` : `دفعة مقدمة إيصال #${rNumPayment}`}
     ]
-  ).catch(e=>{});
+  ).catch(e => { console.warn('[savePaymentRemote] Auto journal error:', e.message); });
   return apiPost('savePayment', {id: payment.ID, clientRef: payment.ClientRef, receiptId, amount: payment.Amount, note: payment.Note, paymentMethod: payMethod, date: payment.Date, time: payment.Time, shiftId: payment.ShiftID, user: payment.By});
 }
 
 async function deletePaymentRemote(paymentId){
+  if(!state.user) throw new Error('يجب تسجيل الدخول لتنفيذ عملية حذف الدفعة');
   const p = (state.payments||[]).find(x => String(x.ID) === String(paymentId));
   if(!p) return { ok: false, error: 'الدفعة غير موجودة' };
   
@@ -1731,7 +1760,7 @@ async function deletePaymentRemote(paymentId){
       r.paid = false;
     }
     setCache('receipts', state.receipts);
-    try { await saveReceiptRemote(r); } catch(e){}
+    try { await saveReceiptRemote(r); } catch(e){ console.warn('[deletePaymentRemote] Receipt sync warning:', e.message); }
   }
 
   // 3. Reverse Auto-Journal Entry (F2: Reversal routes to 2102 or 1103 - NEVER 4101)
@@ -1754,12 +1783,12 @@ async function deletePaymentRemote(paymentId){
       {AccountCode: origCreditCode, AccountName: origCreditName, Debit: Number(p.Amount), Credit: 0, Notes: `عكس تحصيل دفعة صيانة: ${p.ReceiptID}`},
       {AccountCode: debitAccCode, AccountName: debitAccName, Debit: 0, Credit: Number(p.Amount), Notes: `عكس تحصيل عبر ${payMethod}`}
     ]
-  ).catch(e=>{});
+  ).catch(e => { console.warn('[deletePaymentRemote] Reversal journal error:', e.message); });
 
-  recordAuditLog('حذف دفعة مالية', 'الخزينة', `تم حذف دفعة بقيمة ${p.Amount} ج.م للإيصال (${p.ReceiptID}) بواسطة ${state.user ? state.user.name : 'المدير'} وتصحيح رصيد الخزينة والإيصال`, p.ReceiptID);
+  recordAuditLog('حذف دفعة مالية', 'الخزينة', `تم حذف دفعة بقيمة ${p.Amount} ج.م للإيصال (${p.ReceiptID}) بواسطة ${state.user.name} وتصحيح رصيد الخزينة والإيصال`, p.ReceiptID);
 
   // 4. Send to backend
-  return apiPost('deletePayment', { id: p.ID, receiptId: p.ReceiptID, amount: p.Amount, date: p.Date, role: state.user ? state.user.role : 'admin' });
+  return apiPost('deletePayment', { id: p.ID, receiptId: p.ReceiptID, amount: p.Amount, date: p.Date, role: state.user.role });
 }
 
 function detectDuplicatePayments(payments = state.payments || []){
@@ -1927,9 +1956,17 @@ async function saveInventoryItemRemote(item){
   return apiPost('saveInventoryItem', {data:item});
 }
 async function deleteInventoryItemRemote(id){
+  if(!state.user) throw new Error('يجب تسجيل الدخول لحذف صنف من المخزن');
+  const prev = [...(state.inventory || [])];
   state.inventory = state.inventory.filter(x=>x.ID!==id);
   setCache('inventory', state.inventory);
-  return apiPost('deleteInventoryItem', {id, role: state.user.role});
+  try {
+    return await apiPost('deleteInventoryItem', {id, role: state.user.role});
+  } catch (e) {
+    state.inventory = prev;
+    setCache('inventory', state.inventory);
+    throw e;
+  }
 }
 async function deleteItemRemote(id){
   return deleteInventoryItemRemote(id);
@@ -2036,9 +2073,14 @@ async function saveSaleRemote(itemsSummary, itemsJson, total, customerName, cust
                                String(paymentMethod || '').toLowerCase().includes('employee') ||
                                (Array.isArray(splits) && splits.some(s => String(s.methodId||'').includes('employee') || String(s.methodId||'').includes('موظف')));
 
+  // Snapshot customer debt for atomic rollback on server rejection
+  let _prevCustRef = null;
+  let _prevCustDebt = null;
   if (!isEmployeeCreditSale && remainingCredit > 0.005 && customerName && customerName !== 'عميل زائر') {
     const cust = (state.customers || []).find(c => (c.name || '').trim().toLowerCase() === customerName.trim().toLowerCase());
     if (cust) {
+      _prevCustRef = cust;
+      _prevCustDebt = cust.Debt;
       cust.Debt = round2(Number(cust.Debt || 0) + remainingCredit);
       setCache('customers', state.customers);
     }
@@ -2140,17 +2182,36 @@ async function saveSaleRemote(itemsSummary, itemsJson, total, customerName, cust
     );
   }
 
+  // Validate double-entry balance before committing sale journal entry
+  const _calcDebit = round2(journalLines.reduce((s, l) => s + Number(l.Debit || 0), 0));
+  const _calcCredit = round2(journalLines.reduce((s, l) => s + Number(l.Credit || 0), 0));
+  if (typeof FinanceEngine !== 'undefined' && typeof FinanceEngine.validateJournalEntryLines === 'function') {
+    const _jeCheck = FinanceEngine.validateJournalEntryLines(journalLines);
+    if (!_jeCheck.valid) {
+      // Roll back optimistic state mutations before throwing
+      state.sales = state.sales.filter(s => s.ID !== sale.ID);
+      setCache('sales', state.sales);
+      if (_prevCustRef) { _prevCustRef.Debt = _prevCustDebt; setCache('customers', state.customers); }
+      throw new Error('قيد المبيعات غير متوازن: ' + _jeCheck.errors.join(' | '));
+    }
+  } else if (Math.abs(_calcDebit - _calcCredit) > 0.005) {
+    state.sales = state.sales.filter(s => s.ID !== sale.ID);
+    setCache('sales', state.sales);
+    if (_prevCustRef) { _prevCustRef.Debt = _prevCustDebt; setCache('customers', state.customers); }
+    throw new Error(`قيد المبيعات غير متوازن: المدين (${_calcDebit}) لا يساوي الدائن (${_calcCredit})`);
+  }
+
   const journalEntryObj = {
     ID: 'je_' + Date.now() + '_' + Math.floor(Math.random()*1000),
-    EntryNumber: 'JE-' + new Date().getFullYear() + '-' + String(Date.now()).slice(-4),
+    EntryNumber: (typeof getNextJournalEntryNumber === 'function') ? getNextJournalEntryNumber() : ('JE-' + new Date().getFullYear() + '-' + String(Date.now()).slice(-6)),
     Date: sale.Date,
     Description: `فاتورة مبيعات POS [${paymentMethod || 'نقدي'}] (${itemsSummary})`,
     ReferenceType: 'POS_Sale',
     ReferenceID: sale.ID,
     LinesJSON: JSON.stringify(journalLines),
     Lines: journalLines,
-    TotalDebit: Number(total) + Number(cogsAmount),
-    TotalCredit: Number(total) + Number(cogsAmount),
+    TotalDebit: _calcDebit,
+    TotalCredit: _calcCredit,
     By: sale.By
   };
   if(!state.journalEntries) state.journalEntries = [];
@@ -2176,14 +2237,34 @@ async function saveSaleRemote(itemsSummary, itemsJson, total, customerName, cust
     time: sale.Time,
     date: sale.Date,
     user: sale.By,
-    items: itemsList.map(c => ({ itemId: c.itemId || c.id, qty: c.qty, price: c.price, purchasePrice: c.purchasePrice })),
+    items: itemsList.map(c => ({
+      itemId: c.itemId || c.id,
+      qty: c.qty,
+      price: c.price,
+      purchasePrice: c.purchasePrice,
+      costAtSale: c.costAtSale != null ? c.costAtSale : (c.purchasePrice != null ? c.purchasePrice : 0)
+    })),
     journalEntry: journalEntryObj
   };
   if (supervisorAuthToken) {
     salePayload.supervisorAuthToken = supervisorAuthToken;
   }
-  const res = await apiPost('saveSale', salePayload);
-  return { sale: res.sale || sale };
+  try {
+    const res = await apiPost('saveSale', salePayload);
+    return { sale: (res && res.sale) || sale, queued: !!(res && res.queued), offline: !!(res && res.offline) };
+  } catch (err) {
+    // Full rollback on server rejection so sales, journalEntries, and customer debt stay consistent
+    state.sales = state.sales.filter(s => s.ID !== sale.ID);
+    setCache('sales', state.sales);
+    state.journalEntries = state.journalEntries.filter(j => j.ID !== journalEntryObj.ID);
+    setCache('journal', state.journalEntries);
+    if (_prevCustRef) {
+      _prevCustRef.Debt = _prevCustDebt;
+      setCache('customers', state.customers);
+    }
+    if (typeof invalidateAccountStatsCache === 'function') invalidateAccountStatsCache();
+    throw err;
+  }
 }
 
 async function loadQuotations(){
@@ -2218,7 +2299,12 @@ async function saveQuotationRemote(q){
       const revAccName = (typeof getAccountName === 'function') 
         ? getAccountName(revAccCode, 'إيرادات تركيب كاميرات وأنظمة') 
         : 'إيرادات تركيب كاميرات وأنظمة';
-      lines.push({ AccountCode: revAccCode, AccountName: revAccName, Debit: 0, Credit: total, Notes: `إيراد تنفيذ مشروع/عرض سعر #${String(q.ID).slice(-8)} (${q.ClientName || ''})` });
+      const qTaxAmt = Math.max(0, round2(Number(q.TaxAmount || 0)));
+      const qNetRev = Math.max(0, round2(total - qTaxAmt));
+      lines.push({ AccountCode: revAccCode, AccountName: revAccName, Debit: 0, Credit: qNetRev, Notes: `إيراد تنفيذ مشروع/عرض سعر #${String(q.ID).slice(-8)} (${q.ClientName || ''})` });
+      if (qTaxAmt > 0) {
+        lines.push({ AccountCode: '2104', AccountName: 'ضريبة القيمة المضافة المستحقة (مخرجات)', Debit: 0, Credit: qTaxAmt, Notes: `ضريبة مخرجات مشروع/عرض سعر #${String(q.ID).slice(-8)}` });
+      }
 
       recordAutoJournalEntry(
         `إثبات إيراد تسليم مشروع/عرض سعر (#${String(q.ID).slice(-8)} - ${q.ClientName || ''})`,
@@ -2231,61 +2317,94 @@ async function saveQuotationRemote(q){
 
   try {
     const res = await apiPost('saveQuotation', {data:q});
-    return { quotation: res.quotation || q };
+    return { quotation: (res && res.quotation) || q, queued: !!(res && res.queued), offline: !!(res && res.offline) };
   } catch(e) {
-    enqueueOfflineTask({ type:'saveQuotation', data:q });
-    return { quotation: q };
+    if (e && e.isServerError) throw e;
+    enqueueOfflineTask({ type:'saveQuotation', data: { data: q } });
+    return { quotation: q, queued: true, offline: true };
   }
 }
 
-async function saveQuotationPaymentRemote(quotationId, amount, note){
+async function saveQuotationPaymentRemote(quotationId, amount, note, paymentMethod = 'نقدي (كاش)'){
   const q = state.quotations.find(x => String(x.ID) === String(quotationId));
   if(!q) throw new Error('تعذر العثور على عرض السعر المحدد');
   if(!q.Payments) q.Payments = [];
-  const numAmt = Number(amount) || 0;
+  const numAmt = round2(Number(amount) || 0);
   if(numAmt <= 0) throw new Error('يرجى إدخال مبلغ صحيح للدفعة');
+
+  // Evaluate delivery status BEFORE mutating quotation status (do NOT recognize revenue solely on full payment!)
+  const wasDelivered = (q.Status === 'تم التنفيذ والتسليم' || q.Status === 'مكتمل');
+  const payDate = (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0, 10);
+  const payTime = (typeof localTimeStr === 'function') ? localTimeStr() : new Date().toTimeString().slice(0, 8);
+  const clientRef = _ensureClientRef({});
 
   const p = {
     ID: 'qp_' + Date.now() + '_' + Math.floor(Math.random()*1000),
+    ClientRef: clientRef,
     QuotationID: quotationId,
-    Date: new Date().toISOString().slice(0, 10),
+    Date: payDate,
+    Time: payTime,
     Amount: numAmt,
+    PaymentMethod: paymentMethod,
     Note: note || 'دفعة / عربون من حساب عرض السعر',
     By: state.user ? state.user.name : 'نظام'
   };
 
   q.Payments.push(p);
-  q.PaidAmount = (Number(q.PaidAmount) || 0) + numAmt;
+  q.PaidAmount = round2((Number(q.PaidAmount) || 0) + numAmt);
   if(q.Status === 'معلق') q.Status = 'مقبول / جاري التنفيذ';
-  if(q.PaidAmount >= Number(q.Total || 0)) q.Status = 'تم التنفيذ والتسليم';
+  // Keep delivery status decoupled from payment status: mark PaymentStatus separately
+  if(q.PaidAmount >= Number(q.Total || 0)) q.PaymentStatus = 'مدفوعة بالكامل';
+  else q.PaymentStatus = 'مدفوعة جزئياً';
 
-  // Save to general payments
+  // Save to general payments and sync to backend
   if(!state.payments) state.payments = [];
-  state.payments.push({
+  const generalPay = {
     ID: p.ID,
+    ClientRef: clientRef,
     ReceiptID: 'QUOTE_' + String(quotationId).slice(-8),
     Date: p.Date,
+    Time: p.Time,
     Amount: p.Amount,
-    Note: `تحصيل دفعة عرض سعر (${q.ClientName}) - ${p.Note}`,
-    By: p.By
-  });
+    PaymentMethod: paymentMethod,
+    Note: `تحصيل دفعة عرض سعر (${q.ClientName || q.CustomerName || ''}) - ${p.Note}`,
+    By: p.By,
+    ShiftID: state.activeShift ? state.activeShift.id : ''
+  };
+  state.payments.push(generalPay);
   setCache('payments', state.payments);
 
-  // F7: Auto Journal Entry for Quotation payment
-  // Pre-completion payments are customer deposits / advances (2102) - not direct revenue
-  const isDelivered = (q.Status === 'تم التنفيذ والتسليم' || q.Status === 'مكتمل');
-  const creditCode = isDelivered ? '1103' : '2102';
-  const creditName = isDelivered ? 'العملاء والمدينون' : 'أمانات ومقدمات عملاء الصيانة والمشاريع';
+  const pLow = String(paymentMethod || '').toLowerCase();
+  const isBank = pLow.includes('بنك') || pLow.includes('فيزا') || pLow.includes('card') || pLow.includes('انستاباي') || pLow.includes('إنستاباي') || pLow.includes('instapay') || pLow.includes('محفظ') || pLow.includes('فودافون');
+  const debitCode = isBank ? '1102' : '1101';
+  const debitName = isBank ? 'البنك والحسابات الإلكترونية والمحافظ' : 'الخزينة الرئيسية (النقدية)';
 
-  recordAutoJournalEntry(
-    `تحصيل دفعة مشروع/عرض سعر (#${String(quotationId).slice(-8)} - ${q.ClientName})`,
+  // Pre-delivery payments are customer deposits (2102); post-delivery settle AR (1103)
+  const creditCode = wasDelivered ? '1103' : '2102';
+  const creditName = wasDelivered ? 'العملاء والمدينون' : 'أمانات ومقدمات عملاء الصيانة والمشاريع';
+
+  await recordAutoJournalEntry(
+    `تحصيل دفعة مشروع/عرض سعر (#${String(quotationId).slice(-8)} - ${q.ClientName || q.CustomerName || ''})`,
     'Quotation_Payment',
     p.ID,
     [
-      { AccountCode: '1101', AccountName: 'الخزينة الرئيسية (النقدية)', Debit: numAmt, Credit: 0, Notes: p.Note },
+      { AccountCode: debitCode, AccountName: debitName, Debit: numAmt, Credit: 0, Notes: p.Note },
       { AccountCode: creditCode, AccountName: creditName, Debit: 0, Credit: numAmt, Notes: `عرض سعر #${String(quotationId).slice(-8)}` }
     ]
-  ).catch(e=>{});
+  ).catch(e => { console.warn('[saveQuotationPaymentRemote] Auto journal error:', e.message); });
+
+  apiPost('savePayment', {
+    id: generalPay.ID,
+    clientRef,
+    receiptId: generalPay.ReceiptID,
+    amount: generalPay.Amount,
+    note: generalPay.Note,
+    paymentMethod,
+    date: generalPay.Date,
+    time: generalPay.Time,
+    shiftId: generalPay.ShiftID,
+    user: generalPay.By
+  }).catch(e => { console.warn('[saveQuotationPaymentRemote] Payment sync error:', e.message); });
 
   await saveQuotationRemote(q);
   return q;
@@ -2303,8 +2422,8 @@ async function saveExpenseRemote(exp){
   if(!exp.ID) exp.ID = 'exp_' + Date.now();
   const clientRef = _ensureClientRef(exp);
   exp.clientRef = clientRef;
-  if(!exp.Date) exp.Date = new Date().toISOString().slice(0,10);
-  if(!exp.Time) exp.Time = new Date().toTimeString().slice(0, 8);
+  if(!exp.Date) exp.Date = (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0,10);
+  if(!exp.Time) exp.Time = (typeof localTimeStr === 'function') ? localTimeStr() : new Date().toTimeString().slice(0, 8);
   exp.By = state.user ? state.user.name : 'نظام';
   if(!exp.ShiftID && state.activeShift) exp.ShiftID = state.activeShift.id;
   const idx = state.expenses.findIndex(x=>x.ID===exp.ID);
@@ -2333,7 +2452,10 @@ async function saveExpenseRemote(exp){
         {AccountCode:debitCode, AccountName:debitName, Debit:Number(exp.Amount), Credit:0, Notes:exp.Title},
         {AccountCode:'4201', AccountName:'إيرادات وأرباح متنوعة وزيادة الجرد', Debit:0, Credit:Number(exp.Amount), Notes:exp.Notes||exp.Title}
       ]
-    ).catch(e=>{});
+    ).catch(e => {
+      console.warn('[saveExpenseRemote] CashIn auto journal failed:', e && e.message ? e.message : e);
+      if (typeof showToast === 'function') showToast('تم تسجيل الإيداع ولكن تعذر ترحيل قيد اليومية: ' + ((e && e.message) || e), 'warning', 4500);
+    });
   } else if(isDraw){
     const pLow = String(exp.PaymentMethod || 'نقدي').toLowerCase();
     const isBank = pLow.includes('فيزا') || pLow.includes('card') || pLow.includes('انستاباي') || pLow.includes('إنستاباي') || pLow.includes('محفظ') || pLow.includes('فودافون');
@@ -2347,7 +2469,10 @@ async function saveExpenseRemote(exp){
         {AccountCode:'3103', AccountName:'جاري الشركاء والمسحوبات', Debit:Number(exp.Amount), Credit:0, Notes:exp.Title},
         {AccountCode:creditCode, AccountName:creditName, Debit:0, Credit:Number(exp.Amount), Notes:exp.Notes||exp.Title}
       ]
-    ).catch(e=>{});
+    ).catch(e => {
+      console.warn('[saveExpenseRemote] CashOut auto journal failed:', e && e.message ? e.message : e);
+      if (typeof showToast === 'function') showToast('تم تسجيل المسحوبات ولكن تعذر ترحيل قيد اليومية: ' + ((e && e.message) || e), 'warning', 4500);
+    });
   } else {
     const expAccCode = EXPENSE_ACCOUNT_MAP[exp.Category] || (isPetty ? '5204' : '5208');
     const expAcc = state.accounts.find(a=>a.Code===expAccCode) || {Name: isPetty ? 'بوفيه ونثريات وضيافة' : 'مصروفات تشغيلية أخرى وفروق الدرج'};
@@ -2363,15 +2488,57 @@ async function saveExpenseRemote(exp){
         {AccountCode:expAccCode, AccountName:expAcc.Name, Debit:Number(exp.Amount), Credit:0, Notes:exp.Notes||exp.Title},
         {AccountCode:creditCode, AccountName:creditName, Debit:0, Credit:Number(exp.Amount), Notes: `سداد عبر ${exp.PaymentMethod || 'نقدي'}`}
       ]
-    ).catch(e=>{});
+    ).catch(e => {
+      console.warn('[saveExpenseRemote] Expense auto journal failed:', e && e.message ? e.message : e);
+      if (typeof showToast === 'function') showToast('تم تسجيل المصروف ولكن تعذر ترحيل قيد اليومية: ' + ((e && e.message) || e), 'warning', 4500);
+    });
   }
 
   return apiPost('saveExpense', {data: exp, clientRef, user: exp.By});
 }
 async function deleteExpenseRemote(id){
-  state.expenses = state.expenses.filter(x=>x.ID!==id);
+  if(!state.user) throw new Error('يجب تسجيل الدخول لحذف المصروف');
+  const exp = (state.expenses || []).find(x => String(x.ID) === String(id));
+  const prevExpenses = [...(state.expenses || [])];
+  state.expenses = state.expenses.filter(x => String(x.ID) !== String(id));
   setCache('expenses', state.expenses);
-  return apiPost('deleteExpense', {id, role: state.user.role});
+
+  try {
+    const res = await apiPost('deleteExpense', {id, role: state.user.role});
+    // Reverse corresponding GL journal entry if present (Odoo 20 immutability)
+    if (exp && Number(exp.Amount || 0) > 0) {
+      const amt = round2(Number(exp.Amount || 0));
+      const pLow = String(exp.PaymentMethod || 'نقدي').toLowerCase();
+      const isBank = pLow.includes('فيزا') || pLow.includes('card') || pLow.includes('انستاباي') || pLow.includes('إنستاباي') || pLow.includes('محفظ') || pLow.includes('فودافون');
+      const cashCode = isBank ? '1102' : '1101';
+      const cashName = isBank ? 'البنك والحسابات الإلكترونية والمحافظ' : 'الخزينة الرئيسية (النقدية)';
+      const isIncome = exp.Type === 'in' || exp.Type === 'income';
+      const isDraw = !isIncome && (exp.Category === 'مسحوبات شخصية' || exp.Category === 'جاري الشركاء' || String(exp.Title||'').includes('مسحوبات'));
+      const isSupplier = exp.Category === 'موردين' || exp.Category === 'الموردين' || exp.Category === 'سداد موردين ومشتريات' || String(exp.Category||'').includes('مورد') || exp.Type === 'supplier';
+      const expAccCode = isIncome ? '4201' : (isDraw ? '3103' : (isSupplier ? '2101' : (EXPENSE_ACCOUNT_MAP[exp.Category] || exp.AccountCode || '5208')));
+      const expAccName = (typeof getAccountName === 'function') ? getAccountName(expAccCode, exp.Category || 'مصروفات') : (exp.Category || 'مصروفات');
+      const revLines = isIncome
+        ? [
+            { AccountCode: expAccCode, AccountName: expAccName, Debit: amt, Credit: 0, Notes: `عكس إيداع محذوف: ${exp.Title || ''}` },
+            { AccountCode: cashCode, AccountName: cashName, Debit: 0, Credit: amt, Notes: `عكس إيداع محذوف #${exp.ID}` }
+          ]
+        : [
+            { AccountCode: cashCode, AccountName: cashName, Debit: amt, Credit: 0, Notes: `عكس منصرف محذوف: ${exp.Title || ''}` },
+            { AccountCode: expAccCode, AccountName: expAccName, Debit: 0, Credit: amt, Notes: `عكس منصرف محذوف #${exp.ID}` }
+          ];
+      await recordAutoJournalEntry(
+        `عكس حركة خزينة محذوفة: ${exp.Title || exp.Category || exp.ID}`,
+        'Expense_Void',
+        exp.ID,
+        revLines
+      ).catch(e => { console.warn('[deleteExpenseRemote] Reversal journal error:', e.message); });
+    }
+    return res;
+  } catch (err) {
+    state.expenses = prevExpenses;
+    setCache('expenses', state.expenses);
+    throw err;
+  }
 }
 
 async function loadServices(){
@@ -2388,7 +2555,7 @@ async function savePurchaseRemote(p, itemsList = []){
   if(!p.ID) p.ID = 'pur_' + Date.now();
   const clientRef = _ensureClientRef(p);
   p.clientRef = clientRef;
-  if(!p.Date) p.Date = new Date().toISOString().slice(0, 10);
+  if(!p.Date) p.Date = (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0, 10);
   p.By = state.user ? state.user.name : 'نظام';
   p.Total = Number(p.Total || 0);
   p.AmountPaid = p.AmountPaid != null ? Number(p.AmountPaid) : p.Total;
@@ -2514,7 +2681,9 @@ async function loadInvoices(){
   const rows = await apiGet('getInvoices');
   const mapped = (Array.isArray(rows)?rows:[]).map(inv=>({
     ...inv,
-    Items: typeof inv.ItemsJSON==='string' ? (JSON.parse(inv.ItemsJSON||'[]')) : (inv.Items||[])
+    Items: (typeof tryParseJsonArray === 'function')
+      ? tryParseJsonArray(inv.ItemsJSON, Array.isArray(inv.Items) ? inv.Items : [], `invoice:${inv.ID || inv.InvoiceNumber || ''}`)
+      : (Array.isArray(inv.Items) ? inv.Items : [])
   }));
   state.invoices = mapped;
   setCache('invoices', mapped);
@@ -2530,7 +2699,7 @@ async function saveInvoiceRemote(inv, extraOpts = null){
     : (inv.supervisorAuthToken || optsObj.supervisorAuthToken || '');
   if ('supervisorAuthToken' in inv) delete inv.supervisorAuthToken;
   if(!inv.InvoiceNumber) inv.InvoiceNumber = (typeof nextInvoiceNumber === 'function') ? nextInvoiceNumber() : ('INV-' + new Date().getFullYear() + '-0001');
-  if(!inv.Date) inv.Date = new Date().toISOString().slice(0,10);
+  if(!inv.Date) inv.Date = (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0,10);
   if(!inv.DueDate) inv.DueDate = inv.Date;
   inv.By = state.user ? state.user.name : 'نظام';
   const idx = state.invoices.findIndex(x=>x.ID===inv.ID);
@@ -2666,59 +2835,88 @@ async function saveInvoiceRemote(inv, extraOpts = null){
 }
 
 async function deleteInvoiceRemote(id){
+  if(!state.user) throw new Error('يجب تسجيل الدخول لإلغاء الفاتورة');
   const inv = (state.invoices || []).find(x => String(x.ID) === String(id) || String(x.InvoiceNumber) === String(id));
+  const prevInvoices = [...(state.invoices || [])];
   state.invoices = state.invoices.filter(x=>x.ID!==id);
   setCache('invoices', state.invoices);
 
-  // F7: Reverse invoice journal if exists
-  if (inv) {
-    const totalAmt = Number(inv.Total != null ? inv.Total : (inv.NetTotal || 0));
-    const paidAmt = Math.min(totalAmt, Math.max(0, Number(inv.AmountPaid || 0)));
-    const unpaidDebt = Math.max(0, totalAmt - paidAmt);
-    if (totalAmt > 0) {
-      const pLow = String(inv.PaymentMethod || 'نقدي').toLowerCase();
-      const isBank = pLow.includes('فيزا') || pLow.includes('card') || pLow.includes('انستاباي') || pLow.includes('إنستاباي') || pLow.includes('محفظ') || pLow.includes('فودافون');
-      const debitAccCode = isBank ? '1102' : '1101';
-      const debitAccName = isBank ? 'البنك والحسابات الإلكترونية والمحافظ' : 'الخزينة الرئيسية (النقدية)';
-      const invNum = inv.InvoiceNumber || inv.ID;
+  try {
+    const res = await apiPost('deleteInvoice', {id, role: state.user.role});
+    // F7: Reverse invoice journal mirroring original revenue account (4103 vs 4102) AND VAT (2104)
+    if (inv) {
+      const totalAmt = round2(Number(inv.Total != null ? inv.Total : (inv.NetTotal || 0)));
+      const paidAmt = Math.min(totalAmt, Math.max(0, round2(Number(inv.AmountPaid || 0))));
+      const unpaidDebt = Math.max(0, round2(totalAmt - paidAmt));
+      const taxAmt = Math.max(0, round2(Number(inv.TaxAmount || 0)));
+      const netRev = Math.max(0, round2(totalAmt - taxAmt));
+      if (totalAmt > 0) {
+        const pLow = String(inv.PaymentMethod || 'نقدي').toLowerCase();
+        const isBank = pLow.includes('فيزا') || pLow.includes('card') || pLow.includes('انستاباي') || pLow.includes('إنستاباي') || pLow.includes('محفظ') || pLow.includes('فودافون');
+        const cashCode = isBank ? '1102' : '1101';
+        const cashName = isBank ? 'البنك والحسابات الإلكترونية والمحافظ' : 'الخزينة الرئيسية (النقدية)';
+        const invNum = inv.InvoiceNumber || inv.ID;
+        const isCctvOrProject = inv.AccountCode === '4103' ||
+                                inv.ReferenceType === 'مشروع كاميرات' ||
+                                inv.ReferenceType === 'عرض سعر' ||
+                                inv.ReferenceType === 'عقد صيانة' ||
+                                inv.ReferenceType === 'مرحلة مشروع' ||
+                                inv.ReferenceType === 'ProjectMilestone';
+        const revCode = isCctvOrProject ? '4103' : (inv.AccountCode || '4102');
+        const revName = (typeof getAccountName === 'function')
+          ? getAccountName(revCode, isCctvOrProject ? 'إيرادات تركيب كاميرات وأنظمة' : 'إيرادات مبيعات بضائع وقطع غيار')
+          : (isCctvOrProject ? 'إيرادات تركيب كاميرات وأنظمة' : 'إيرادات مبيعات بضائع وقطع غيار');
 
-      const lines = [
-        {
-          AccountCode: '4102',
-          AccountName: 'إيرادات مبيعات بضائع وقطع غيار',
-          Debit: totalAmt,
-          Credit: 0,
-          Notes: `عكس إيراد فاتورة مبيعات ملغاة #${invNum}`
+        const lines = [
+          {
+            AccountCode: revCode,
+            AccountName: revName,
+            Debit: netRev,
+            Credit: 0,
+            Notes: `عكس صافي إيراد فاتورة ملغاة #${invNum}`
+          }
+        ];
+        if (taxAmt > 0) {
+          lines.push({
+            AccountCode: '2104',
+            AccountName: 'ضريبة القيمة المضافة المستحقة (مخرجات)',
+            Debit: taxAmt,
+            Credit: 0,
+            Notes: `عكس ضريبة مخرجات فاتورة ملغاة #${invNum}`
+          });
         }
-      ];
-      if (paidAmt > 0) {
-        lines.push({
-          AccountCode: debitAccCode,
-          AccountName: debitAccName,
-          Debit: 0,
-          Credit: paidAmt,
-          Notes: `عكس تحصيل نقدية فاتورة مبيعات ملغاة #${invNum}`
-        });
+        if (paidAmt > 0) {
+          lines.push({
+            AccountCode: cashCode,
+            AccountName: cashName,
+            Debit: 0,
+            Credit: paidAmt,
+            Notes: `عكس تحصيل فاتورة ملغاة #${invNum}`
+          });
+        }
+        if (unpaidDebt > 0) {
+          lines.push({
+            AccountCode: '1103',
+            AccountName: 'العملاء والمدينون',
+            Debit: 0,
+            Credit: unpaidDebt,
+            Notes: `عكس مديونية آجل فاتورة ملغاة #${invNum}`
+          });
+        }
+        await recordAutoJournalEntry(
+          `إلغاء فاتورة مبيعات #${invNum}`,
+          'Invoice_Void',
+          inv.ID,
+          lines
+        ).catch(e => { console.warn('[deleteInvoiceRemote] Reversal journal error:', e.message); });
       }
-      if (unpaidDebt > 0) {
-        lines.push({
-          AccountCode: '1103',
-          AccountName: 'العملاء والمدينون',
-          Debit: 0,
-          Credit: unpaidDebt,
-          Notes: `عكس مديونية آجل فاتورة مبيعات ملغاة #${invNum}`
-        });
-      }
-      recordAutoJournalEntry(
-        `إلغاء فاتورة مبيعات #${invNum}`,
-        'Invoice_Void',
-        inv.ID,
-        lines
-      ).catch(e => {});
     }
+    return res;
+  } catch (err) {
+    state.invoices = prevInvoices;
+    setCache('invoices', state.invoices);
+    throw err;
   }
-
-  return apiPost('deleteInvoice', {id, role: state.user ? state.user.role : 'admin'});
 }
 
 /* ============================================================
@@ -2770,9 +2968,12 @@ async function saveSerialRemote(serialObj){
 async function markSerialSoldRemote(serialIdOrSerial, soldRef = '', soldDate = '', warrantyEnd = ''){
   const target = String(serialIdOrSerial || '').trim();
   const serialRow = (state.serials || []).find(x => String(x.ID) === target || String(x.Serial) === target);
-  const nowStr = soldDate || new Date().toISOString().slice(0, 10);
+  const nowStr = soldDate || ((typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0, 10));
 
   if(serialRow){
+    if(serialRow.Status === 'Sold' && serialRow.SoldRef && serialRow.SoldRef !== soldRef){
+      throw new Error(`الرقم التسلسلي (${serialRow.Serial}) مباع بالفعل للعملية (${serialRow.SoldRef})`);
+    }
     serialRow.Status = 'Sold';
     serialRow.SoldRef = soldRef;
     serialRow.SoldDate = nowStr;
@@ -2904,7 +3105,7 @@ async function loadStocktakeSessions(){
 async function commitStocktakeSessionRemote(sessionData){
   if(!sessionData.id) sessionData.id = 'stk_' + Date.now();
   if(!sessionData.sessionNumber) sessionData.sessionNumber = 'STK-' + new Date().getFullYear() + '-' + Math.floor(Math.random() * 10000);
-  if(!sessionData.date) sessionData.date = new Date().toISOString().slice(0, 10);
+  if(!sessionData.date) sessionData.date = (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0, 10);
   sessionData.title = sessionData.title || 'جلسة جرد مخزني دوري';
   sessionData.status = 'Committed';
   sessionData.createdBy = sessionData.createdBy || (state.user ? state.user.name : 'مسؤول');
@@ -3032,7 +3233,7 @@ async function savePurchaseReturnRemote(pret, itemsList = []){
   const clientRef = _ensureClientRef(pret);
   pret.clientRef = clientRef;
   if(!pret.ReturnNumber) pret.ReturnNumber = 'PR-' + new Date().getFullYear() + '-' + Math.floor(Math.random() * 10000);
-  if(!pret.Date) pret.Date = new Date().toISOString().slice(0, 10);
+  if(!pret.Date) pret.Date = (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0, 10);
   pret.By = state.user ? state.user.name : 'نظام';
   pret.Total = Number(pret.Total || 0);
   pret.TaxAmount = Number(pret.TaxAmount || 0);
@@ -3056,20 +3257,20 @@ async function savePurchaseReturnRemote(pret, itemsList = []){
     setCache('inventory', state.inventory);
   }
 
-  // Deduct supplier debt if refund is on credit/balance
+  // Deduct supplier debt if refund is on credit/balance (allow negative supplier payable = credit balance)
   if(pret.SupplierID && (pret.RefundMethod === 'آجل' || pret.RefundMethod === 'خصم من الرصيد' || pret.RefundMethod === 'رصيد مورد')){
     const sup = (state.suppliers || []).find(x => String(x.ID) === String(pret.SupplierID) || String(x.Name) === String(pret.SupplierName));
     if(sup){
-      sup.Debt = Math.max(0, Number(sup.Debt || 0) - pret.Total);
+      sup.Debt = round2(Number(sup.Debt || 0) - pret.Total);
       setCache('suppliers', state.suppliers);
     }
   }
 
-  // Double-Entry Auto Journal:
-  // Dr 1101 (Cash) / 1102 (Bank) / 2101 (Supplier Account)
-  // Cr 1104 (Inventory)
-  const debitAccount = (pret.RefundMethod === 'بنكي' || pret.RefundMethod === 'شبكة') ? '1102' :
-                       (pret.RefundMethod === 'نقدي' ? '1101' : '2101');
+  // Double-Entry Auto Journal with unified payment method classification
+  const rMethLow = String(pret.RefundMethod || '').toLowerCase();
+  const isRetBank = rMethLow.includes('بنك') || rMethLow.includes('شبك') || rMethLow.includes('فيزا') || rMethLow.includes('card') || rMethLow.includes('انستاباي') || rMethLow.includes('إنستاباي') || rMethLow.includes('instapay') || rMethLow.includes('محفظ') || rMethLow.includes('فودافون');
+  const isRetCash = rMethLow.includes('نقد') || rMethLow.includes('كاش') || rMethLow.includes('cash');
+  const debitAccount = isRetBank ? '1102' : (isRetCash ? '1101' : '2101');
   const debitName = (debitAccount === '1101') ? 'الخزينة الرئيسية (النقدية)' :
                     (debitAccount === '1102') ? 'البنك والحسابات الإلكترونية والمحافظ' : 'الموردون والدائنون';
 

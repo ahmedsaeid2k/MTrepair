@@ -2,28 +2,36 @@
 function renderInvoicesPage(main){
   if(!state.invoiceSearchQ) state.invoiceSearchQ = '';
   if(!state.invoiceStatusFilter) state.invoiceStatusFilter = 'all';
+  if(state.invoiceGroupBy === undefined) state.invoiceGroupBy = '';
+  if(!state._invPager) state._invPager = { page: 1, pageSize: 35 };
+
+  const activeEl = document.activeElement;
+  const wasInvSearchActive = activeEl && activeEl.id === 'invSearchInp';
+  const selStart = wasInvSearchActive ? activeEl.selectionStart : null;
+  const selEnd = wasInvSearchActive ? activeEl.selectionEnd : null;
 
   const rawList = state.invoices || [];
   let list = [...rawList];
 
   // Status Filter
   if(state.invoiceStatusFilter === 'paid'){
-    list = list.filter(i => i.Status === 'مدفوعة بالكامل');
+    list = list.filter(i => Number(i.Total||0) > 0 && (i.Status === 'مدفوعة بالكامل' || Number(i.Remaining||0) <= 0.005));
   } else if(state.invoiceStatusFilter === 'partial'){
-    list = list.filter(i => i.Status === 'مدفوعة جزئياً');
+    list = list.filter(i => i.Status === 'مدفوعة جزئياً' || (Number(i.AmountPaid||0) > 0 && Number(i.Remaining||0) > 0.005));
   } else if(state.invoiceStatusFilter === 'unpaid'){
-    list = list.filter(i => i.Status === 'غير مدفوعة (آجلة)' || Number(i.Remaining||0) > 0);
+    list = list.filter(i => (i.Status === 'غير مدفوعة (آجلة)' || Number(i.AmountPaid||0) <= 0) && Number(i.Remaining||0) > 0.005);
   }
 
-  // Text search
-  const q = state.invoiceSearchQ.trim().toLowerCase();
+  // Text search (Arabic normalized)
+  const norm = (typeof normalizeSearchText === 'function') ? normalizeSearchText : (s => String(s || '').toLowerCase().trim());
+  const q = norm(state.invoiceSearchQ || '');
   if(q){
-    list = list.filter(i => 
-      (i.InvoiceNumber||'').toLowerCase().includes(q) ||
-      (i.CustomerName||'').toLowerCase().includes(q) ||
-      (i.CustomerPhone||'').includes(q) ||
-      (i.ReferenceID||'').includes(q) ||
-      (i.ItemsSummary||'').toLowerCase().includes(q)
+    list = list.filter(i =>
+      norm(i.InvoiceNumber).includes(q) ||
+      norm(i.CustomerName).includes(q) ||
+      norm(i.CustomerPhone).includes(q) ||
+      norm(i.ReferenceID).includes(q) ||
+      norm(i.ItemsSummary).includes(q)
     );
   }
 
@@ -33,17 +41,171 @@ function renderInvoicesPage(main){
   const totalPaidSum = rawList.reduce((s,i)=>s+Number(i.AmountPaid||0),0);
   const totalRemainingSum = rawList.reduce((s,i)=>s+Number(i.Remaining||0),0);
 
+  const ordered = list.slice().reverse();
+  const pager = state._invPager;
+  const totalPages = Math.max(1, Math.ceil(ordered.length / pager.pageSize));
+  if(pager.page > totalPages) pager.page = totalPages;
+  if(pager.page < 1) pager.page = 1;
+  const startIdx = (pager.page - 1) * pager.pageSize;
+  const endIdx = Math.min(ordered.length, startIdx + pager.pageSize);
+  const pageSlice = ordered.slice(startIdx, endIdx);
+
+  const INV_COLS = [
+    { key: 'num', label: 'رقم الفاتورة' },
+    { key: 'date', label: 'التاريخ' },
+    { key: 'customer', label: 'العميل' },
+    { key: 'ref', label: 'المرجع' },
+    { key: 'total', label: 'الإجمالي' },
+    { key: 'paid', label: 'المدفوع' },
+    { key: 'rem', label: 'المتبقي' },
+    { key: 'status', label: 'حالة السداد' }
+  ];
+  const visCols = (typeof getOdooVisibleColumns === 'function') ? getOdooVisibleColumns('invoices_list', INV_COLS) : {};
+  const colStyle = (k) => (visCols[k] === false ? 'display:none;' : '');
+
+  const statusLabels = { all: 'الكل', paid: 'مدفوعة بالكامل', partial: 'مدفوعة جزئياً', unpaid: 'آجل (غير مسدد)' };
+  const gbLabels = { '': 'بدون تجميع', status: 'حسب حالة السداد', customer: 'حسب العميل', date: 'حسب التاريخ' };
+  const activeFacets = [];
+  if(state.invoiceStatusFilter !== 'all') activeFacets.push({ key: 'status', label: statusLabels[state.invoiceStatusFilter] || state.invoiceStatusFilter });
+  if(state.invoiceGroupBy) activeFacets.push({ key: 'groupBy', label: 'تجميع: ' + (gbLabels[state.invoiceGroupBy] || state.invoiceGroupBy), isGroup: true });
+
+  const renderInvRow = (inv) => {
+    const invTotal = Number(inv.Total||0);
+    const invPaid = Number(inv.AmountPaid||0);
+    const invRem = inv.Remaining != null ? Number(inv.Remaining) : Math.max(0, invTotal - invPaid);
+    const isPaid = invTotal > 0 && (inv.Status === 'مدفوعة بالكامل' || invRem <= 0.005);
+    const isPartial = !isPaid && (inv.Status === 'مدفوعة جزئياً' || (invPaid > 0 && invRem > 0.005));
+    const isSelected = String(state.selectedInvoiceId) === String(inv.ID);
+    const cPhone = String(inv.CustomerPhone || '').trim();
+    const cleanPhone = cPhone.replace(/\D/g, '');
+    const phoneFormatted = cleanPhone.startsWith('0') ? '2' + cleanPhone : cleanPhone;
+    const shopTitle = (state.settings && (state.settings.shopName || state.settings.companyName)) || 'ميكروتك';
+    const waMsg = `مرحبًا ${inv.CustomerName}،\nفاتورة / بيان سعر رقم: ${inv.InvoiceNumber}\nإجمالي المستحق: ${invTotal.toLocaleString()} ج.م\nالمدفوع: ${invPaid.toLocaleString()} ج.م\nالمتبقي: ${invRem.toLocaleString()} ج.م\nشكرًا لتعاملكم مع ${shopTitle}.`;
+    const waUrl = cleanPhone ? `https://wa.me/${phoneFormatted}?text=${encodeURIComponent(waMsg)}` : '';
+    const safeInvId = escapeHtml(String(inv.ID || ''));
+    const safeJsInvId = (typeof escapeJsString === 'function') ? escapeJsString(String(inv.ID || '')) : String(inv.ID || '').replace(/['"\\]/g, '');
+
+    return `
+      <tr class="${isSelected ? 'selected-row' : ''}" data-inv-id="${safeInvId}" onclick="handleInvoiceRowClick('${safeJsInvId}', event)" ondblclick="openInvoiceModalDirect('${safeJsInvId}')" style="cursor:pointer;" title="انقر لتحديد الفاتورة • نقر مزدوج للتعديل">
+        <td data-col-key="num" style="${colStyle('num')}">
+          <div style="display:flex;align-items:center;gap:5px;">
+            <span class="mono font-bold" style="color:var(--primary);font-size:13px;">${escapeHtml(inv.InvoiceNumber)}</span>
+            ${isSelected ? '<span class="badge badge-primary selected-badge-indicator" style="font-size:9.5px;padding:1px 5px;">محددة</span>' : ''}
+            <button type="button" class="btn btn-ghost btn-xs" data-inv-split="${safeInvId}" onclick="event.stopPropagation();" title="معاينة جانبية (Split-View)" style="padding:1px 4px;margin-right:auto;color:var(--ink-secondary);">${getSvgIcon('eye', 11)}</button>
+          </div>
+        </td>
+        <td data-col-key="date" style="font-size:11.5px;color:var(--ink-secondary);${colStyle('date')}">${escapeHtml(cleanDate(inv.Date))}</td>
+        <td data-col-key="customer" style="${colStyle('customer')}">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+            <div>
+              <div style="font-weight:800;font-size:13px;color:var(--ink);">${escapeHtml(inv.CustomerName)}</div>
+              <div class="mono" style="font-size:11px;color:var(--ink-secondary);">${escapeHtml(inv.CustomerPhone||'-')}</div>
+            </div>
+            ${waUrl ? `<a href="${waUrl}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation();" class="btn btn-xs btn-whatsapp" style="padding:2px 7px;border-radius:4px;text-decoration:none;" title="محادثة واتساب مباشرة">${WA_ICON}</a>` : ''}
+          </div>
+        </td>
+        <td data-col-key="ref" style="${colStyle('ref')}">
+          ${inv.ReferenceType ? `<span class="status-badge st-check" style="font-size:10.5px;">${inv.ReferenceType==='Receipt'?'إيصال #':escapeHtml(inv.ReferenceType)} ${escapeHtml(inv.ReferenceID)}</span>` : '<span style="color:var(--slate-400);font-size:11px;">مباشر</span>'}
+        </td>
+        <td data-col-key="total" class="mono font-bold" style="font-size:13px;text-align:center;${colStyle('total')}">${invTotal.toLocaleString()} ج.م</td>
+        <td data-col-key="paid" class="mono font-bold" style="color:var(--green);font-size:13px;text-align:center;${colStyle('paid')}">${invPaid.toLocaleString()} ج.م</td>
+        <td data-col-key="rem" class="mono font-bold" style="color:${invRem>0.005?'var(--red)':'var(--ink)'};font-size:13px;text-align:center;${colStyle('rem')}">${invRem.toLocaleString()} ج.م</td>
+        <td data-col-key="status" style="text-align:center;${colStyle('status')}">
+          <span class="status-badge ${isPaid?'st-done':(isPartial?'st-repair':'st-failed')}">${isPaid?'مدفوعة':(isPartial?'جزئي':'آجل')}</span>
+        </td>
+      </tr>
+    `;
+  };
+
+  let tbodyHtml = '';
+  if(state.invoiceGroupBy){
+    const map = new Map();
+    pageSlice.forEach(inv => {
+      const invTotal = Number(inv.Total||0);
+      const invPaid = Number(inv.AmountPaid||0);
+      const invRem = inv.Remaining != null ? Number(inv.Remaining) : Math.max(0, invTotal - invPaid);
+      const stKey = (invTotal > 0 && invRem <= 0.005) ? 'مدفوعة بالكامل' : (invPaid > 0 ? 'مدفوعة جزئياً' : 'آجل (غير مسدد)');
+      const gk = state.invoiceGroupBy === 'status' ? stKey : (state.invoiceGroupBy === 'customer' ? (inv.CustomerName || 'غير محدد') : (cleanDate(inv.Date) || 'بدون تاريخ'));
+      if(!map.has(gk)) map.set(gk, []);
+      map.get(gk).push(inv);
+    });
+    map.forEach((items, gk) => {
+      const sTot = items.reduce((s, x) => s + Number(x.Total || 0), 0);
+      const sPaid = items.reduce((s, x) => s + Number(x.AmountPaid || 0), 0);
+      const sRem = items.reduce((s, x) => s + Number(x.Remaining != null ? x.Remaining : Math.max(0, Number(x.Total||0)-Number(x.AmountPaid||0))), 0);
+      tbodyHtml += `
+        <tr class="odoo-group-row">
+          <td colspan="4"><span>${escapeHtml(gk)}</span> <span class="badge mono" style="background:var(--primary-light);color:var(--primary-text);margin-right:6px;">${items.length}</span></td>
+          <td class="mono" style="text-align:center;">${sTot.toLocaleString()} ج.م</td>
+          <td class="mono" style="text-align:center;color:var(--green);">${sPaid.toLocaleString()} ج.م</td>
+          <td class="mono" style="text-align:center;color:${sRem>0?'var(--red)':'var(--green)'};">${sRem.toLocaleString()} ج.م</td>
+          <td></td>
+        </tr>
+      `;
+      tbodyHtml += items.map(renderInvRow).join('');
+    });
+  } else {
+    tbodyHtml = pageSlice.map(renderInvRow).join('');
+  }
+
+  const fcpConfig = {
+    idPrefix: 'invFcp',
+    viewKey: 'invoices_list',
+    icon: 'invoices',
+    title: 'الفواتير الضريبية والرسمية',
+    countText: `${ordered.length} فاتورة`,
+    breadcrumb: [
+      { label: 'المركز الرئيسي', onClick: () => { state.currentSection = null; render(); } },
+      { label: 'الفواتير وعروض الأسعار' }
+    ],
+    primaryAction: { id: 'addNewInvoiceBtn', label: 'فاتورة جديدة', icon: 'plus' },
+    menuActions: [
+      { id: 'exportInvoicesExcelBtn', key: 'export', icon: 'download', label: 'تصدير الفواتير Excel (CSV)', onClick: () => exportInvoicesToExcel(list) }
+    ],
+    searchInputId: 'invSearchInp',
+    searchValue: state.invoiceSearchQ,
+    searchPlaceholder: 'بحث برقم الفاتورة، العميل، الهاتف، أو الإيصال...',
+    clearBtnId: 'clearInvFilters',
+    activeFacets: activeFacets,
+    filterOptions: [
+      { key: 'all', label: 'كل الفواتير', active: state.invoiceStatusFilter === 'all' },
+      { key: 'paid', label: 'مدفوعة بالكامل', active: state.invoiceStatusFilter === 'paid' },
+      { key: 'partial', label: 'مدفوعة جزئياً', active: state.invoiceStatusFilter === 'partial' },
+      { key: 'unpaid', label: 'آجل غير مسدد', active: state.invoiceStatusFilter === 'unpaid' }
+    ],
+    groupByOptions: [
+      { key: '', label: 'بدون تجميع' },
+      { key: 'status', label: 'تجميع حسب حالة السداد' },
+      { key: 'customer', label: 'تجميع حسب العميل' },
+      { key: 'date', label: 'تجميع حسب التاريخ' }
+    ],
+    activeGroupBy: state.invoiceGroupBy,
+    columns: INV_COLS,
+    pager: { page: pager.page, totalPages, start: startIdx, end: endIdx, total: ordered.length },
+    onFilterSelect: (k) => { state.invoiceStatusFilter = k; pager.page = 1; renderInvoicesPage(main); },
+    onGroupBySelect: (k) => { state.invoiceGroupBy = k; renderInvoicesPage(main); },
+    onRemoveFacet: (k) => {
+      if(k === 'status') state.invoiceStatusFilter = 'all';
+      if(k === 'groupBy') state.invoiceGroupBy = '';
+      pager.page = 1;
+      renderInvoicesPage(main);
+    },
+    onPageChange: (p) => { pager.page = p; renderInvoicesPage(main); },
+    getFavoriteSnapshot: () => ({ status: state.invoiceStatusFilter, q: state.invoiceSearchQ, groupBy: state.invoiceGroupBy }),
+    onApplyFavorite: (fav) => {
+      if(fav && fav.filter){
+        state.invoiceStatusFilter = fav.filter.status || 'all';
+        state.invoiceSearchQ = fav.filter.q || '';
+        state.invoiceGroupBy = fav.filter.groupBy || '';
+      }
+      pager.page = 1;
+      renderInvoicesPage(main);
+    },
+    onRerender: () => renderInvoicesPage(main)
+  };
+
   main.innerHTML = `
-    <div class="top-header">
-      <div>
-        <h2 class="page-title">${getSvgIcon('invoices', 20)} الفواتير الضريبية والرسمية</h2>
-        <div class="subtitle mono" style="font-size:12px;color:var(--ink-secondary);">${list.length} فاتورة معروضة</div>
-      </div>
-      <div style="display:flex;gap:8px;">
-        <button class="btn btn-ghost btn-sm" id="exportInvoicesExcelBtn">${getSvgIcon('download', 14)} تصدير الفواتير Excel</button>
-        <button class="btn btn-primary btn-sm" id="addNewInvoiceBtn">${getSvgIcon('plus', 14)} إصدار فاتورة جديدة</button>
-      </div>
-    </div>
+    ${typeof renderOdooListControlPanel === 'function' ? renderOdooListControlPanel(fcpConfig) : `<div class="filter-bar"><input id="invSearchInp" type="search" value="${escapeHtml(state.invoiceSearchQ || '')}" placeholder="بحث في الفواتير..."></div>`}
 
     <!-- KPIs -->
     <div class="stat-grid">
@@ -65,103 +227,50 @@ function renderInvoicesPage(main){
       </div>
     </div>
 
-    <!-- Filters Bar -->
-    <div class="filters-bar" style="margin-bottom:14px;">
-      <input id="invSearchInp" placeholder="بحث برقم الفاتورة، اسم العميل، الهاتف، أو رقم إيصال الصيانة..." value="${escapeHtml(state.invoiceSearchQ || '')}" style="flex:1;min-width:240px;">
-      <select id="invStatusFilterSelect" style="min-width:150px;">
-        <option value="all" ${state.invoiceStatusFilter==='all'?'selected':''}>كل الحالات</option>
-        <option value="paid" ${state.invoiceStatusFilter==='paid'?'selected':''}>مدفوعة بالكامل</option>
-        <option value="partial" ${state.invoiceStatusFilter==='partial'?'selected':''}>مدفوعة جزئياً</option>
-        <option value="unpaid" ${state.invoiceStatusFilter==='unpaid'?'selected':''}>متبقي مستحق (آجل)</option>
-      </select>
-      ${(state.invoiceSearchQ || state.invoiceStatusFilter!=='all') ? `<button class="btn btn-ghost btn-sm" id="clearInvFilters">مسح الفلاتر</button>` : ''}
-    </div>
-
     <div id="unifiedSelectionTopSlot"></div>
 
     <div class="card">
-      ${list.length===0 ? '<div class="empty">لا توجد فواتير مطابقة للبحث أو الفلتر المختار.</div>' : `
+      ${pageSlice.length===0 ? '<div class="empty">لا توجد فواتير مطابقة للبحث أو الفلتر المختار.</div>' : `
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th style="width:140px;">رقم الفاتورة</th>
-              <th style="width:105px;">التاريخ</th>
-              <th>العميل</th>
-              <th style="width:130px;">المرجع</th>
-              <th style="width:105px;text-align:center;">الإجمالي</th>
-              <th style="width:105px;text-align:center;">المدفوع</th>
-              <th style="width:105px;text-align:center;">المتبقي</th>
-              <th style="width:115px;text-align:center;">حالة السداد</th>
+              <th data-col-key="num" style="width:150px;${colStyle('num')}">رقم الفاتورة</th>
+              <th data-col-key="date" style="width:105px;${colStyle('date')}">التاريخ</th>
+              <th data-col-key="customer" style="${colStyle('customer')}">العميل</th>
+              <th data-col-key="ref" style="width:130px;${colStyle('ref')}">المرجع</th>
+              <th data-col-key="total" style="width:105px;text-align:center;${colStyle('total')}">الإجمالي</th>
+              <th data-col-key="paid" style="width:105px;text-align:center;${colStyle('paid')}">المدفوع</th>
+              <th data-col-key="rem" style="width:105px;text-align:center;${colStyle('rem')}">المتبقي</th>
+              <th data-col-key="status" style="width:115px;text-align:center;${colStyle('status')}">حالة السداد</th>
             </tr>
           </thead>
-          <tbody>
-            ${list.slice().reverse().map(inv=>{
-              const isPaid = inv.Status === 'مدفوعة بالكامل' || Number(inv.Remaining||0) <= 0;
-              const isPartial = inv.Status === 'مدفوعة جزئياً';
-              const isSelected = String(state.selectedInvoiceId) === String(inv.ID);
-              const cPhone = String(inv.CustomerPhone || '').trim();
-              const cleanPhone = cPhone.replace(/\D/g, '');
-              const phoneFormatted = cleanPhone.startsWith('0') ? '2' + cleanPhone : cleanPhone;
-              const waMsg = `مرحبًا ${inv.CustomerName}،\nفاتورة / بيان سعر رقم: ${inv.InvoiceNumber}\nإجمالي المستحق: ${inv.Total} ج.م\nالمدفوع: ${inv.AmountPaid} ج.م\nالمتبقي: ${inv.Remaining} ج.م\nشكرًا لتعاملكم مع ${state.settings.shopName || 'ميكروتك'}.`;
-              const waUrl = cleanPhone ? `https://wa.me/${phoneFormatted}?text=${encodeURIComponent(waMsg)}` : '';
-
-              return `
-                <tr class="${isSelected ? 'selected-row' : ''}" data-inv-id="${inv.ID}" onclick="handleInvoiceRowClick('${inv.ID}', event)" ondblclick="openInvoiceModalDirect('${inv.ID}')" style="cursor:pointer;" title="انقر لتحديد الفاتورة واستخدام الشريط العلوي، أو نقر مزدوج للتعديل">
-                  <td>
-                    <div style="display:flex;align-items:center;gap:6px;">
-                      <span class="mono font-bold" style="color:var(--primary);font-size:13px;">${escapeHtml(inv.InvoiceNumber)}</span>
-                      ${isSelected ? '<span class="badge badge-primary selected-badge-indicator" style="font-size:9.5px;padding:1px 5px;">محددة</span>' : ''}
-                    </div>
-                  </td>
-                  <td style="font-size:11.5px;color:var(--ink-secondary);">
-                    ${cleanDate(inv.Date)}
-                  </td>
-                  <td>
-                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-                      <div>
-                        <div style="font-weight:800;font-size:13px;color:var(--ink);">${escapeHtml(inv.CustomerName)}</div>
-                        <div class="mono" style="font-size:11px;color:var(--ink-secondary);">${escapeHtml(inv.CustomerPhone||'-')}</div>
-                      </div>
-                      ${waUrl ? `
-                        <a href="${waUrl}" target="_blank" onclick="event.stopPropagation();" class="btn btn-xs btn-whatsapp" style="padding:2px 7px;border-radius:4px;text-decoration:none;" title="محادثة واتساب مباشرة">
-                          ${WA_ICON}
-                        </a>
-                      ` : ''}
-                    </div>
-                  </td>
-                  <td>
-                    ${inv.ReferenceType ? `<span class="status-badge st-check" style="font-size:10.5px;">${inv.ReferenceType==='Receipt'?'إيصال #':inv.ReferenceType} ${escapeHtml(inv.ReferenceID)}</span>` : '<span style="color:var(--slate-400);font-size:11px;">مباشر</span>'}
-                  </td>
-                  <td class="mono font-bold" style="font-size:13px;text-align:center;">${Number(inv.Total||0).toLocaleString()} ج.م</td>
-                  <td class="mono font-bold" style="color:var(--green);font-size:13px;text-align:center;">${Number(inv.AmountPaid||0).toLocaleString()} ج.م</td>
-                  <td class="mono font-bold" style="color:${Number(inv.Remaining||0)>0?'var(--red)':'var(--ink)'};font-size:13px;text-align:center;">${Number(inv.Remaining||0).toLocaleString()} ج.م</td>
-                  <td style="text-align:center;">
-                    <span class="status-badge ${isPaid?'st-done':(isPartial?'st-repair':'st-failed')}">
-                      ${isPaid?'مدفوعة':(isPartial?'جزئي':'آجل')}
-                    </span>
-                  </td>
-                </tr>
-              `;
-            }).join('')}
-          </tbody>
+          <tbody>${tbodyHtml}</tbody>
         </table>
       </div>`}
     </div>
   `;
 
-  // Filter bindings
+  if(typeof bindOdooListControlPanel === 'function') bindOdooListControlPanel(main, fcpConfig);
+
   const searchInput = document.getElementById('invSearchInp');
-  if(searchInput) searchInput.oninput = (e)=>{ state.invoiceSearchQ = e.target.value; renderInvoicesPage(main); };
-  const statusSel = document.getElementById('invStatusFilterSelect');
-  if(statusSel) statusSel.onchange = (e)=>{ state.invoiceStatusFilter = e.target.value; renderInvoicesPage(main); };
+  if(wasInvSearchActive && searchInput){
+    searchInput.focus();
+    try { searchInput.setSelectionRange(selStart, selEnd); } catch(err){ console.warn('[invoices] cursor restore:', err); }
+  }
+  if(searchInput) searchInput.oninput = (e)=>{ state.invoiceSearchQ = e.target.value; pager.page = 1; renderInvoicesPage(main); };
   const clearBtn = document.getElementById('clearInvFilters');
-  if(clearBtn) clearBtn.onclick = ()=>{ state.invoiceSearchQ = ''; state.invoiceStatusFilter = 'all'; renderInvoicesPage(main); };
+  if(clearBtn) clearBtn.onclick = ()=>{ state.invoiceSearchQ = ''; state.invoiceStatusFilter = 'all'; state.invoiceGroupBy = ''; pager.page = 1; renderInvoicesPage(main); };
 
   const addBtn = document.getElementById('addNewInvoiceBtn');
   if(addBtn) addBtn.onclick = ()=>openInvoiceModal();
-  const expBtn = document.getElementById('exportInvoicesExcelBtn');
-  if(expBtn) expBtn.onclick = ()=>exportInvoicesToExcel(list);
+
+  main.querySelectorAll('[data-inv-split]').forEach(btn => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      if(typeof openInvoiceSplitPreview === 'function') openInvoiceSplitPreview(btn.dataset.invSplit, ordered);
+    };
+  });
 
   if(typeof window.renderUnifiedSelectionBar === 'function'){
     window.renderUnifiedSelectionBar();
@@ -290,12 +399,22 @@ function getUnifiedDailyTransactions(){
   });
 
   // 2. POS Cash Sales (Inflow) - ح/ 4102 إيرادات مبيعات بضائع وقطع غيار
+  const _invToday = (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0,10);
+  const _excludedInvRefs = (typeof RECEIPT_EXCLUDED_INVOICE_REFS !== 'undefined' && Array.isArray(RECEIPT_EXCLUDED_INVOICE_REFS))
+    ? RECEIPT_EXCLUDED_INVOICE_REFS.map(x => String(x).toUpperCase())
+    : ['RECEIPT', 'MULTIPLERECEIPTS', 'POS', 'POS_SALE'];
+
   (state.sales || []).forEach(s => {
-    const paidAmt = Number(s.AmountPaid != null ? s.AmountPaid : s.Total);
+    const sMethod = String(s.PaymentMethod || 'نقدي').toLowerCase();
+    const isCreditSale = sMethod.includes('آجل') || sMethod.includes('اجل') || sMethod.includes('credit') || sMethod.includes('موظف');
+    const tot = Number(s.Total || 0);
+    const rawPaid = Number(s.AmountPaid != null ? s.AmountPaid : (isCreditSale ? 0 : tot));
+    const changeDue = Number(s.ChangeDue != null ? s.ChangeDue : Math.max(0, rawPaid - tot));
+    const paidAmt = Math.max(0, rawPaid - changeDue);
     transactions.push({
       id: 'sale_' + s.ID,
-      date: cleanDate(s.Date) || new Date().toISOString().slice(0,10),
-      rawTime: '',
+      date: cleanDate(s.Date) || _invToday,
+      rawTime: s.Time || '',
       type: 'in',
       sourceType: 'pos',
       sourceIcon: getSvgIcon('pos', 13),
@@ -304,25 +423,25 @@ function getUnifiedDailyTransactions(){
       accountTag: '4102 • مبيعات POS',
       category: 'مبيعات الكاشير POS',
       title: `مبيعات كاشير: ${s.CustomerName || 'عميل زائر'} — ${(s.ItemsSummary||'مبيعات POS')}`,
-      reference: `مبيعات #${s.ID.slice(-8)}`,
+      reference: `مبيعات #${String(s.ID||'').slice(-8)}`,
       in: paidAmt,
       out: 0,
-      by: state.user ? state.user.name : 'كاشير',
+      by: s.By || (state.user ? state.user.name : 'كاشير'),
       method: s.PaymentMethod || 'نقدي',
       notes: s.CustomerName || '',
       canDelete: false
     });
   });
 
-  // 3. Direct Tax Invoices (Inflow for invoices that are not from POS or Receipt to avoid double counting)
+  // 3. Direct Tax Invoices (exclude Receipt, MultipleReceipts, POS, POS_Sale to prevent double counting)
   (state.invoices || []).forEach(inv => {
     const ref = String(inv.ReferenceType || '').toUpperCase();
-    if(ref !== 'RECEIPT' && ref !== 'POS'){
+    if(!_excludedInvRefs.includes(ref)){
       const paidAmt = Number(inv.AmountPaid || 0);
       if(paidAmt > 0){
         transactions.push({
           id: 'inv_' + inv.ID,
-          date: cleanDate(inv.Date) || new Date().toISOString().slice(0,10),
+          date: cleanDate(inv.Date) || _invToday,
           rawTime: '',
           type: 'in',
           sourceType: 'invoice',
@@ -344,13 +463,15 @@ function getUnifiedDailyTransactions(){
     }
   });
 
-  // 4. Supplier Purchases (Outflow)
+  // 4. Supplier Purchases (Outflow) — default missing AmountPaid to 0 for credit purchases
   (state.purchases || []).forEach(pur => {
-    const paidAmt = Number(pur.AmountPaid != null ? pur.AmountPaid : pur.Total);
+    const pMethod = String(pur.PaymentMethod || 'نقدي').toLowerCase();
+    const isCreditPur = pMethod.includes('آجل') || pMethod.includes('اجل') || pMethod.includes('credit');
+    const paidAmt = Number(pur.AmountPaid != null ? pur.AmountPaid : (isCreditPur ? 0 : pur.Total));
     if(paidAmt > 0){
       transactions.push({
         id: 'pur_' + pur.ID,
-        date: cleanDate(pur.Date) || new Date().toISOString().slice(0,10),
+        date: cleanDate(pur.Date) || _invToday,
         rawTime: '',
         type: 'out',
         sourceType: 'purchase',
@@ -437,13 +558,18 @@ function getUnifiedDailyTransactions(){
     }
   });
 
-  // 6. Expenses, Petty Cash, Manual Inflows, and Manual Outflows
+  // 6. Expenses, Petty Cash, HR Advances/Payroll, Manual Inflows, and Manual Outflows
   (state.expenses || []).forEach(ex => {
+    const exId = String(ex.ID || '');
+    const exCat = String(ex.Category || '');
+    const exAcc = String(ex.AccountCode || '');
     const isIncome = ex.Type === 'in' || ex.Type === 'income';
-    const isDraw = ex.Type === 'out' || ex.Category === 'مسحوبات شخصية' || ex.Category === 'جاري الشركاء';
-    const isPetty = ex.Type === 'petty' || ex.Category === 'بوفيه ونثريات' || ex.Category === 'نثريات';
-    const isSupplierPay = ex.Category === 'سداد موردين ومشتريات' || ex.Category === 'سداد موردين' || !!ex.Supplier;
-    const isPosReturn = ex.Category === 'مرتجع مبيعات POS' || ex.AccountCode === '4102-RET';
+    const isHrAdvance = !isIncome && (exId.startsWith('exp_adv_') || exAcc === '1106' || exCat === 'سلف موظفين' || exCat === 'سلفيات');
+    const isPayroll = !isIncome && (exId.startsWith('exp_payroll_') || exAcc === '5203' || exCat === 'رواتب' || exCat === 'رواتب وسلفيات');
+    const isDraw = !isIncome && !isHrAdvance && !isPayroll && (exCat === 'مسحوبات شخصية' || exCat === 'جاري الشركاء' || (ex.Type === 'out' && !exAcc && !ex.Supplier));
+    const isPetty = ex.Type === 'petty' || exCat === 'بوفيه ونثريات' || exCat === 'نثريات';
+    const isSupplierPay = !isIncome && !isHrAdvance && !isPayroll && (exCat === 'سداد موردين ومشتريات' || exCat === 'سداد موردين' || !!ex.Supplier);
+    const isPosReturn = exCat === 'مرتجع مبيعات POS' || exAcc === '4102-RET';
 
     if(isPosReturn){
       // S10/F9: Dedup against state.returns
@@ -457,20 +583,36 @@ function getUnifiedDailyTransactions(){
 
     let tType = 'out';
     let sIcon = getSvgIcon('dollar', 13);
-    let sCat = ex.Category || 'مصروفات تشغيلية';
+    let sCat = exCat || 'مصروفات تشغيلية';
     let sRef = 'مصروف';
-    let accCode = EXPENSE_ACCOUNT_MAP[ex.Category] || '5200';
-    let accName = ex.Category || 'مصروفات تشغيلية وعمومية';
+    let accCode = exAcc || EXPENSE_ACCOUNT_MAP[exCat] || '5208';
+    let accName = exCat || 'مصروفات تشغيلية وعمومية';
     let accTag = accCode + ' • مصروف';
 
     if(isIncome){
       tType = 'in';
       sIcon = getSvgIcon('trendUp', 13);
-      sCat = ex.Category || 'وارد / إيداع';
+      sCat = exCat || 'وارد / إيداع';
       sRef = 'وارد يدوي';
-      accCode = '1101';
-      accName = 'الخزينة الرئيسية (وارد يدوي)';
-      accTag = '1101 • وارد يدوي';
+      accCode = exAcc || '1101';
+      accName = exAcc === '1106' ? 'سداد سلف موظفين' : (exAcc === '1107' ? 'سداد مشتريات موظفين' : 'الخزينة الرئيسية (وارد يدوي)');
+      accTag = exAcc === '1106' ? '1106 • سداد سلفة' : (exAcc === '1107' ? '1107 • سداد موظف' : '1101 • وارد يدوي');
+    } else if(isHrAdvance){
+      tType = 'out';
+      sIcon = getSvgIcon('creditCard', 13);
+      sCat = 'سلف موظفين';
+      sRef = 'سلفة موظف';
+      accCode = '1106';
+      accName = 'سلف وعهد الموظفين';
+      accTag = '1106 • سلف';
+    } else if(isPayroll){
+      tType = 'out';
+      sIcon = getSvgIcon('users', 13);
+      sCat = 'رواتب وأجور';
+      sRef = 'مسير رواتب';
+      accCode = '5203';
+      accName = 'رواتب ومكافآت الموظفين';
+      accTag = '5203 • رواتب';
     } else if(isPosReturn){
       tType = 'out';
       sIcon = getSvgIcon('arrowLeft', 13);
@@ -586,7 +728,7 @@ function openRecordTransactionModal(defaultType='expense'){
           </div>
           <div class="field">
             <label>التاريخ *</label>
-            <input id="txDate" type="date" value="${new Date().toISOString().slice(0,10)}">
+            <input id="txDate" type="date" value="${(typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0,10)}">
           </div>
         </div>
 
@@ -653,12 +795,17 @@ function openRecordTransactionModal(defaultType='expense'){
         showToast('يرجى كتابة البيان وتحديد المبلغ بشكل صحيح', 'error');
         return;
       }
+      if(typeof isDateInLockedPeriod === 'function' && isDateInLockedPeriod(date)){
+        showToast(`الفترة المالية مقفلة حتى ${state.settings.fiscalLockDate} — لا يمكن تسجيل حركة بتاريخ ${date}`, 'error');
+        return;
+      }
 
       const saveBtn = overlay.querySelector('#saveTxModalBtn');
       saveBtn.disabled = true; saveBtn.textContent = 'جارٍ الحفظ...';
+      const prevExpenses = JSON.parse(JSON.stringify(state.expenses || []));
 
       try{
-        await saveExpenseRemote({
+        const res = await saveExpenseRemote({
           ID: 'exp_' + Date.now(),
           Date: date,
           Title: title,
@@ -668,7 +815,11 @@ function openRecordTransactionModal(defaultType='expense'){
           PaymentMethod: method,
           Notes: notes
         });
-        showToast('تم تسجيل الحركة بنجاح في دفتر اليومية', 'success');
+        if(res && (res.queued || res.offline)){
+          showToast('حُفظت الحركة في طابور المزامنة وستُرفع عند عودة الاتصال', 'warning');
+        } else {
+          showToast('تم تسجيل الحركة بنجاح في دفتر اليومية', 'success');
+        }
         overlay.remove();
         const main = document.getElementById('main');
         if(state.currentSection === 'daily' && main){
@@ -677,14 +828,10 @@ function openRecordTransactionModal(defaultType='expense'){
           renderMain();
         }
       }catch(e){
-        showToast('تم الحفظ محلياً', 'info');
-        overlay.remove();
-        const main = document.getElementById('main');
-        if(state.currentSection === 'daily' && main){
-          renderDailyJournalPage(main);
-        } else if(state.currentSection === 'maintenance'){
-          renderMain();
-        }
+        state.expenses = prevExpenses;
+        setCache('expenses', state.expenses);
+        saveBtn.disabled = false; saveBtn.textContent = cfg.submitTxt;
+        showToast('تعذر تسجيل الحركة: ' + (e.message || e), 'error');
       }
     };
   }
@@ -716,13 +863,17 @@ function getActiveShift(){
   return state.activeShift || null;
 }
 
-function startNewShift(openingFloat = 0, notes = ''){
+function startNewShift(openingFloat = 0, notes = '', cashierOverride = ''){
+  if(state.activeShift && state.activeShift.status === 'open'){
+    showToast(`توجد وردية مفتوحة بالفعل (#${state.activeShift.shiftNumber || 1}) — أغلقها أولاً قبل فتح وردية جديدة`, 'warning');
+    return state.activeShift;
+  }
   const shiftNumber = (state.shifts || []).length + 1;
   const shift = {
     id: 'shift_' + Date.now(),
     shiftNumber: shiftNumber,
     cashierId: state.user ? (state.user.id || state.user.name) : 'admin',
-    cashierName: state.user ? state.user.name : 'الكاشير',
+    cashierName: (cashierOverride || '').trim() || (state.user ? state.user.name : 'الكاشير'),
     startTime: new Date().toISOString(),
     openingFloat: Number(openingFloat || 0),
     openingNotes: notes || '',
@@ -773,12 +924,17 @@ function calculateShiftStats(shift){
   const isTimeMatch = (dateStr, timeStr) => {
     if(!dateStr) return false;
     if(timeStr && timeStr.includes(':')){
-      const tTime = new Date(`${dateStr}T${timeStr}`).getTime();
+      const tTime = new Date(`${cleanDate(dateStr)}T${timeStr}`).getTime();
       if(!isNaN(tTime)) return tTime >= startTime && tTime <= endTime;
     }
-    const dStart = new Date(dateStr).setHours(0,0,0,0);
+    // Only match untimed records if there is no other shift overlapping the same calendar day
+    const dStart = new Date(cleanDate(dateStr)).setHours(0,0,0,0);
     const sDay = new Date(shift.startTime).setHours(0,0,0,0);
-    return dStart === sDay;
+    if(dStart !== sDay) return false;
+    const otherShiftSameDay = (state.shifts || []).some(other =>
+      other.id !== shift.id && new Date(other.startTime).setHours(0,0,0,0) === sDay
+    );
+    return !otherShiftSameDay;
   };
 
   // 1. POS Sales in shift
@@ -795,24 +951,22 @@ function calculateShiftStats(shift){
 
   shiftSales.forEach(s => {
     const tot = Number(s.Total || 0);
-    const rawPaid = Number(s.AmountPaid != null ? s.AmountPaid : tot);
-    const change = Number(s.ChangeDue != null ? s.ChangeDue : (rawPaid > tot ? rawPaid - tot : 0));
-    // Cash actually collected and retained into drawer (deducting returned change) [F6]
-    const paid = Math.max(0, rawPaid - change);
     const method = String(s.PaymentMethod || 'نقدي').toLowerCase();
+    const isCredit = method.includes('آجل') || method.includes('اجل') || method.includes('credit');
+    const rawPaid = Number(s.AmountPaid != null ? s.AmountPaid : (isCredit ? 0 : tot));
+    const change = Number(s.ChangeDue != null ? s.ChangeDue : (rawPaid > tot ? rawPaid - tot : 0));
+    const paid = Math.max(0, rawPaid - change);
 
-    if(s.IsReturned){
-      returnsCount++;
-      returnsTotal += tot;
+    // Exclude fully returned sales from revenue (returns counted once from state.returns below)
+    if(!s.IsReturned){
+      posTotalRevenue += tot;
     }
-
-    posTotalRevenue += tot;
 
     if(s.ItemsJSON){
       try {
         const parsed = typeof s.ItemsJSON === 'string' ? JSON.parse(s.ItemsJSON) : s.ItemsJSON;
         if(Array.isArray(parsed)) itemsSoldCount += parsed.reduce((sum, item) => sum + (Number(item.qty)||1), 0);
-      } catch(e){}
+      } catch(e){ console.warn('[ShiftStats] Invalid ItemsJSON:', s.ID, e); }
     } else {
       itemsSoldCount++;
     }
@@ -825,10 +979,14 @@ function calculateShiftStats(shift){
       posInstapay += paid;
     } else if(method.includes('محفظ') || method.includes('فودافون') || method.includes('vodafone') || method.includes('wallet')){
       posWallet += paid;
-    } else if(method.includes('آجل') || method.includes('اجل') || method.includes('credit')){
-      posCredit += tot;
+    } else if(isCredit){
+      if(paid > 0) posCash += 0;
+      posCredit += Math.max(0, tot - paid);
     } else {
-      posCash += paid;
+      posInstapay += 0;
+      posCard += 0;
+      // Unknown non-cash method stays out of physical cash drawer unless cash keyword matched
+      if(paid > 0) posCard += paid;
     }
   });
 
@@ -898,7 +1056,8 @@ function calculateShiftStats(shift){
     const amt = Number(ex.Amount || 0);
     const method = String(ex.PaymentMethod || 'نقدي').toLowerCase();
     const isCash = method.includes('نقدي') || method.includes('كاش') || method.includes('cash');
-    if(!isCash && ex.Type !== 'in' && ex.Type !== 'out') return;
+    // Only physical cash movements affect cash drawer totals
+    if(!isCash) return;
 
     const isRet = ex.Category === 'مرتجع مبيعات POS' || String(ex.Reference||'').startsWith('RET-');
     if(isRet){
@@ -1020,7 +1179,10 @@ function closeActiveShift(actualCountedCash, closingNotes = '', printFormat = 't
         'Shift_Close',
         shift.id,
         shiftCloseLines
-      ).catch(e => console.error('Shift_Close JE error:', e));
+      ).catch(e => {
+        console.error('Shift_Close JE error:', e);
+        if(typeof showToast === 'function') showToast('تحذير: تعذر ترحيل قيد إخلاء عهدة الوردية: ' + (e.message || e), 'error');
+      });
     }
 
     // 2. Discrepancy accounting (variance) via centralized FinanceEngine
@@ -1046,7 +1208,10 @@ function closeActiveShift(actualCountedCash, closingNotes = '', printFormat = 't
         'Shift_Variance',
         shift.id,
         varianceLines
-      ).catch(e => console.error('Shift_Variance JE error:', e));
+      ).catch(e => {
+        console.error('Shift_Variance JE error:', e);
+        if(typeof showToast === 'function') showToast('تحذير: تعذر ترحيل قيد فروق الدرج للوردية: ' + (e.message || e), 'error');
+      });
     }
   }
 
@@ -1154,9 +1319,8 @@ function openStartShiftModal(onStarted){
     const floatVal = parseFloat(toEngDigits(document.getElementById('shiftOpeningFloat').value)) || 0;
     const notes = document.getElementById('shiftOpeningNotes').value.trim();
     const cashier = document.getElementById('shiftCashierName').value.trim();
-    if(cashier && state.user) state.user.name = cashier;
 
-    startNewShift(floatVal, notes);
+    startNewShift(floatVal, notes, cashier);
     close();
 
     if(typeof onStarted === 'function') onStarted();
@@ -1764,7 +1928,7 @@ function openDailyClosePrint(date, stats, list){
         <div style="font-size:13.5px;font-weight:900;color:#dc2626;" class="mono">${stats.totalOut.toLocaleString()} ج.م</div>
       </div>
       <div style="background:#0f172a;color:#fff;border-radius:4px;padding:4px 6px;">
-        <div style="font-size:10px;color:#cbd5e1;display:flex;align-items:center;justify-content:center;gap:4px;">${getSvgIcon('cashdrawer', 11)} الصافي الفعلي بالدرج</div>
+        <div style="font-size:10px;color:#cbd5e1;display:flex;align-items:center;justify-content:center;gap:4px;">${getSvgIcon('cashdrawer', 11)} صافي حركة الفترة (كل القنوات)</div>
         <div style="font-size:14px;font-weight:900;color:#38bdf8;" class="mono">${stats.netCash.toLocaleString()} ج.م</div>
       </div>
     </div>

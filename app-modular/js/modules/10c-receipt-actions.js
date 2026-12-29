@@ -63,8 +63,7 @@ window.openStickerPrintDirect = function(receiptId, receiptNum, evt){
   try{
     const r = findReceiptByIdOrNum(receiptId, receiptNum);
     if(!r){ showToast('لم يتم العثور على الإيصال المطلوب', 'error'); return; }
-    const ev = evt || (typeof window !== 'undefined' ? window.event : null);
-    const forceModal = ev ? (ev.shiftKey || ev.altKey) : false;
+    const forceModal = evt ? Boolean(evt.shiftKey || evt.altKey) : false;
     openStickerPrint(r, forceModal);
   }catch(err){
     console.error('Error in openStickerPrintDirect:', err);
@@ -300,11 +299,18 @@ window.openReceiptRefundModal = function(receiptId, receiptNum){
       await saveReceiptRemote(r);
 
       // 2. Journal Entry (Receipt_Void) via centralized FinanceEngine
+      const mLow = String(method || '').toLowerCase();
+      const refundCreditCode = (mLow.includes('آجل') || mLow.includes('اجل') || mLow.includes('حساب'))
+        ? '1103'
+        : ((mLow.includes('بنك') || mLow.includes('تحويل') || mLow.includes('محفظ') || mLow.includes('فودافون') || mLow.includes('انستا') || mLow.includes('إنستا') || mLow.includes('فيزا') || mLow.includes('كارت')) ? '1102' : '1101');
+      const refundCreditName = refundCreditCode === '1103'
+        ? 'العملاء والمدينون'
+        : (refundCreditCode === '1102' ? 'البنك والمحافظ الإلكترونية' : 'الخزينة الرئيسية (النقدية بالدرج)');
       const lines = (typeof FinanceEngine !== 'undefined' && typeof FinanceEngine.createReceiptVoidLines === 'function')
         ? FinanceEngine.createReceiptVoidLines({ amount: amt, method, customerName: cName, receiptNumber: rNum, reason })
         : [
           { AccountCode: '4101', AccountName: 'مردودات خدمات صيانة وتصليح', Debit: amt, Credit: 0, Notes: `استرداد مبالغ صيانة للعميل: ${cName} (إيصال #${rNum}) - سبب: ${reason}` },
-          { AccountCode: '1101', AccountName: 'الخزينة الرئيسية (النقدية بالدرج)', Debit: 0, Credit: amt, Notes: `صرف مردودات صيانة عبر ${method} - إيصال #${rNum}` }
+          { AccountCode: refundCreditCode, AccountName: refundCreditName, Debit: 0, Credit: amt, Notes: `صرف مردودات صيانة عبر ${method} - إيصال #${rNum}` }
         ];
 
       await recordAutoJournalEntry(
@@ -415,7 +421,7 @@ function bindUnifiedSelectionBarActions(bar){
       'multi-receipts-invoice': () => convertMultipleReceiptsToInvoice(state.selectedReceiptIds),
       'deselect-and-render-archive': () => {
         deselectCurrentSelection();
-        if(typeof renderArchive === 'function') renderArchive();
+        if(typeof renderArchive === 'function') renderArchive(document.getElementById('main'));
       },
       'rcpt-sheet': () => openReceiptActionSheet(d.receiptId || '', d.receiptNum || ''),
       'rcpt-status': () => openQuickStatusModalDirect(d.receiptId || '', d.receiptNum || ''),
@@ -448,6 +454,9 @@ function bindUnifiedSelectionBarActions(bar){
 }
 
 window.renderUnifiedSelectionBar = function(){
+  if(typeof window.renderArchiveBatchBar === 'function'){
+    window.renderArchiveBatchBar();
+  }
   const topSlot = document.getElementById('unifiedSelectionTopSlot');
   if(!topSlot){
     const existing = document.getElementById('unifiedSelectionBar');
@@ -466,11 +475,11 @@ window.renderUnifiedSelectionBar = function(){
   bindUnifiedSelectionBarActions(bar);
 
   const isQuoSection = (state.currentSection === 'cameras' && state.camTab === 'quotes') || (state.currentSection === 'quotations');
-  const isSupSection = (state.currentSection === 'inventory' && state.invHubTab === 'suppliers') || (state.tab === 'suppliers');
+  const isSupSection = (state.currentSection === 'inventory' && state.invHubTab === 'suppliers') || (state.currentSection === 'maintenance' && state.tab === 'suppliers');
   const isPurSection = (state.currentSection === 'inventory' && state.invHubTab === 'purchases');
-  const isInv = ((state.currentSection === 'inventory' && state.invHubTab !== 'suppliers' && state.invHubTab !== 'purchases') || (state.tab === 'inventory')) && !isSupSection && !isPurSection;
-  const isInvoiceSection = (state.currentSection === 'invoices') || (state.tab === 'invoices') || (state.financeTab === 'invoices');
-  const isPosSalesLog = (state.currentSection === 'pos' && state.posTab === 'salesLog');
+  const isInv = ((state.currentSection === 'inventory' && state.invHubTab !== 'suppliers' && state.invHubTab !== 'purchases') || (state.currentSection === 'maintenance' && state.tab === 'inventory')) && !isSupSection && !isPurSection;
+  const isInvoiceSection = (state.currentSection === 'invoices') || (state.currentSection === 'maintenance' && state.tab === 'invoices') || (state.currentSection === 'finance' && state.financeTab === 'invoices');
+  const isPosSalesLog = (state.currentSection === 'pos' && (state.posTab === 'salesLog' || state.posTab === 'sales'));
 
   // Context 0.01: Quotation Selected
   if(isQuoSection && state.selectedQuotationId){
@@ -2331,14 +2340,12 @@ function openDeliverDeviceModal(receiptId, receiptNum, initialDevIdx){
               <div class="field" style="margin:0;">
                 <label style="font-size:12px;">المبلغ المحصل عند تسليم هذا الجهاز (ج.م)</label>
                 <input type="text" inputmode="decimal" id="devCollectAmount" value="0" placeholder="0" class="mono" style="font-weight:700;">
+                <div style="font-size:10.5px;color:var(--ink-secondary);margin-top:2px;">الحد الأقصى: <b class="mono">${remaining.toLocaleString()}</b> ج.م</div>
               </div>
               <div class="field" style="margin:0;">
                 <label style="font-size:12px;">طريقة الدفع</label>
                 <select id="devPayMethod">
-                  <option value="نقدي (كاش)">نقدي (كاش)</option>
-                  <option value="فودافون كاش ومحافظ">فودافون كاش ومحافظ</option>
-                  <option value="إنستاباي InstaPay">إنستاباي InstaPay</option>
-                  <option value="فيزا وبطاقات بنكية">فيزا وبطاقات بنكية</option>
+                  ${(typeof getActivePaymentMethods === 'function' ? getActivePaymentMethods().filter(p => p.id !== 'credit' && p.id !== 'employee_credit') : [{name:'نقدي (كاش)'}]).map(pm => `<option value="${escapeHtml(pm.name)}">${escapeHtml(pm.name)}</option>`).join('')}
                 </select>
               </div>
             </div>
@@ -2383,21 +2390,38 @@ function openDeliverDeviceModal(receiptId, receiptNum, initialDevIdx){
     const revertBtn = overlay.querySelector('#revertDevDeliveryBtn');
     if(revertBtn){
       revertBtn.onclick = async () => {
-        if(!confirm(`هل أنت متأكد من التراجع عن تسليم «${devTitle}» وإعادته للورشة؟`)) return;
+        const ok = await openConfirmModal({
+          title: 'تراجع عن تسليم جهاز',
+          message: `هل أنت متأكد من التراجع عن تسليم «${devTitle}» وإعادته للورشة؟`,
+          confirmText: 'نعم، إعادة للورشة',
+          confirmClass: 'btn-danger',
+          icon: 'refresh'
+        });
+        if(!ok) return;
         targetDev.status = 'مكتمل';
         targetDev.deliveredAt = '';
         targetDev.deliveredBy = '';
         targetDev.deliveryNotes = '';
         r.status = computeReceiptOverallStatus(r);
+        if(r.status === 'مكتمل' && !r.completedAt) r.completedAt = new Date().toISOString();
         r.updatedBy = (state.user && state.user.name) || 'نظام';
         r.updatedAt = new Date().toISOString();
         r._localModifiedAt = Date.now();
 
         recordAuditLog('تراجع عن تسليم جهاز', 'صيانة', `تم التراجع عن تسليم «${devTitle}» للإيصال #${rNum}`, r.id);
 
-        syncReceiptStateAndStorage(r);
-        overlay.remove();
-        showToast(`تم التراجع عن تسليم «${devTitle}» بنجاح`, 'info');
+        try {
+          const saveRes = await saveReceiptRemote(r);
+          syncReceiptStateAndStorage(r);
+          overlay.remove();
+          if(saveRes && (saveRes.queued || saveRes.offline)){
+            showToast(`تم التراجع عن تسليم «${devTitle}» محلياً وفي طابور المزامنة`, 'warning');
+          } else {
+            showToast(`تم التراجع عن تسليم «${devTitle}» بنجاح`, 'info');
+          }
+        } catch(err){
+          showToast('تعذر حفظ التراجع عن التسليم: ' + (err.message || err), 'error');
+        }
       };
     }
 
@@ -2405,13 +2429,37 @@ function openDeliverDeviceModal(receiptId, receiptNum, initialDevIdx){
     const confirmBtn = overlay.querySelector('#confirmDevDeliveryBtn');
     if(confirmBtn){
       confirmBtn.onclick = async () => {
+        const currentRemaining = (typeof getReceiptRemaining === 'function') ? getReceiptRemaining(r) : 0;
         const collectAmount = Math.max(0, parseFloat(toEngDigits(overlay.querySelector('#devCollectAmount')?.value || '0')) || 0);
+        if(collectAmount > currentRemaining + 0.005){
+          showToast(`عفواً: المبلغ المحصل (${collectAmount.toLocaleString()} ج.م) أكبر من المتبقي على الإيصال (${currentRemaining.toLocaleString()} ج.م)`, 'error');
+          const cInp = overlay.querySelector('#devCollectAmount');
+          if(cInp){ cInp.value = currentRemaining; cInp.focus(); }
+          return;
+        }
         const payMethod = overlay.querySelector('#devPayMethod')?.value || 'نقدي (كاش)';
         const deliveryNotes = (overlay.querySelector('#devDeliveryNotes')?.value || '').trim();
         const shouldSendWa = overlay.querySelector('#sendWaDevDelivery')?.checked;
 
+        const _canTransition = (typeof window !== 'undefined' && typeof window.canTransitionReceiptStatus === 'function')
+          ? window.canTransitionReceiptStatus
+          : ((typeof FinanceEngine !== 'undefined' && typeof FinanceEngine.canTransitionReceiptStatus === 'function') ? FinanceEngine.canTransitionReceiptStatus : null);
+        if(_canTransition && targetDev.status && !_canTransition(targetDev.status, 'تم التسليم')){
+          showToast(`لا يمكن تسليم الجهاز من الحالة الحالية (${targetDev.status})`, 'warning');
+          return;
+        }
+
         confirmBtn.disabled = true;
         confirmBtn.textContent = 'جاري تسجيل التسليم...';
+
+        const prevDevSnapshot = Object.assign({}, targetDev);
+        const prevReceiptStatus = r.status;
+        const prevDeposit = Number(r.deposit || 0);
+        const prevPaid = r.paid;
+        const prevDeliveryDate = r.deliveryDate;
+        const totalCostDue = (typeof getReceiptTotalDue === 'function') ? getReceiptTotalDue(r) : (Number(r.cost||0)+Number(r.partsCost||0)+Number(r.otherAccountAmount||0));
+        const depositBefore = Math.min(totalCostDue, prevDeposit);
+        const remainingDebt = Math.max(0, totalCostDue - depositBefore);
 
         targetDev.status = 'تم التسليم';
         targetDev.deliveredAt = new Date().toISOString();
@@ -2426,42 +2474,57 @@ function openDeliverDeviceModal(receiptId, receiptNum, initialDevIdx){
 
         // If whole receipt delivered and has deliveryDate
         if(r.status === 'تم التسليم' && !r.deliveryDate){
-          r.deliveryDate = new Date().toISOString().slice(0, 10);
+          r.deliveryDate = (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0, 10);
         }
 
         // If cash collected at delivery
         if(collectAmount > 0){
-          r.deposit = Number(r.deposit || 0) + collectAmount;
-          if(getReceiptRemaining(r) <= 0){
+          r.deposit = prevDeposit + collectAmount;
+          if(getReceiptRemaining(r) <= 0.005){
             r.paid = true;
           }
         }
 
-        recordAuditLog('تسليم جهاز جزئي', 'صيانة', `تم تسليم جهاز «${devTitle}» للإيصال #${rNum} للعميل (${cFullName})` + (collectAmount > 0 ? ` مع تحصيل ${collectAmount.toLocaleString()} ج.م بواسطة [${payMethod}]` : ''), r.id);
-
-        syncReceiptStateAndStorage(r);
-        overlay.remove();
-
-        showToast(`✅ تم تسليم «${devTitle}» بنجاح` + (collectAmount > 0 ? ` وتحصيل ${collectAmount.toLocaleString()} ج.م` : ''), 'success');
-
-        if(shouldSendWa){
-          setTimeout(() => {
-            sendPartialDeliveryWhatsapp(r, targetDev, collectAmount);
-          }, 350);
-        }
-
-        // Persist payment & receipt remotely
-        (async () => {
-          try {
-            if(collectAmount > 0){
-              await savePaymentRemote(r.id, collectAmount, `تحصيل عند تسليم: ${devTitle}`, payMethod);
-              if(typeof refreshPayments === 'function') await refreshPayments();
-            }
-            await saveReceiptRemote(r);
-          } catch(err){
-            console.warn('Background sync error on dev delivery:', err);
+        let anyQueued = false;
+        try {
+          if(r.status === 'تم التسليم' && typeof postReceiptDeliveryRevenue === 'function'){
+            await postReceiptDeliveryRevenue(r, depositBefore, remainingDebt);
           }
-        })();
+          if(collectAmount > 0){
+            const pRes = await savePaymentRemote(r.id, collectAmount, `تحصيل عند تسليم: ${devTitle}`, payMethod);
+            if(pRes && (pRes.queued || pRes.offline)) anyQueued = true;
+            if(typeof refreshPayments === 'function') await refreshPayments();
+          }
+          const rRes = await saveReceiptRemote(r);
+          if(rRes && (rRes.queued || rRes.offline)) anyQueued = true;
+
+          recordAuditLog('تسليم جهاز جزئي', 'صيانة', `تم تسليم جهاز «${devTitle}» للإيصال #${rNum} للعميل (${cFullName})` + (collectAmount > 0 ? ` مع تحصيل ${collectAmount.toLocaleString()} ج.م بواسطة [${payMethod}]` : ''), r.id);
+
+          syncReceiptStateAndStorage(r);
+          overlay.remove();
+
+          if(anyQueued){
+            showToast(`تم تسجيل تسليم «${devTitle}» في طابور المزامنة (بانتظار الاتصال)`, 'warning');
+          } else {
+            showToast(`✅ تم تسليم «${devTitle}» بنجاح` + (collectAmount > 0 ? ` وتحصيل ${collectAmount.toLocaleString()} ج.م` : ''), 'success');
+          }
+
+          if(shouldSendWa){
+            setTimeout(() => {
+              sendPartialDeliveryWhatsapp(r, targetDev, collectAmount);
+            }, 350);
+          }
+        } catch(err){
+          console.error('Delivery persistence error:', err);
+          Object.assign(targetDev, prevDevSnapshot);
+          r.status = prevReceiptStatus;
+          r.deposit = prevDeposit;
+          r.paid = prevPaid;
+          r.deliveryDate = prevDeliveryDate;
+          confirmBtn.disabled = false;
+          confirmBtn.textContent = '✅ تأكيد تسليم هذا الجهاز للعميل';
+          showToast('تعذر حفظ التسليم: ' + (err.message || err), 'error');
+        }
       };
     }
   }

@@ -5,7 +5,9 @@ function exportReceiptsToExcel(receipts){
   const rows = receipts.map(rawR=>{
     const r = (typeof normalizeReceipt === 'function') ? (normalizeReceipt(rawR) || rawR) : rawR;
     const otherAmt = Number(r.otherAccountAmount||0);
-    const rem = Number(r.cost||0)+Number(r.partsCost||0)+otherAmt-Number(r.deposit||0)+Number(r.refunded||0);
+    const rem = (typeof getReceiptRemaining === 'function')
+      ? getReceiptRemaining(r)
+      : Math.max(0, (Number(r.cost||0)+Number(r.partsCost||0)+otherAmt) - Math.max(0, Number(r.deposit||0)-Number(r.refunded||0)));
     const faultsStr = (Array.isArray(r.faults) ? r.faults.join(' - ') : String(r.faults || '')) || '-';
     const cTitle = extractCustomerTitle(r);
     const cName = (r.customer && r.customer.name) || extractCustomerName(r) || 'عميل';
@@ -16,12 +18,12 @@ function exportReceiptsToExcel(receipts){
     const pass = (r.device && r.device.password) || r.password || '';
     const rTime = (typeof formatReceiptTime === 'function' ? formatReceiptTime(r) : (r.time || ''));
     return [
-      r.receiptNumber, cleanDate(r.date), `"${rTime}"`, `"${cTitle}"`, `"${cName}"`, `"${cPhone}"`,
-      dCat, dBrand, `"${dModel}"`, `"${pass}"`, `"${faultsStr}"`,
-      `"${r.technician||''}"`, r.cost||0, otherAmt, r.deposit||0, r.partsCost||0, rem, `"${r.status}"`, r.deliveryDate||''
+      r.receiptNumber, cleanDate(r.date), rTime, cTitle, cName, cPhone,
+      dCat, dBrand, dModel, pass, faultsStr,
+      r.technician||'', Number(r.cost||0), otherAmt, Number(r.deposit||0), Number(r.partsCost||0), rem, r.status||'', r.deliveryDate||''
     ];
   });
-  downloadCSV(`Receipts_Export_${new Date().toISOString().slice(0,10)}.csv`, headers, rows);
+  downloadCSV(`Receipts_Export_${(typeof localDateStr === 'function' ? localDateStr() : new Date().toISOString().slice(0,10))}.csv`, headers, rows);
 }
 
 function exportInventoryToExcel(items){
@@ -33,12 +35,12 @@ function exportInventoryToExcel(items){
     const profit = sell - buy;
     const margin = sell > 0 ? Math.round((profit/sell)*100)+'%' : '0%';
     return [
-      `"${it.Name}"`, it.Category||'صيانة', `"${it.SubCategory||''}"`, `"${it.SKU||''}"`, `"${it.Barcode||''}"`,
-      `"${it.ShelfLocation||''}"`, it.Quantity||0, it.Unit||'قطعة', it.MinStock||2,
-      buy, sell, it.WholesalePrice||0, profit, `"${margin}"`, it.WarrantyMonths||0, `"${it.CompatibleModels||''}"`
+      it.Name||'', it.Category||'صيانة', it.SubCategory||'', it.SKU||'', it.Barcode||'',
+      it.ShelfLocation||'', Number(it.Quantity||0), it.Unit||'قطعة', Number(it.MinStock||2),
+      buy, sell, Number(it.WholesalePrice||0), profit, margin, Number(it.WarrantyMonths||0), it.CompatibleModels||''
     ];
   });
-  downloadCSV(`Inventory_Export_${new Date().toISOString().slice(0,10)}.csv`, headers, rows);
+  downloadCSV(`Inventory_Export_${(typeof localDateStr === 'function' ? localDateStr() : new Date().toISOString().slice(0,10))}.csv`, headers, rows);
 }
 
 function exportInvoicesToExcel(invoices){
@@ -46,12 +48,12 @@ function exportInvoicesToExcel(invoices){
   const headers = ['رقم الفاتورة','التاريخ','تاريخ الاستحقاق','اسم العميل','الهاتف','الرقم الضريبي','المرجع','الإجمالي قبل الضريبة','الضريبة','الخصم','الإجمالي النهائي','المدفوع','المتبقي','الحالة','طريقة الدفع','محرر الفاتورة'];
   const rows = invoices.map(inv=>[
     inv.InvoiceNumber||inv.ID, cleanDate(inv.Date), cleanDate(inv.DueDate),
-    `"${inv.CustomerName||''}"`, `"${inv.CustomerPhone||''}"`, `"${inv.CustomerTaxNumber||''}"`,
-    `"${inv.ReferenceType ? (inv.ReferenceType + ': ' + inv.ReferenceID) : 'حر'}"`,
-    inv.Subtotal||0, inv.TaxAmount||0, inv.Discount||0, inv.Total||0,
-    inv.AmountPaid||0, inv.Remaining||0, `"${inv.Status||''}"`, `"${inv.PaymentMethod||''}"`, `"${inv.By||''}"`
+    inv.CustomerName||'', inv.CustomerPhone||'', inv.CustomerTaxNumber||'',
+    inv.ReferenceType ? (inv.ReferenceType + ': ' + inv.ReferenceID) : 'حر',
+    Number(inv.Subtotal||0), Number(inv.TaxAmount||0), Number(inv.Discount||0), Number(inv.Total||0),
+    Number(inv.AmountPaid||0), Number(inv.Remaining||0), inv.Status||'', inv.PaymentMethod||'', inv.By||''
   ]);
-  downloadCSV(`Invoices_Export_${new Date().toISOString().slice(0,10)}.csv`, headers, rows);
+  downloadCSV(`Invoices_Export_${(typeof localDateStr === 'function' ? localDateStr() : new Date().toISOString().slice(0,10))}.csv`, headers, rows);
 }
 
 /* ============================================================
@@ -74,19 +76,21 @@ async function convertReceiptToInvoice(receiptId){
     });
     if(openExisting){
       openInvoiceModal(existing);
-      return;
     }
+    return;
   }
 
   // Calculate items and finances from receipt
-  const totalCost = Number(r.cost||0);
-  const partsCost = Number(r.partsCost||0);
-  const laborCost = Math.max(0, totalCost - partsCost);
+  // r.cost is labor ONLY; r.partsCost is additive (totalDue = r.cost + r.partsCost + r.otherAccountAmount)
+  const laborCost = Math.max(0, Number(r.cost||0));
+  const partsCost = Math.max(0, Number(r.partsCost||0));
 
   const payments = getReceiptPayments(r);
   const totalPayments = payments.reduce((s,p)=>s+Number(p.Amount||0),0);
   const totalDeposit = Number(r.deposit||0);
-  const totalPaid = totalPayments > 0 ? totalPayments : totalDeposit;
+  const refundedAmt = Math.max(0, Number(r.refunded||0));
+  const grossPaid = totalPayments > 0 ? totalPayments : totalDeposit;
+  const totalPaid = Math.max(0, (typeof round2 === 'function' ? round2(grossPaid - refundedAmt) : (grossPaid - refundedAmt)));
 
   const brandName = (r.device && r.device.brand==='أخرى') ? r.device.brandOther : ((r.device && r.device.brand) || '');
   const devCat = (r.device && r.device.category) || 'جهاز';
@@ -109,8 +113,8 @@ async function convertReceiptToInvoice(receiptId){
     items.push({
       Name: `أجور وخدمات صيانة ${devCat} ${brandName} ${devModel} (عطل: ${faultsDesc})`.trim(),
       Qty: 1,
-      Price: laborCost > 0 ? laborCost : totalCost,
-      Total: laborCost > 0 ? laborCost : totalCost
+      Price: laborCost,
+      Total: laborCost
     });
   }
 
@@ -207,14 +211,16 @@ window.convertMultipleReceiptsToInvoice = async function(receiptIds){
     const rNum = r.receiptNumber || r.id;
     receiptNumbers.push(rNum);
 
-    const totalCost = Number(r.cost || 0);
-    const partsCost = Number(r.partsCost || 0);
-    const laborCost = Math.max(0, totalCost - partsCost);
+    // r.cost is labor ONLY; r.partsCost is additive
+    const laborCost = Math.max(0, Number(r.cost || 0));
+    const partsCost = Math.max(0, Number(r.partsCost || 0));
 
     const payments = (typeof getReceiptPayments === 'function') ? getReceiptPayments(r) : [];
     const pAmt = payments.reduce((s, p) => s + Number(p.Amount || 0), 0);
     const depositAmt = Number(r.deposit || 0);
-    const paidForThis = pAmt > 0 ? pAmt : depositAmt;
+    const refundedAmt = Math.max(0, Number(r.refunded || 0));
+    const grossPaid = pAmt > 0 ? pAmt : depositAmt;
+    const paidForThis = Math.max(0, (typeof round2 === 'function' ? round2(grossPaid - refundedAmt) : (grossPaid - refundedAmt)));
     totalPaymentsAll += paidForThis;
 
     const devs = (Array.isArray(r.devices) && r.devices.length) ? r.devices : [ r.device ];
@@ -240,8 +246,8 @@ window.convertMultipleReceiptsToInvoice = async function(receiptIds){
       items.push({
         Name: `أجور وخدمات صيانة: ${devDescs} (إيصال #${rNum} - عطل: ${faultsDesc})`,
         Qty: 1,
-        Price: laborCost > 0 ? laborCost : totalCost,
-        Total: laborCost > 0 ? laborCost : totalCost
+        Price: laborCost,
+        Total: laborCost
       });
     }
 
@@ -921,7 +927,7 @@ function openInvoicePrint(inv, docType='invoice'){
     <!-- Invoice/Quote Header -->
     <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:2px solid #0f172a;padding-bottom:12px;margin-bottom:14px;">
       <div>
-        ${state.settings.logoUrl ? `<img src="${escapeHtml(state.settings.logoUrl)}" style="max-height:38px;max-width:140px;object-fit:contain;margin-bottom:4px;">` : ''}
+        ${state.settings.logoUrl ? (()=>{ const _safeLogo = (typeof safeImageUrl === 'function') ? safeImageUrl(state.settings.logoUrl) : ''; return _safeLogo ? `<img src="${_safeLogo}" style="max-height:38px;max-width:140px;object-fit:contain;margin-bottom:4px;">` : ''; })() : ''}
         <h2 style="margin:0;font-size:20px;font-weight:900;color:#0f172a;">${escapeHtml(state.settings.shopName || 'صيانة ميكروتك')}</h2>
         <div style="font-size:11px;color:#475569;margin-top:2px;">${docTitle}</div>
       </div>
@@ -1031,5 +1037,23 @@ function openInvoicePrint(inv, docType='invoice'){
   </div>`;
 
   document.body.appendChild(mount);
-  setTimeout(()=>{ window.print(); mount.remove(); }, 250);
+  let _invPrintCleaned = false;
+  const cleanupInvPrint = () => {
+    if(_invPrintCleaned) return;
+    _invPrintCleaned = true;
+    if(mount && mount.parentNode) mount.remove();
+    window.removeEventListener('afterprint', cleanupInvPrint);
+  };
+  window.addEventListener('afterprint', cleanupInvPrint);
+  setTimeout(() => {
+    try {
+      window.print();
+    } catch(err){
+      console.error('openInvoicePrint error:', err);
+      if(typeof showToast === 'function') showToast('تعذر فتح نافذة الطباعة: ' + (err.message || err), 'error');
+      cleanupInvPrint();
+      return;
+    }
+    setTimeout(cleanupInvPrint, 15000);
+  }, 250);
 }

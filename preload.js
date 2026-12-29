@@ -10,7 +10,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   platform: process.platform,
   getVersion: () => ipcRenderer.invoke('get-app-version'),
   getPrinters: () => ipcRenderer.invoke('get-printers'),
-  printSilent: (options) => ipcRenderer.invoke('print-silent', options),
-  print: (options) => ipcRenderer.invoke('print-dialog', options),
-  openExternal: (url) => ipcRenderer.invoke('open-external', url)
+  printSilent: (options) => ipcRenderer.invoke('print-silent', (options && typeof options === 'object') ? options : {}),
+  print: (options) => ipcRenderer.invoke('print-dialog', (options && typeof options === 'object') ? options : {}),
+  openExternal: (url) => (typeof url === 'string' && url.trim() ? ipcRenderer.invoke('open-external', url) : Promise.resolve(false))
 });

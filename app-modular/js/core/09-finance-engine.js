@@ -42,20 +42,46 @@
   }
 
   /**
-   * Parse any numeric value or currency string into a safe float.
-   * Cleans currency signs, commas, and whitespace.
+   * Parse any numeric value or currency string into a safe finite float.
+   * Cleans currency signs, commas, and whitespace. Rejects malformed/non-finite inputs to 0.
    */
   function parseMoney(val) {
-    if (val == null) return 0;
+    if (val == null || val === '') return 0;
     if (typeof val === 'number') {
-      return isNaN(val) ? 0 : val;
+      return Number.isFinite(val) ? val : 0;
     }
-    const cleanStr = toEngDigits(String(val))
+    if (typeof val === 'boolean') return 0;
+    const raw = toEngDigits(String(val))
+      .replace(/(?:ج\.?م\.?|EGP|L\.?E\.?|USD|EUR|SAR|AED|ريال|د\.?إ\.?|£|\$|€)/gi, '')
       .replace(/,/g, '')
-      .replace(/[^0-9.-]/g, '')
+      .replace(/\s+/g, '')
+      .replace(/[^\d.\-+]/g, '')
       .trim();
-    const num = parseFloat(cleanStr);
-    return isNaN(num) ? 0 : num;
+    if (!raw) return 0;
+    // Reject strings with embedded/multiple signs (e.g. "10-20") or multiple dots
+    if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(raw)) return 0;
+    const num = parseFloat(raw);
+    return Number.isFinite(num) ? num : 0;
+  }
+
+  /**
+   * Safe JSON array parser — never throws on corrupt sheet cells.
+   * Returns fallback array (default []) and optionally logs a warning.
+   */
+  function tryParseJsonArray(raw, fallback = [], contextLabel = '') {
+    if (Array.isArray(raw)) return raw;
+    if (raw == null || raw === '') return Array.isArray(fallback) ? fallback : [];
+    if (typeof raw !== 'string') return Array.isArray(fallback) ? fallback : [];
+    const trimmed = raw.trim();
+    if (!trimmed) return Array.isArray(fallback) ? fallback : [];
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) return parsed;
+      if (contextLabel) console.warn(`[tryParseJsonArray] Expected array for ${contextLabel}, got ${typeof parsed}`);
+    } catch (e) {
+      if (contextLabel) console.warn(`[tryParseJsonArray] Invalid JSON for ${contextLabel}:`, e.message);
+    }
+    return Array.isArray(fallback) ? fallback : [];
   }
 
   /**
@@ -63,9 +89,52 @@
    */
   function round2(num) {
     const n = parseMoney(num);
+    if (!Number.isFinite(n)) return 0;
     const sign = n < 0 ? -1 : 1;
     const r = (sign * Math.round((Math.abs(n) + Number.EPSILON) * 100)) / 100;
     return r === 0 ? 0 : r;
+  }
+
+  /* Shared ERP Enums & State-Machine Helpers (Odoo 20 Standards) */
+  const RECEIPT_EXCLUDED_INVOICE_REFS = ['RECEIPT', 'MULTIPLERECEIPTS', 'POS', 'POS_SALE'];
+  const UNIFIED_SERIAL_STATUSES = ['In Stock', 'Sold', 'Installed', 'Returned'];
+
+  const ALLOWED_RECEIPT_TRANSITIONS = {
+    'قيد الفحص': ['قيد الفحص', 'بانتظار موافقة العميل', 'بانتظار قطعة غيار', 'الصيانة', 'مكتمل', 'تعذرت الصيانة', 'رفض العميل', 'ملغي'],
+    'بانتظار موافقة العميل': ['بانتظار موافقة العميل', 'قيد الفحص', 'بانتظار قطعة غيار', 'الصيانة', 'رفض العميل', 'ملغي'],
+    'بانتظار قطعة غيار': ['بانتظار قطعة غيار', 'قيد الفحص', 'بانتظار موافقة العميل', 'الصيانة', 'تعذرت الصيانة', 'رفض العميل', 'ملغي'],
+    'الصيانة': ['الصيانة', 'بانتظار موافقة العميل', 'بانتظار قطعة غيار', 'مكتمل', 'تسليم جزئي', 'تم التسليم', 'تعذرت الصيانة', 'رفض العميل', 'ملغي'],
+    'مكتمل': ['مكتمل', 'الصيانة', 'تسليم جزئي', 'تم التسليم', 'رفض العميل', 'ملغي'],
+    'تسليم جزئي': ['تسليم جزئي', 'الصيانة', 'مكتمل', 'تم التسليم'],
+    'تم التسليم': ['تم التسليم'],
+    'تعذرت الصيانة': ['تعذرت الصيانة', 'قيد الفحص', 'تم التسليم', 'ملغي'],
+    'رفض العميل': ['رفض العميل', 'قيد الفحص', 'تم التسليم', 'ملغي'],
+    'ملغي': ['ملغي']
+  };
+
+  function canTransitionReceiptStatus(fromStatus, toStatus) {
+    const from = String(fromStatus || 'قيد الفحص').trim();
+    const to = String(toStatus || '').trim();
+    if (!to) return false;
+    if (from === to) return true;
+    const allowed = ALLOWED_RECEIPT_TRANSITIONS[from];
+    if (!allowed) return false;
+    return allowed.includes(to);
+  }
+
+  function normalizeRefType(refType) {
+    return String(refType || '').trim().toUpperCase().replace(/[\s\-]/g, '_');
+  }
+
+  function isDateInLockedPeriod(dateStr, settingsObj) {
+    if (!dateStr) return false;
+    const cfg = settingsObj || (typeof state !== 'undefined' && state && state.settings ? state.settings : null);
+    const lockDate = cfg && (cfg.fiscalLockDate || cfg.FiscalLockDate || '');
+    const cleanLock = String(lockDate || '').trim().slice(0, 10);
+    if (!cleanLock || !/^\d{4}-\d{2}-\d{2}$/.test(cleanLock)) return false;
+    const cleanDate = String(dateStr).trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) return false;
+    return cleanDate <= cleanLock;
   }
 
   /**
@@ -683,12 +752,27 @@
       }
     });
 
-    // Credits: repayments or payroll deductions for purchases
+    // Credits: repayments, payroll deductions, or POS credit returns for employee purchases
     let totalPurchaseRepayments = 0;
     (appState.employeeAdvanceRepayments || []).forEach(r => {
       const rName = String(r.EmployeeName || '').trim().toLowerCase();
       if (rName === cleanName && (r.Type === 'purchase_repayment' || r.Type === 'purchase_repayment_cash' || r.Type === 'payroll_purchase_deduction')) {
         totalPurchaseRepayments += round2(r.Amount || 0);
+      }
+    });
+
+    // Subtract POS returns refunded to employee credit / account balance
+    (appState.returns || []).forEach(ret => {
+      const rCust = String(ret.CustomerName || '').trim().toLowerCase();
+      if (rCust !== cleanName) return;
+      const rMethod = String(ret.RefundMethod || '').toLowerCase();
+      const linkedSale = (appState.sales || []).find(s => String(s.ID) === String(ret.SaleID));
+      const saleIsEmpCredit = linkedSale && (
+        String(linkedSale.PaymentMethod || '').toLowerCase().includes('موظف') ||
+        String(linkedSale.PaymentMethod || '').toLowerCase() === 'employee_credit'
+      );
+      if (rMethod.includes('موظف') || rMethod === 'employee_credit' || (saleIsEmpCredit && (rMethod.includes('آجل') || rMethod.includes('اجل') || rMethod.includes('حساب')))) {
+        totalPurchaseRepayments += round2(ret.RefundAmount || 0);
       }
     });
 
@@ -1098,9 +1182,16 @@
   return {
     toEngDigits,
     parseMoney,
+    tryParseJsonArray,
     round2,
     formatMoney,
     sumMoney,
+    RECEIPT_EXCLUDED_INVOICE_REFS,
+    UNIFIED_SERIAL_STATUSES,
+    ALLOWED_RECEIPT_TRANSITIONS,
+    canTransitionReceiptStatus,
+    normalizeRefType,
+    isDateInLockedPeriod,
     DEFAULT_VAT_RATE,
     calculateExclusiveVAT,
     extractInclusiveVAT,

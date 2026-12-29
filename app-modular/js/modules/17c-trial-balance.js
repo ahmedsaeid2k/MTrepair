@@ -1,4 +1,28 @@
 /* ---------------- Trial Balance (ميزان المراجعة) ---------------- */
+function _tbSafeParseLines(je){
+  if(!je) return [];
+  if(Array.isArray(je.Lines)) return je.Lines;
+  if(typeof tryParseJsonArray === 'function') return tryParseJsonArray(je.LinesJSON);
+  try {
+    const parsed = JSON.parse(je.LinesJSON || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch(e){
+    console.warn('[TrialBalance] Corrupt LinesJSON on entry:', je.ID || je.EntryNumber, e);
+    return [];
+  }
+}
+
+function _tbLocalToday(){
+  return (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0,10);
+}
+
+function _tbCsvCell(v){
+  if(typeof csvSafe === 'function') return csvSafe(v);
+  const s = String(v == null ? '' : v);
+  const safe = /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
 function renderTrialBalance(main){
   let grandInitDebit = 0;
   let grandInitCredit = 0;
@@ -32,14 +56,14 @@ function renderTrialBalance(main){
   const moveDiff = round2(Math.abs(grandMoveDebit - grandMoveCredit));
   const closingDiff = round2(Math.abs(grandClosingDebit - grandClosingCredit));
 
-  // F8: Balance is measured strictly on ending balances and movements using === 0 after round2
-  const isBalanced = closingDiff === 0 && moveDiff === 0;
+  // F8: Balance tolerance unified with Income Statement (< 0.01)
+  const isBalanced = closingDiff < 0.01 && moveDiff < 0.01;
 
   // F1: Ledger verification calculation across all journal entries
   let totalJournalDebits = 0;
   let totalJournalCredits = 0;
   (state.journalEntries || []).forEach(je => {
-    const lines = Array.isArray(je.Lines) ? je.Lines : (typeof je.LinesJSON === 'string' ? JSON.parse(je.LinesJSON || '[]') : []);
+    const lines = _tbSafeParseLines(je);
     lines.forEach(l => {
       totalJournalDebits += Number(l.Debit || 0);
       totalJournalCredits += Number(l.Credit || 0);
@@ -48,7 +72,7 @@ function renderTrialBalance(main){
   totalJournalDebits = round2(totalJournalDebits);
   totalJournalCredits = round2(totalJournalCredits);
   const journalDiff = round2(Math.abs(totalJournalDebits - totalJournalCredits));
-  const isJournalBalanced = journalDiff === 0;
+  const isJournalBalanced = journalDiff < 0.01;
 
   main.innerHTML = `
     <div class="top-header">
@@ -185,9 +209,9 @@ function renderTrialBalance(main){
   document.getElementById('exportTrialExcelBtn').onclick = ()=>{
     const headers = ['كود الحساب','اسم الحساب','النوع','الطبيعة','رصيد أول المدة','إجمالي المدين','إجمالي الدائن','مدين ختامي','دائن ختامي','صافي الرصيد'];
     const dataRows = rows.map(r=>[
-      r.acc.Code, `"${r.acc.Name}"`, r.acc.Type, r.stats.nature, r.stats.openingBalance, r.stats.totalDebit, r.stats.totalCredit, r.stats.closingDebit, r.stats.closingCredit, r.stats.netBalance
+      _tbCsvCell(r.acc.Code), _tbCsvCell(r.acc.Name), _tbCsvCell(r.acc.Type), _tbCsvCell(r.stats.nature), r.stats.openingBalance, r.stats.totalDebit, r.stats.totalCredit, r.stats.closingDebit, r.stats.closingCredit, r.stats.netBalance
     ]);
-    downloadCSV(`Trial_Balance_${new Date().toISOString().slice(0,10)}.csv`, headers, dataRows);
+    downloadCSV(`Trial_Balance_${_tbLocalToday()}.csv`, headers, dataRows);
   };
 }
 
@@ -209,11 +233,21 @@ function openOpeningBalancesModal(){
     return isLeaf && (root === '1' || root === '2' || root === '3');
   }).sort((a,b) => String(a.Code).localeCompare(String(b.Code), undefined, {numeric:true}));
 
-  // Find existing Opening_Balance journal entry if any
-  const existingOpeningEntry = (state.journalEntries || []).find(je => je.ReferenceType === 'Opening_Balance');
-  const existingLines = existingOpeningEntry
-    ? (Array.isArray(existingOpeningEntry.Lines) ? existingOpeningEntry.Lines : (typeof existingOpeningEntry.LinesJSON === 'string' ? JSON.parse(existingOpeningEntry.LinesJSON || '[]') : []))
-    : [];
+  // Aggregate ALL Opening_Balance journal entries (handles historical duplicates cleanly)
+  const openingEntries = (state.journalEntries || []).filter(je => je.ReferenceType === 'Opening_Balance');
+  const existingOpeningEntry = openingEntries[0] || null;
+  const existingLinesMap = new Map();
+  openingEntries.forEach(je => {
+    _tbSafeParseLines(je).forEach(l => {
+      const code = String(l.AccountCode || '').trim();
+      if(!code) return;
+      const prev = existingLinesMap.get(code) || { AccountCode: code, Debit: 0, Credit: 0 };
+      prev.Debit = round2(prev.Debit + Number(l.Debit || 0));
+      prev.Credit = round2(prev.Credit + Number(l.Credit || 0));
+      existingLinesMap.set(code, prev);
+    });
+  });
+  const existingLines = Array.from(existingLinesMap.values());
 
   const defaultDate = existingOpeningEntry ? (existingOpeningEntry.Date || `${new Date().getFullYear()}-01-01`) : `${new Date().getFullYear()}-01-01`;
 
@@ -361,21 +395,31 @@ function openOpeningBalancesModal(){
   overlay.querySelector('#autoBalanceOpBtn').onclick = () => {
     const { dr, cr } = recalc();
     const diff = round2(dr - cr);
+    if(Math.abs(diff) < 0.01){
+      showToast('الأرصدة الافتتاحية متزنة بالفعل', 'info');
+      return;
+    }
     const targetInp = Array.from(inputs).find(i => i.dataset.code === '3104') || Array.from(inputs).find(i => i.dataset.code === '3101');
     if(!targetInp){
       showToast('لم يتم العثور على حساب تسوية 3104 أو 3101', 'error');
       return;
     }
     const currentVal = parseFloat(targetInp.value) || 0;
-    const newVal = Math.max(0, round2(currentVal + diff));
-    targetInp.value = newVal || '';
+    const rawNewVal = round2(currentVal + diff);
+    if(rawNewVal < 0){
+      targetInp.value = '';
+      recalc();
+      showToast(`لا يمكن تسوية الفرق السالب (${diff.toLocaleString()} ج.م) في حساب دائن (${targetInp.dataset.name}) لأن الرصيد الحالي لا يكفي. أضف المتبقي (${Math.abs(rawNewVal).toLocaleString()} ج.م) في حساب أصول/مدين.`, 'warning');
+      return;
+    }
+    targetInp.value = rawNewVal || '';
     recalc();
     showToast(`تمت موازنة الفرق (${diff.toLocaleString()} ج.م) في حساب ${targetInp.dataset.name}`, 'success');
   };
 
   overlay.querySelector('#saveOpBalBtn').onclick = async () => {
     const { dr, cr, diff } = recalc();
-    if(diff !== 0){
+    if(diff >= 0.01){
       showToast(`لا يمكن ترحيل القيد الافتتاحي وهو غير متزن! الفرق = ${diff.toLocaleString()} ج.م. اضغط على زر موازنة الفرق لتسويته.`, 'error');
       return;
     }
@@ -384,7 +428,11 @@ function openOpeningBalancesModal(){
       return;
     }
 
-    const opDate = overlay.querySelector('#opBalDate').value || new Date().toISOString().slice(0, 10);
+    const opDate = overlay.querySelector('#opBalDate').value || _tbLocalToday();
+    if(typeof isDateInLockedPeriod === 'function' && isDateInLockedPeriod(opDate)){
+      showToast(`الفترة المالية مقفلة حتى ${state.settings.fiscalLockDate} — لا يمكن الترحيل بتاريخ ${opDate}`, 'error');
+      return;
+    }
     const lines = [];
     inputs.forEach(inp => {
       const val = parseFloat(inp.value) || 0;
@@ -402,29 +450,44 @@ function openOpeningBalancesModal(){
 
     const desc = `القيد الافتتاحي للأرصدة الافتتاحية للمنشأة بتاريخ ${opDate}`;
     const refId = `OPENING_${opDate.replace(/-/g, '')}`;
+    const prevSnapshot = existingOpeningEntry ? JSON.parse(JSON.stringify(existingOpeningEntry)) : null;
 
     try{
+      let res = null;
       if(existingOpeningEntry){
-        existingOpeningEntry.Date = opDate;
-        existingOpeningEntry.Description = desc;
-        existingOpeningEntry.Lines = lines;
-        existingOpeningEntry.LinesJSON = JSON.stringify(lines);
-        existingOpeningEntry.TotalDebit = dr;
-        existingOpeningEntry.TotalCredit = cr;
-        existingOpeningEntry.By = state.user ? state.user.name : 'مدير';
-        await saveJournalEntryRemote(existingOpeningEntry);
+        if(openingEntries.length > 1){
+          showToast(`تنبيه: يوجد ${openingEntries.length} قيود افتتاحية سابقة؛ سيتم تحديث الأول (${existingOpeningEntry.EntryNumber || existingOpeningEntry.ID})`, 'warning');
+        }
+        const updatedEntry = {
+          ...existingOpeningEntry,
+          Date: opDate,
+          Description: desc,
+          Lines: lines,
+          LinesJSON: JSON.stringify(lines),
+          TotalDebit: dr,
+          TotalCredit: cr,
+          By: state.user ? state.user.name : 'مدير'
+        };
+        res = await saveJournalEntryRemote(updatedEntry);
+        Object.assign(existingOpeningEntry, updatedEntry);
       } else {
-        await recordAutoJournalEntry(desc, 'Opening_Balance', refId, lines);
+        res = await recordAutoJournalEntry(desc, 'Opening_Balance', refId, lines);
       }
 
-      // F8: Zero out direct acc.Balance so the journal entry is the single source of truth
+      // F8: Zero out direct acc.Balance only after successful save
+      const prevBalances = (state.accounts || []).map(a => ({ code: a.Code, bal: a.Balance }));
       (state.accounts || []).forEach(a => { a.Balance = 0; });
       setCache('accounts', state.accounts);
       invalidateAccountStatsCache();
 
-      recordAuditLog('الأرصدة الافتتاحية', 'الحسابات', `تم اعتماد وترحيل القيد الافتتاحي المتوازن بإجمالي ${dr.toLocaleString()} ج.م`, refId);
+      recordAuditLog('الأرصدة الافتتاحية', 'الحسابات', `تم اعتماد وترحيل القيد الافتتاحي المتوازن بإجمالي ${dr.toLocaleString()} ج.م`, refId, (res && (res.queued || res.offline)) ? 'في انتظار المزامنة' : 'معتمد');
+      void prevBalances;
 
-      showToast('تم اعتماد وترحيل القيد الافتتاحي المتوازن بنجاح', 'success');
+      if(res && (res.queued || res.offline)){
+        showToast('حُفظ القيد الافتتاحي في طابور المزامنة وسيُرحّل عند عودة الاتصال', 'warning');
+      } else {
+        showToast('تم اعتماد وترحيل القيد الافتتاحي المتوازن بنجاح', 'success');
+      }
       overlay.remove();
 
       const main = document.getElementById('main');
@@ -433,6 +496,9 @@ function openOpeningBalancesModal(){
         else if(state.financeTab === 'accounts') renderChartOfAccounts(main);
       }
     }catch(err){
+      if(existingOpeningEntry && prevSnapshot){
+        Object.assign(existingOpeningEntry, prevSnapshot);
+      }
       showToast('حدث خطأ أثناء حفظ القيد الافتتاحي: ' + (err.message || err), 'error');
     }
   };
@@ -444,14 +510,14 @@ function openOpeningBalancesModal(){
 
 function getPeriodDates(mode, customFrom, customTo){
   const now = new Date();
-  const todayStr = now.toISOString().slice(0, 10);
+  const todayStr = _tbLocalToday();
   if(mode === 'today'){
     return { from: todayStr, to: todayStr, label: `اليوم (${todayStr})` };
   }
   if(mode === 'week'){
     const w = new Date();
     w.setDate(w.getDate() - 7);
-    const fromStr = w.toISOString().slice(0, 10);
+    const fromStr = (typeof localDateStr === 'function') ? localDateStr(w) : w.toISOString().slice(0, 10);
     return { from: fromStr, to: todayStr, label: `آخر 7 أيام (من ${fromStr} إلى ${todayStr})` };
   }
   if(mode === 'month'){
@@ -513,6 +579,8 @@ function getIncomeStatementData(startDate, endDate){
     'دعاية وإعلانات': 0,
     'أدوات وصيانة مقر': 0,
     'شحن وتوصيل': 0,
+    'مصروفات تشغيلية أخرى وفروق الدرج': 0,
+    'عجز وفروق الجرد المخزني': 0,
     'مصروفات أخرى': 0
   };
   let totalOperatingExpenses = 0;
@@ -524,14 +592,16 @@ function getIncomeStatementData(startDate, endDate){
     '5204': 'بوفيه ونثريات',
     '5205': 'دعاية وإعلانات',
     '5206': 'أدوات وصيانة مقر',
-    '5207': 'شحن وتوصيل'
+    '5207': 'شحن وتوصيل',
+    '5208': 'مصروفات تشغيلية أخرى وفروق الدرج',
+    '5209': 'عجز وفروق الجرد المخزني'
   };
 
   (state.journalEntries || []).forEach(je => {
     const dt = cleanDate(je.Date) || (typeof je.Date === 'string' ? je.Date.slice(0, 10) : '');
     if(dt >= sDate && dt <= eDate){
       journalEntriesCount++;
-      const lines = Array.isArray(je.Lines) ? je.Lines : (typeof je.LinesJSON === 'string' ? JSON.parse(je.LinesJSON || '[]') : []);
+      const lines = _tbSafeParseLines(je);
       lines.forEach(l => {
         const code = String(l.AccountCode || '').trim();
         const dr = Number(l.Debit || 0);
@@ -603,8 +673,8 @@ function getIncomeStatementData(startDate, endDate){
   let posReturnsCount = 0;
   let statPosSalesRev = 0;
   (state.sales || []).forEach(s => {
-    const dt = cleanDate(s.Date) || s.Date;
-    if(dt >= sDate && dt <= eDate){
+    const dt = cleanDate(s.Date) || (typeof s.Date === 'string' ? s.Date.slice(0,10) : '');
+    if(dt && dt >= sDate && dt <= eDate){
       posSalesCount++;
       statPosSalesRev += Number(s.Total || 0);
       if(s.IsReturned) posReturnsCount++;
@@ -616,8 +686,8 @@ function getIncomeStatementData(startDate, endDate){
   let statMaintLabor = 0;
   let statMaintParts = 0;
   (state.receipts || []).forEach(r => {
-    const dt = cleanDate(r.date) || r.date;
-    if(dt >= sDate && dt <= eDate){
+    const dt = cleanDate(r.date) || (typeof r.date === 'string' ? r.date.slice(0,10) : '');
+    if(dt && dt >= sDate && dt <= eDate){
       maintCount++;
       if(r.status === 'تم التسليم' || r.status === 'delivered') maintDeliveredCount++;
       const isCancelled = r.status === 'تعذرت الصيانة' || r.status === 'رفض العميل' || r.status === 'ملغي';
@@ -630,8 +700,8 @@ function getIncomeStatementData(startDate, endDate){
 
   let invoicesCount = 0;
   (state.invoices || []).forEach(inv => {
-    const dt = cleanDate(inv.Date) || inv.Date;
-    if(dt >= sDate && dt <= eDate){
+    const dt = cleanDate(inv.Date) || (typeof inv.Date === 'string' ? inv.Date.slice(0,10) : '');
+    if(dt && dt >= sDate && dt <= eDate){
       invoicesCount++;
     }
   });

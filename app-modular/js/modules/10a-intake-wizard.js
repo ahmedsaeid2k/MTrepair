@@ -298,7 +298,7 @@ function renderForm(main){
     <div class="top-header" style="flex-wrap:wrap;gap:10px;">
       <div>
         <h2 class="page-title">${getSvgIcon("plus", 22)} إيصال استلام جهاز جديد</h2>
-        <div class="subtitle">رقم الإيصال: <b class="mono" style="color:var(--primary);">${d.receiptNumber || '...'}</b> — التاريخ: <b class="mono">${d.date}</b></div>
+        <div class="subtitle">رقم الإيصال: <b class="mono" style="color:var(--primary);">${escapeHtml(d.receiptNumber || '...')}</b> — التاريخ: <b class="mono">${escapeHtml(d.date || '')}</b></div>
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
         <span id="draftAutosaveBadge" class="badge" style="background:var(--paper2);border:1px solid var(--line);color:var(--ink-secondary);font-size:var(--text-xs);padding:4px 10px;border-radius:var(--radius-sm);display:inline-flex;align-items:center;gap:6px;">
@@ -468,11 +468,14 @@ function stepCustomer(body,d){
   };
   document.getElementById('cPhone').onchange = (e)=>{
     const typed = e.target.value.trim();
-    if(typed && typed !== '0000000000'){
-      const found = state.customers.find(x=>x.phone===typed);
+    const normDigits = (v) => String(v || '').replace(/[\u0660-\u0669]/g, ch => String.fromCharCode(ch.charCodeAt(0) - 0x0660 + 48)).replace(/\D/g, '').replace(/^20/, '').replace(/^0+/, '');
+    const typedNorm = normDigits(typed);
+    if(typed && typed !== '0000000000' && typedNorm.length >= 7){
+      const found = state.customers.find(x => x.phone && x.phone !== '0000000000' && (x.phone === typed || normDigits(x.phone) === typedNorm));
       if(found && found.name && !document.getElementById('cName').value){
         if(found.title && !document.getElementById('cTitle').value) document.getElementById('cTitle').value = found.title;
         document.getElementById('cName').value = found.name;
+        if(found.email && !document.getElementById('cEmail').value) document.getElementById('cEmail').value = found.email;
       }
     }
   };
@@ -616,7 +619,7 @@ function stepDevice(body,d){
       ` : ''}
 
       <div class="field"><label>فئة الجهاز</label>
-        <select id="devCat">${cats.map(c=>`<option ${c===currDev.category?'selected':''}>${c}</option>`).join('')}</select>
+        <select id="devCat">${cats.map(c=>`<option value="${escapeHtml(c)}" ${c===currDev.category?'selected':''}>${escapeHtml(c)}</option>`).join('')}</select>
       </div>
       <div class="grid3">
         <div class="field"><label>الماركة</label><select id="devBrand"></select></div>
@@ -624,9 +627,38 @@ function stepDevice(body,d){
         <div class="field"><label>الموديل / السيريال</label><input id="devModel" value="${escapeHtml(currDev.model||'')}" placeholder="مثال: Dell G15 5515 أو سيريال الجهاز"></div>
       </div>
       <div id="serialWarrantyAlertBox" style="display:none;margin-top:4px;margin-bottom:10px;padding:8px 12px;border:1.5px solid var(--line);border-radius:4px;font-size:12px;"></div>
+      <div class="grid2" style="margin-bottom:6px;">
+        <div class="field" style="margin-bottom:4px;">
+          <label>IMEI / الرقم التسلسلي (اختياري — *#06# للموبايل)</label>
+          <input id="devImei" class="mono" inputmode="numeric" maxlength="15" style="direction:ltr;text-align:right;" value="${escapeHtml(currDev.imei||'')}" placeholder="15 رقم للموبايل">
+          <div id="devImeiHint" style="font-size:10.5px;color:var(--ink-secondary);margin-top:2px;"></div>
+        </div>
+        <div class="field" style="margin-bottom:4px;">
+          <label>نوع القفل / الخصوصية</label>
+          <select id="devLockType">
+            <option value="بدون" ${(currDev.lockType||'بدون')==='بدون'?'selected':''}>بدون قفل</option>
+            <option value="PIN" ${currDev.lockType==='PIN'?'selected':''}>PIN / كلمة سر</option>
+            <option value="نمط" ${currDev.lockType==='نمط'?'selected':''}>نمط (Pattern)</option>
+            <option value="iCloud/FRP" ${currDev.lockType==='iCloud/FRP'?'selected':''}>حساب iCloud / FRP (تحذير)</option>
+          </select>
+        </div>
+      </div>
       <div class="grid2">
-        <div class="field"><label>الملحقات المستلمة مع هذا الجهاز</label><input id="devAcc" placeholder="شاحن أصلي، كابل باور، حقيبة، ماوس..." value="${escapeHtml(currDev.accessories||'')}"></div>
-        <div class="field"><label>كلمة المرور / الباسورد (اختياري)</label><input id="devPassword" type="text" placeholder="باسورد الجهاز أو رمز القفل للفحص إن وجد..." value="${escapeHtml(currDev.password||'')}"></div>
+        <div class="field">
+          <label>الملحقات المستلمة مع هذا الجهاز</label>
+          <input id="devAcc" placeholder="شاحن أصلي، كابل باور، حقيبة، ماوس..." value="${escapeHtml(currDev.accessories||'')}">
+          <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:5px;">
+            ${['شاحن','جراب/شنطة','بطارية','شريحة SIM','كارت ميموري','كابل باور','بدون ملحقات'].map(acc => `<button type="button" class="btn btn-ghost btn-xs acc-quick-chip" data-acc="${escapeHtml(acc)}" style="font-size:10.5px;padding:1px 6px;border:1px solid var(--line);">${escapeHtml(acc)}</button>`).join('')}
+          </div>
+        </div>
+        <div class="field">
+          <label>كلمة المرور / الباسورد (اختياري)</label>
+          <div style="display:flex;gap:4px;align-items:center;">
+            <input id="devPassword" type="password" placeholder="باسورد الجهاز للفحص..." value="${escapeHtml(currDev.password||'')}" style="flex:1;">
+            <button type="button" class="btn btn-ghost btn-xs" id="toggleDevPassBtn" title="إظهار/إخفاء" aria-label="إظهار أو إخفاء كلمة المرور">${getSvgIcon('eye', 14)}</button>
+          </div>
+          <div style="font-size:10px;color:var(--ink-secondary);margin-top:3px;">لا يُخزَّن حساب iCloud/Google — يُنصح بإزالة القفل مؤقتاً</div>
+        </div>
       </div>
 
       <!-- Device Intake Photos & Visual Condition Inspection -->
@@ -863,10 +895,14 @@ function stepDevice(body,d){
 
         let finalUrl = compressedUrl;
         let driveInfo = null;
+        let backupStatus = 'local_only';
         if(navigator.onLine){
           driveInfo = await uploadPhotoToServer(compressedUrl, d.receiptNumber || 'intake', file.name || 'photo.jpg');
           if(driveInfo && driveInfo.url){
             finalUrl = driveInfo.url;
+            backupStatus = 'synced';
+          } else {
+            backupStatus = 'failed';
           }
         }
 
@@ -875,6 +911,7 @@ function stepDevice(body,d){
           url: finalUrl,
           thumb: compressedUrl,
           fileId: driveInfo ? driveInfo.fileId : null,
+          backupStatus,
           angle: selectedAngle,
           stage: 'intake',
           timestamp: new Date().toISOString()
@@ -883,7 +920,12 @@ function stepDevice(body,d){
       }
       d.photos = (d.devices || []).flatMap(x => x.photos || []);
       if(added > 0){
-        showToast(`تمت إضافة ${added} صور موثقة للجهاز بنجاح`, 'success');
+        const localOnlyCount = currDev.photos.filter(p => p.backupStatus !== 'synced').length;
+        if(localOnlyCount > 0){
+          showToast(`تم حفظ ${added} صور محلياً فقط (${localOnlyCount} غير مرفوعة على Google Drive — تحقق من الاتصال)`, 'warning');
+        } else {
+          showToast(`تمت إضافة ${added} صور موثقة ورفعها بنجاح`, 'success');
+        }
         triggerDraftAutosave(true);
       }
       updatePhotosGrid();
@@ -907,6 +949,59 @@ function stepDevice(body,d){
     galInp.onchange = (e) => handleFilesSelected(e.target.files);
   }
 
+  // Wire IMEI Luhn non-blocking warning, password visibility toggle & accessory quick chips
+  const imeiInp = document.getElementById('devImei');
+  const imeiHint = document.getElementById('devImeiHint');
+  const validateImeiHint = () => {
+    if(!imeiInp || !imeiHint) return;
+    const digits = imeiInp.value.replace(/\D/g, '');
+    if(!digits){ imeiHint.textContent = ''; return; }
+    if(digits.length !== 15){
+      imeiHint.style.color = 'var(--ink-secondary)';
+      imeiHint.textContent = `${digits.length}/15 رقم (غير إلزامي للأجهزة الفاصلة باور)`;
+      return;
+    }
+    let sum = 0;
+    for(let i = 0; i < 15; i++){
+      let n = Number(digits[14 - i]);
+      if(i % 2 === 1){ n *= 2; if(n > 9) n -= 9; }
+      sum += n;
+    }
+    if(sum % 10 === 0){
+      imeiHint.style.color = 'var(--green-text, #059669)';
+      imeiHint.textContent = 'IMEI صحيح (Luhn ✓)';
+    } else {
+      imeiHint.style.color = 'var(--amber-text, #d97706)';
+      imeiHint.textContent = 'تنبيه: رقم IMEI لا يطابق تحقق Luhn — يرجى المراجعة';
+    }
+  };
+  if(imeiInp){ imeiInp.oninput = validateImeiHint; validateImeiHint(); }
+
+  const togglePassBtn = document.getElementById('toggleDevPassBtn');
+  if(togglePassBtn){
+    togglePassBtn.onclick = () => {
+      const pEl = document.getElementById('devPassword');
+      if(pEl) pEl.type = (pEl.type === 'password') ? 'text' : 'password';
+    };
+  }
+
+  body.querySelectorAll('.acc-quick-chip').forEach(btn => {
+    btn.onclick = () => {
+      const accEl = document.getElementById('devAcc');
+      if(!accEl) return;
+      const val = btn.dataset.acc;
+      if(val === 'بدون ملحقات'){ accEl.value = 'بدون ملحقات'; triggerDraftAutosave(false); return; }
+      const parts = accEl.value.split(/[،,]/).map(s => s.trim()).filter(s => s && s !== 'بدون ملحقات');
+      if(parts.includes(val)){
+        accEl.value = parts.filter(s => s !== val).join('، ');
+      } else {
+        parts.push(val);
+        accEl.value = parts.join('، ');
+      }
+      triggerDraftAutosave(false);
+    };
+  });
+
   function collectActiveDeviceFromDom(){
     const catEl = document.getElementById('devCat');
     const brandEl = document.getElementById('devBrand');
@@ -914,6 +1009,8 @@ function stepDevice(body,d){
     const modelEl = document.getElementById('devModel');
     const accEl = document.getElementById('devAcc');
     const passEl = document.getElementById('devPassword');
+    const imeiEl = document.getElementById('devImei');
+    const lockEl = document.getElementById('devLockType');
 
     if(catEl) currDev.category = catEl.value;
     if(brandEl) currDev.brand = brandEl.value;
@@ -921,6 +1018,8 @@ function stepDevice(body,d){
     if(modelEl) currDev.model = modelEl.value.trim();
     if(accEl) currDev.accessories = accEl.value.trim();
     if(passEl) currDev.password = passEl.value.trim();
+    if(imeiEl) currDev.imei = imeiEl.value.replace(/\D/g, '').slice(0, 15);
+    if(lockEl) currDev.lockType = lockEl.value;
     currDev.photos = currDev.photos || [];
 
     // Sync global summary fields safely without clobbering other devices
@@ -996,11 +1095,19 @@ function stepDevice(body,d){
     btn.onclick = ()=>{
       const picked = priorReceipts.find(p => p.id === btn.dataset.recid);
       if(!picked) return;
-      d.previousReceiptId = picked.id;
-      d.previousReceiptNumber = picked.receiptNumber;
-      d.rootReceiptId = picked.rootReceiptId || picked.id;
-      d.serviceCycle = (Number(picked.serviceCycle) || 1) + 1;
-      d.reIntakeReason = 'صيانة تكرارية لنفس الجهاز';
+      // Scope prior-receipt link to the ACTIVE device (and mirror to root only for primary device)
+      currDev.previousReceiptId = picked.id;
+      currDev.previousReceiptNumber = picked.receiptNumber;
+      currDev.rootReceiptId = picked.rootReceiptId || picked.id;
+      currDev.serviceCycle = (Number(picked.serviceCycle) || 1) + 1;
+      currDev.reIntakeReason = 'صيانة تكرارية لنفس الجهاز';
+      if(activeIdx === 0){
+        d.previousReceiptId = currDev.previousReceiptId;
+        d.previousReceiptNumber = currDev.previousReceiptNumber;
+        d.rootReceiptId = currDev.rootReceiptId;
+        d.serviceCycle = currDev.serviceCycle;
+        d.reIntakeReason = currDev.reIntakeReason;
+      }
 
       const catSel = document.getElementById('devCat');
       if(catSel && picked.device.category){
@@ -1127,7 +1234,7 @@ function stepFaults(body,d){
 
       <label style="font-weight:700;margin-bottom:6px;display:block;">الأعطال الشائعة لهذا الجهاز (اضغط لتحديد أو إلغاء العطل):</label>
       <div class="chip-group" id="faultChips" style="margin-bottom:16px;">
-        ${faultsList.map(f=>`<div class="chip ${currDev.faults.includes(f)?'sel':''}" data-f="${f}">${f}</div>`).join('')}
+        ${faultsList.map(f=>`<div class="chip ${currDev.faults.includes(f)?'sel':''}" data-f="${escapeHtml(f)}" role="button" tabindex="0">${escapeHtml(f)}</div>`).join('')}
       </div>
 
       <div class="field">
@@ -1139,7 +1246,7 @@ function stepFaults(body,d){
         <label>الفني المسؤول عن الصيانة</label>
         <select id="techSelect">
           <option value="">-- اختر فني متخصص --</option>
-          ${state.technicians.map(t=>`<option ${t===(currDev.technician||d.technician)?'selected':''}>${t}</option>`).join('')}
+          ${state.technicians.map(t=>`<option value="${escapeHtml(t)}" ${t===(currDev.technician||d.technician)?'selected':''}>${escapeHtml(t)}</option>`).join('')}
         </select>
       </div>
     </div>
@@ -1149,7 +1256,10 @@ function stepFaults(body,d){
     currDev.faultNotes = document.getElementById('faultNotes').value.trim();
     const tech = document.getElementById('techSelect').value;
     currDev.technician = tech;
-    d.technician = tech;
+    // Only sync root summary technician from device #0 so switching tabs never clobbers device #0's tech
+    if(activeIdx === 0 || !d.technician){
+      d.technician = tech;
+    }
 
     // Sync legacy/global fields with devices[0]
     d.faults = [...(d.devices[0].faults || [])];
@@ -1162,15 +1272,20 @@ function stepFaults(body,d){
     }
   }
 
-  // Toggle fault chips on active device
+  // Toggle fault chips on active device (mouse + keyboard Enter/Space)
   document.querySelectorAll('#faultChips .chip').forEach(c=>{
-    c.onclick = ()=>{
+    const toggleChip = () => {
       const f = c.dataset.f;
       const idx = currDev.faults.indexOf(f);
       if(idx > -1) currDev.faults.splice(idx, 1);
       else currDev.faults.push(f);
       c.classList.toggle('sel');
+      c.setAttribute('aria-pressed', c.classList.contains('sel') ? 'true' : 'false');
       triggerDraftAutosave(false);
+    };
+    c.onclick = toggleChip;
+    c.onkeydown = (e) => {
+      if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); toggleChip(); }
     };
   });
 
@@ -1256,12 +1371,12 @@ function stepFinance(body,d){
 
     <div class="card" style="background:var(--paper3);border-color:var(--line-strong);">
       <h3>${getSvgIcon("package", 18)} استخدام قطع غيار من المخزن (اختياري)</h3>
-      <div id="draftPartsUsedList" style="font-size:13px;margin-bottom:12px;color:var(--ink);">${d.partsUsed ? d.partsUsed : '<span style="color:var(--ink-secondary);">لم تُضف قطع غيار بعد.</span>'}</div>
+      <div id="draftPartsUsedList" style="font-size:13px;margin-bottom:12px;color:var(--ink);">${d.partsUsed ? escapeHtml(d.partsUsed) : '<span style="color:var(--ink-secondary);">لم تُضف قطع غيار بعد.</span>'}</div>
       <div style="display:flex;gap:10px;align-items:flex-end;">
         <div class="field" style="flex:2;margin-bottom:0;"><label>الصنف من المخزن</label>
           <select id="draftInvPickItem">
             <option value="">-- اختر صنف --</option>
-            ${state.inventory.filter(it=>(it.Category||'صيانة')==='صيانة').map(it=>`<option value="${it.ID}" ${Number(it.Quantity)<=0?'disabled':''}>${it.Name} (متاح: ${it.Quantity}) - سعر الشراء: ${it.PurchasePrice} ج.م</option>`).join('')}
+            ${state.inventory.filter(it=>(it.Category||'صيانة')==='صيانة').map(it=>`<option value="${escapeHtml(it.ID)}" ${Number(it.Quantity)<=0?'disabled':''}>${escapeHtml(it.Name)} (متاح: ${escapeHtml(String(it.Quantity))}) - بيع: ${Number(it.SellPrice||it.PurchasePrice||0).toLocaleString()} ج.م</option>`).join('')}
           </select>
         </div>
         <div class="field" style="flex:1;margin-bottom:0;"><label>الكمية</label><input id="draftInvPickQty" type="number" value="1" min="1"></div>
@@ -1456,10 +1571,25 @@ function stepFinance(body,d){
     if(!item || qty > Number(item.Quantity)){ showToast('الكمية المطلوبة غير متوفرة بالمخزن (المتاح: ' + (item ? item.Quantity : 0) + ')', 'error'); return; }
 
     const itemWarrantyMonths = Number(item.WarrantyMonths || 0);
+    const partCostPrice = Number(item.PurchasePrice || 0);
+    const partSellPrice = Number(item.SellPrice || item.PurchasePrice || 0);
     if(!d.partsList) d.partsList = [];
-    d.partsList.push({ itemId, name: item.Name, qty, purchasePrice: Number(item.PurchasePrice || 0), warrantyMonths: itemWarrantyMonths });
-    const cost = qty * Number(item.PurchasePrice || 0);
-    d.partsCost = Number(d.partsCost||0) + cost;
+    d.partsList.push({
+      id: 'part_' + Date.now() + '_' + Math.floor(Math.random() * 10000),
+      itemId,
+      barcode: item.Barcode || '',
+      name: item.Name,
+      qty,
+      costPrice: partCostPrice,
+      purchasePrice: partCostPrice,
+      sellPrice: partSellPrice,
+      qualityTier: item.QualityTier || 'فرز أول',
+      warrantyMonths: itemWarrantyMonths,
+      warrantyDays: itemWarrantyMonths * 30,
+      isStockDeducted: false
+    });
+    d.partsCost = d.partsList.reduce((sum, p) => sum + (Number(p.sellPrice || p.costPrice || 0) * Number(p.qty || 1)), 0);
+    d.partsBuyCost = d.partsList.reduce((sum, p) => sum + (Number(p.costPrice || p.purchasePrice || 0) * Number(p.qty || 1)), 0);
     d.partsUsed = d.partsList.map(p => `${p.name} × ${p.qty}`).join('، ');
     document.getElementById('finParts').value = d.partsCost;
     document.getElementById('draftPartsUsedList').innerHTML = escapeHtml(d.partsUsed) + ' <span style="font-size:11px;color:var(--primary);font-weight:700;">(سيتم الخصم الفعلي عند اعتماد الإيصال)</span>';
@@ -1569,7 +1699,7 @@ function stepReview(body,d){
         ` : `<div><b>الدفعة المقدمة:</b> 0 ج.م</div>`}
         <div><b style="color:var(--primary);">المبلغ المتبقي المطلوب:</b> <span class="mono" style="font-size:17px;font-weight:900;color:var(--primary);">${remaining}</span> ج.م</div>
         <div><b>موعد التسليم:</b> ${escapeHtml(d.deliveryDate||'غير محدد')}</div>
-        <div><b>فترة الضمان:</b> <span class="badge" style="${d.warrantyMonths > 0 ? 'background:#ecfdf5;color:#047857;' : 'background:var(--paper3);color:var(--ink-secondary);'}font-weight:700;">${d.warrantyMonths > 0 ? d.warrantyMonths + ' شهور (حتى: ' + (d.warrantyEnd || (typeof computeWarrantyEndDate === 'function' ? computeWarrantyEndDate(d.deliveryDate || d.date, d.warrantyMonths) : '')) + ')' : 'بدون ضمان'}</span></div>
+        <div><b>فترة الضمان:</b> <span class="badge" style="${d.warrantyMonths > 0 ? 'background:#ecfdf5;color:#047857;' : 'background:var(--paper3);color:var(--ink-secondary);'}font-weight:700;">${d.warrantyMonths > 0 ? escapeHtml(String(d.warrantyMonths)) + ' شهور (حتى: ' + escapeHtml(d.warrantyEnd || (typeof computeWarrantyEndDate === 'function' ? computeWarrantyEndDate(d.deliveryDate || d.date, d.warrantyMonths) : '')) + ')' : 'بدون ضمان'}</span></div>
       </div>
 
       ${isMultiDev ? `
@@ -1656,6 +1786,13 @@ function stepReview(body,d){
           </div>
         </div>
       ` : ''}
+      <!-- Reception Anti-Dispute Disclaimer Check -->
+      <div style="margin-top:12px;background:rgba(245,158,11,0.06);border:1px solid rgba(245,158,11,0.3);border-radius:var(--radius-sm);padding:10px 12px;">
+        <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:12px;line-height:1.5;color:var(--ink);margin:0;">
+          <input type="checkbox" id="intakeDisclaimerChk" ${d.disclaimerAcceptedAt ? 'checked' : ''} style="margin-top:3px;width:16px;height:16px;flex-shrink:0;">
+          <span>اطّلع العميل ووافق على شروط الفحص وإخلاء المسؤولية عن البيانات وحسابات iCloud/Google ومدة الاحتفاظ بالجهاز (+30 يوماً بعد الإخطار بالجاهزية).</span>
+        </label>
+      </div>
     </div>
     <div class="actions-row" style="flex-wrap:wrap;margin-top:20px;gap:10px;">
       <button class="btn btn-ghost" id="backBtn">${getSvgIcon('arrowRight', 14)} السابق</button>
@@ -1736,15 +1873,23 @@ function stepReview(body,d){
     triggerDraftAutosave(true);
     renderMain(); 
   };
-  document.getElementById('saveOnlyBtn').onclick = ()=>saveReceipt(d,false,false,false);
-  document.getElementById('saveWaBtn').onclick = ()=>saveReceipt(d,false,true,false);
-  document.getElementById('saveStickerBtn').onclick = ()=>saveReceipt(d,false,false,true);
-  document.getElementById('savePrintBtn').onclick = ()=>saveReceipt(d,true,false,false);
+  const saveWithDisclaimer = (printA5, sendWa, printSticker) => {
+    const discChk = document.getElementById('intakeDisclaimerChk');
+    if(discChk && discChk.checked){
+      if(!d.disclaimerAcceptedAt) d.disclaimerAcceptedAt = new Date().toISOString();
+      d.disclaimerBy = (state.user && state.user.name) || 'نظام';
+    }
+    saveReceipt(d, printA5, sendWa, printSticker);
+  };
+  document.getElementById('saveOnlyBtn').onclick = ()=>saveWithDisclaimer(false,false,false);
+  document.getElementById('saveWaBtn').onclick = ()=>saveWithDisclaimer(false,true,false);
+  document.getElementById('saveStickerBtn').onclick = ()=>saveWithDisclaimer(false,false,true);
+  document.getElementById('savePrintBtn').onclick = ()=>saveWithDisclaimer(true,false,false);
 }
 
 async function saveReceipt(d, printA5, sendWa, printSticker){
   const now = new Date();
-  if(!d.date) d.date = now.toISOString().slice(0,10);
+  if(!d.date) d.date = (typeof localDateStr === 'function') ? localDateStr(now) : now.toISOString().slice(0,10);
   if(!d.time){
     const hours = now.getHours();
     const minutes = String(now.getMinutes()).padStart(2, '0');
@@ -1754,7 +1899,7 @@ async function saveReceipt(d, printA5, sendWa, printSticker){
   }
   if(!d.createdAt) d.createdAt = now.toISOString();
   if(!d.receivedAt) d.receivedAt = now.toISOString();
-  d.updatedBy = state.user.name;
+  d.updatedBy = (state.user && state.user.name) || 'نظام';
   d.updatedAt = now.toISOString();
   const btns = document.querySelectorAll('#saveOnlyBtn,#savePrintBtn,#saveWaBtn,#saveStickerBtn');
   btns.forEach(b=>{
@@ -1778,36 +1923,71 @@ async function saveReceipt(d, printA5, sendWa, printSticker){
   }
 
   try{
-    await saveReceiptRemote(d);
+    // Deduct any newly attached inventory spare parts ONCE via idempotent adjustInventoryQtyRemote (never inside saveReceiptRemote)
+    if(Array.isArray(d.partsList) && d.partsList.length > 0){
+      for(const p of d.partsList){
+        if(p && p.itemId && !p.isStockDeducted){
+          try {
+            await adjustInventoryQtyRemote(p.itemId, -Number(p.qty || 1));
+            p.isStockDeducted = true;
+          } catch(stockErr){
+            console.warn('Part deduction failed during intake:', p.name, stockErr);
+            showToast(`تحذير: تعذر خصم قطعة الغيار (${p.name}) من المخزن — راجع الرصيد`, 'warning');
+          }
+        }
+      }
+    }
+
+    const saveRes = await saveReceiptRemote(d);
+    let anyQueued = Boolean(saveRes && (saveRes.queued || saveRes.offline));
+    let depositFailed = false;
+
     if(d.previousReceiptId || d.previousReceiptNumber){
       const prev = state.receipts.find(x => (d.previousReceiptId && x.id === d.previousReceiptId) || (d.previousReceiptNumber && x.receiptNumber === d.previousReceiptNumber));
       if(prev){
         prev.nextReceiptId = d.id;
         prev.nextReceiptNumber = d.receiptNumber;
-        prev.updatedBy = state.user ? state.user.name : 'نظام';
+        prev.updatedBy = (state.user && state.user.name) || 'نظام';
         prev.updatedAt = new Date().toISOString();
-        try{ await saveReceiptRemote(prev); }catch(errPrev){ console.warn(errPrev); }
+        try{
+          const prevRes = await saveReceiptRemote(prev);
+          if(prevRes && (prevRes.queued || prevRes.offline)) anyQueued = true;
+        }catch(errPrev){
+          console.warn(errPrev);
+          showToast('تم حفظ الإيصال الجديد لكن تعذر تحديث رابط الإيصال السابق', 'warning');
+        }
       }
     }
     if(Number(d.deposit||0) > 0){
       const depMethodObj = getActivePaymentMethods().find(x => x.id === d.depositPaymentMethod) || { name: 'نقدي (كاش)' };
       d.depositPaymentMethodName = depMethodObj.name;
-      try{ await savePaymentRemote(d.id, Number(d.deposit), 'دفعة مقدمة عند الاستلام', depMethodObj.name); }
-      catch(payErr){ console.warn(payErr); }
-      await refreshPayments();
+      try{
+        const payRes = await savePaymentRemote(d.id, Number(d.deposit), 'دفعة مقدمة عند الاستلام', depMethodObj.name);
+        if(payRes && (payRes.queued || payRes.offline)) anyQueued = true;
+      } catch(payErr){
+        depositFailed = true;
+        console.warn('Deposit payment save failed:', payErr);
+      }
+      if(!depositFailed && typeof refreshPayments === 'function'){
+        try { await refreshPayments(); } catch(rpErr){ console.warn(rpErr); }
+      }
     }
-    // Customer saving is now handled inside saveReceiptRemote automatically
-    // U13: Clear auto-saved draft only after successful receipt creation
     clearIntakeDraftFromStorage();
     state.draft = null;
     state.tab = 'archive';
-    showToast(`تم حفظ الإيصال ${d.receiptNumber} بنجاح!`, 'success');
+    if(depositFailed){
+      showToast(`تم حفظ الإيصال ${d.receiptNumber} لكن تعذر تسجيل الدفعة المقدمة — سجّلها يدوياً من بطاقة الإيصال`, 'error');
+    } else if(anyQueued){
+      showToast(`تم حفظ الإيصال ${d.receiptNumber} في طابور المزامنة (بانتظار الاتصال بالخادم)`, 'warning');
+    } else {
+      showToast(`تم حفظ الإيصال ${d.receiptNumber} بنجاح!`, 'success');
+    }
     renderMain();
     if(printA5){ setTimeout(()=>openReceiptPrint(d,'receipt'), 300); }
     if(printSticker){ setTimeout(()=>openStickerPrint(d), 300); }
     if(sendWa){ setTimeout(()=>openWhatsappChoice(d), 300); }
   }catch(e){
-    showToast('تم حفظ الإيصال محلياً: '+e.message, 'info');
+    showToast('تعذر حفظ الإيصال: ' + (e.message || e), 'error');
     btns.forEach(b=>{
       b.disabled = false;
       if(b.dataset.origText) b.textContent = b.dataset.origText;

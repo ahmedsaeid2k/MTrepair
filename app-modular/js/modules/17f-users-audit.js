@@ -23,8 +23,20 @@ function exportUsersToExcel(list){
   exportToExcel(rows, `Users_Permissions_${new Date().toISOString().slice(0,10)}`);
 }
 
+function _usrCsvCell(v){
+  if(typeof csvSafe === 'function') return csvSafe(v);
+  const s = String(v == null ? '' : v);
+  const safe = /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function _usrToday(){
+  return (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0,10);
+}
+
 function openUserModal(editUser=null){
   const isEdit = !!editUser;
+  const isCallerAdmin = Boolean(state.user && state.user.role === 'admin');
   const isSuper = editUser ? (editUser.Role === 'admin' || !!editUser.Superuser || !!editUser.superuser) : false;
   const allSectionsList = [
     { key: 'maintenance', icon: getSvgIcon('tool', 14), label: 'الصيانة والتصليح', desc: 'استلام وتسليم الأجهزة، أوامر الشغل، والتتبع' },
@@ -72,27 +84,50 @@ function openUserModal(editUser=null){
         <button class="btn btn-ghost btn-xs" id="closeUserModal" aria-label="إغلاق">&times;</button>
       </div>
 
-      <div class="grid2" style="margin-bottom:14px;">
+      <div class="grid2" style="margin-bottom:12px;">
         <div class="field">
           <label>اسم المستخدم (لتسجيل الدخول) *</label>
-          <input id="uModalName" value="${editUser ? editUser.Name : ''}" placeholder="مثال: أحمد الكاشير" autofocus ${isEdit && editUser.Name==='admin' ? 'readonly style="background:var(--paper3);"' : ''}>
+          <input id="uModalName" value="${editUser ? escapeHtml(editUser.Name) : ''}" placeholder="مثال: أحمد الكاشير" autofocus ${isEdit && editUser.Name==='admin' ? 'readonly style="background:var(--paper3);"' : ''}>
         </div>
         <div class="field">
-          <label>${isEdit ? 'كلمة المرور الجديدة (اتركها فارغة للإبقاء على الحالية)' : 'كلمة المرور *'}</label>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+            <label style="margin:0;">${isEdit ? 'كلمة مرور جديدة (اختياري)' : 'كلمة المرور *'}</label>
+            <button type="button" class="btn btn-ghost btn-xs" id="uModalGenPassBtn" style="font-size:11px;color:var(--primary);padding:1px 6px;">${getSvgIcon('key', 11)} توليد كلمة مؤقتة</button>
+          </div>
           <div style="position:relative;display:flex;align-items:center;">
-            <input id="uModalPassword" type="password" value="" autocomplete="new-password" placeholder="${isEdit ? 'اتركه فارغاً للإبقاء على الحالية' : 'أدخل كلمة المرور'}" style="width:100%;padding-left:36px;">
-            <button type="button" id="togglePassVisBtn" class="btn btn-ghost btn-xs" style="position:absolute;left:4px;height:28px;width:28px;padding:0;display:flex;align-items:center;justify-content:center;color:var(--ink-secondary);" title="إظهار / إخفاء كلمة المرور">
+            <input id="uModalPassword" type="password" value="" autocomplete="new-password" placeholder="${isEdit ? 'اتركه فارغاً للإبقاء على الحالية' : '8 أحرف فأكثر'}" style="width:100%;padding-left:36px;">
+            <button type="button" id="togglePassVisBtn" class="btn btn-ghost btn-xs" aria-pressed="false" style="position:absolute;left:4px;height:28px;width:28px;padding:0;display:flex;align-items:center;justify-content:center;color:var(--ink-secondary);" title="إظهار / إخفاء كلمة المرور">
               ${getSvgIcon('eye', 14)}
             </button>
           </div>
+          <div id="uModalPwStrength"></div>
         </div>
+      </div>
+
+      <div class="grid2" style="margin-bottom:12px;">
+        <div class="field">
+          <label>رقم الهاتف / واتساب (لمشاركة بيانات الدخول)</label>
+          <input id="uModalPhone" dir="ltr" style="unicode-bidi:isolate;text-align:right;" value="${editUser ? escapeHtml(editUser.Phone || '') : ''}" placeholder="01012345678">
+        </div>
+        <div class="field">
+          <label>رمز PIN سريع (4–6 أرقام للكاشير — اختياري)</label>
+          <input id="uModalPin" type="password" inputmode="numeric" maxlength="6" class="mono" value="" placeholder="${editUser && editUser.PinEnabled ? 'PIN مفعّل (اتركه فارغاً للإبقاء)' : 'مثال: 4829'}">
+        </div>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 12px;border-radius:7px;background:var(--paper3);border:1px solid var(--line);margin-bottom:14px;">
+        <label style="display:inline-flex;align-items:center;gap:8px;margin:0;font-size:12px;font-weight:700;cursor:pointer;">
+          <input type="checkbox" id="uModalMustChange" ${editUser && editUser.MustChangePassword ? 'checked' : ''} style="width:15px;height:15px;accent-color:var(--primary);">
+          <span>إلزام المستخدم بتغيير كلمة المرور عند الدخول التالي</span>
+        </label>
+        ${!navigator.onLine ? `<span class="auth-health-badge tone-amber">${getSvgIcon('cloudOff', 11)} يتطلب اتصالاً بالسحابة لحفظ الحساب</span>` : `<span class="auth-health-badge tone-green">${getSvgIcon('shieldCheck', 11)} تشفير v2 ذري في Google Sheets</span>`}
       </div>
 
       <div class="grid2" style="margin-bottom:14px;">
         <div class="field">
           <label>الدور الوظيفي / المسمى *</label>
-          <select id="uModalRole">
-            <option value="admin" ${initialRole==='admin'?'selected':''}>مدير عام (كامل الصلاحيات)</option>
+          <select id="uModalRole" ${(!isCallerAdmin && isEdit && editUser.Role==='admin')?'disabled':''}>
+            <option value="admin" ${initialRole==='admin'?'selected':''} ${!isCallerAdmin?'disabled':''}>مدير عام (كامل الصلاحيات)${!isCallerAdmin?' — حصراً للمدير':''}</option>
             <option value="cashier" ${initialRole==='cashier'?'selected':''}>كاشير ومبيعات (نقطة بيع)</option>
             <option value="technician" ${initialRole==='technician'?'selected':''}>فني صيانة واستلام</option>
             <option value="accountant" ${initialRole==='accountant'?'selected':''}>محاسب مالي وإداري</option>
@@ -102,7 +137,7 @@ function openUserModal(editUser=null){
         </div>
         <div class="field">
           <label>ملاحظات إضافية</label>
-          <input id="uModalNotes" value="${editUser ? (editUser.Notes||'') : ''}" placeholder="ملاحظات حول الموظف أو الفرع">
+          <input id="uModalNotes" value="${editUser ? escapeHtml(editUser.Notes||'') : ''}" placeholder="ملاحظات حول الموظف أو الفرع">
         </div>
       </div>
 
@@ -145,8 +180,8 @@ function openUserModal(editUser=null){
             </div>
           </div>
           <div style="padding-top:4px;">
-            <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;background:var(--card-bg);border:1.5px solid ${isSuper ? '#ef4444' : 'var(--line)'};padding:7px 12px;border-radius:6px;user-select:none;transition:all 0.15s ease;" id="uModalSuperuserContainer">
-              <input type="checkbox" id="uModalSuperuser" ${isSuper ? 'checked' : ''} ${isEdit && editUser.Name==='admin' ? 'disabled' : ''} style="width:18px;height:18px;cursor:pointer;accent-color:#dc2626;">
+            <label style="display:inline-flex;align-items:center;gap:8px;cursor:${(!isCallerAdmin || (isEdit && editUser.Name==='admin'))?'not-allowed':'pointer'};background:var(--card-bg);border:1.5px solid ${isSuper ? '#ef4444' : 'var(--line)'};padding:7px 12px;border-radius:6px;user-select:none;transition:all 0.15s ease;opacity:${(!isCallerAdmin)?'0.7':'1'};" id="uModalSuperuserContainer">
+              <input type="checkbox" id="uModalSuperuser" ${isSuper ? 'checked' : ''} ${(isEdit && editUser.Name==='admin') || !isCallerAdmin ? 'disabled' : ''} style="width:18px;height:18px;cursor:pointer;accent-color:#dc2626;">
               <span style="font-size:12px;font-weight:800;color:${isSuper ? '#dc2626' : 'var(--ink)'};" id="uModalSuperuserLbl">
                 ${isSuper ? 'مفعلة (Superuser)' : 'غير مفعلة (يتطلب إذن)'}
               </span>
@@ -315,31 +350,76 @@ function openUserModal(editUser=null){
   };
 
   const togglePassBtn = overlay.querySelector('#togglePassVisBtn');
-  if(togglePassBtn){
+  const pInp = overlay.querySelector('#uModalPassword');
+  const strBox = overlay.querySelector('#uModalPwStrength');
+  const genPassBtn = overlay.querySelector('#uModalGenPassBtn');
+  const mustChangeChk = overlay.querySelector('#uModalMustChange');
+
+  const updatePwMeter = () => {
+    if (!strBox || !pInp || typeof evaluatePasswordStrength !== 'function') return;
+    const uname = overlay.querySelector('#uModalName') ? overlay.querySelector('#uModalName').value : '';
+    const st = evaluatePasswordStrength(pInp.value, uname);
+    strBox.innerHTML = pInp.value ? `
+      <div class="pw-strength-wrap">
+        <div class="pw-strength-bars">${[1,2,3,4].map(n => `<div class="pw-strength-seg ${n <= st.score ? 'tone-' + st.tone : ''}"></div>`).join('')}</div>
+        <div style="font-size:11px;font-weight:700;color:var(--ink-secondary);">القوة: <b>${escapeHtml(st.label)}</b>${st.hints.length ? ' — ' + escapeHtml(st.hints[0]) : ''}</div>
+      </div>
+    ` : '';
+  };
+  if (pInp) pInp.oninput = updatePwMeter;
+
+  if(togglePassBtn && pInp){
     togglePassBtn.onclick = () => {
-      const pInp = overlay.querySelector('#uModalPassword');
-      if(pInp){
-        pInp.type = pInp.type === 'password' ? 'text' : 'password';
-      }
+      const show = pInp.type === 'password';
+      pInp.type = show ? 'text' : 'password';
+      togglePassBtn.setAttribute('aria-pressed', show ? 'true' : 'false');
+      togglePassBtn.innerHTML = getSvgIcon(show ? 'eyeOff' : 'eye', 14);
     };
   }
 
-  // Save handler
-  overlay.querySelector('#saveUserModalBtn').onclick = async ()=>{
+  if (genPassBtn && pInp) {
+    genPassBtn.onclick = () => {
+      const tmp = (typeof generateTempPassword === 'function') ? generateTempPassword(12) : ('Mk' + Date.now().toString(36) + '9!');
+      pInp.value = tmp;
+      pInp.type = 'text';
+      if (togglePassBtn) {
+        togglePassBtn.setAttribute('aria-pressed', 'true');
+        togglePassBtn.innerHTML = getSvgIcon('eyeOff', 14);
+      }
+      if (mustChangeChk) mustChangeChk.checked = true;
+      updatePwMeter();
+    };
+  }
+
+  // Save handler (with loading guard & credential handoff modal when password was issued)
+  const saveBtn = overlay.querySelector('#saveUserModalBtn');
+  saveBtn.onclick = async ()=>{
     const name = overlay.querySelector('#uModalName').value.trim();
-    const password = overlay.querySelector('#uModalPassword').value.trim();
-    const role = overlay.querySelector('#uModalRole').value;
+    const password = pInp ? pInp.value : '';
+    const hasPass = password.trim().length > 0;
+    const phone = overlay.querySelector('#uModalPhone') ? overlay.querySelector('#uModalPhone').value.trim() : '';
+    const pinVal = overlay.querySelector('#uModalPin') ? overlay.querySelector('#uModalPin').value.trim() : '';
+    const mustChange = mustChangeChk ? Boolean(mustChangeChk.checked) : false;
+    let role = overlay.querySelector('#uModalRole').value;
     const notes = overlay.querySelector('#uModalNotes').value.trim();
-    const isSuperuser = role === 'admin' || (overlay.querySelector('#uModalSuperuser') && overlay.querySelector('#uModalSuperuser').checked);
+    let isSuperuser = role === 'admin' || (overlay.querySelector('#uModalSuperuser') && overlay.querySelector('#uModalSuperuser').checked);
 
     if(!name){ showToast('يرجى إدخال اسم المستخدم', 'error'); return; }
-    if(!isEdit && !password){ showToast('يرجى إدخال كلمة المرور للمستخدم الجديد', 'error'); return; }
-    
-    // Strict RBAC: strip settings if not admin
+    if(!isEdit && !hasPass){ showToast('يرجى إدخال كلمة المرور للمستخدم الجديد', 'error'); return; }
+    if(hasPass && password.trim().length < 6){ showToast('كلمة المرور يجب أن تتكون من 6 أحرف على الأقل', 'error'); return; }
+    if(pinVal && !/^\d{4,6}$/.test(pinVal)){ showToast('رمز PIN يجب أن يكون 4 إلى 6 أرقام فقط', 'error'); return; }
+
+    if(!isCallerAdmin){
+      if(role === 'admin' || (isEdit && editUser.Role === 'admin')){
+        showToast('لا يملك حسابك صلاحية إنشاء أو تعديل حسابات المدير العام', 'error');
+        return;
+      }
+      isSuperuser = isEdit ? Boolean(editUser.Superuser || editUser.superuser) : false;
+    }
+
     if(role !== 'admin'){
       selectedSections = selectedSections.filter(s => s !== 'settings');
     }
-
     if(!selectedSections.length){ showToast('يرجى اختيار شاشة واحدة على الأقل للمستخدم', 'error'); return; }
 
     const salary = parseFloat(overlay.querySelector('#uModalSalary') ? overlay.querySelector('#uModalSalary').value : 0) || 0;
@@ -348,7 +428,10 @@ function openUserModal(editUser=null){
     const userObj = {
       ID: editUser ? editUser.ID : ('usr_' + Date.now()),
       Name: name,
-      Password: password,
+      Password: hasPass ? password : '',
+      Pin: pinVal || '',
+      MustChangePassword: mustChange,
+      Phone: phone,
       Role: role,
       Superuser: isSuperuser,
       Sections: selectedSections.join(','),
@@ -357,50 +440,99 @@ function openUserModal(editUser=null){
       PurchasesCreditLimit: purchasesCreditLimit
     };
 
+    saveBtn.disabled = true;
+    saveBtn.textContent = 'جارٍ الحفظ والتشفير...';
     try{
       await saveUserRemote(userObj);
+      if (pinVal && typeof setLocalUserPin === 'function') {
+        await setLocalUserPin(name, pinVal);
+      }
 
       try {
         recordAuditLog(
           isEdit ? 'تعديل مستخدم وصلاحيات' : 'إضافة مستخدم جديد',
           'users',
-          `المستخدم (${name}) - الدور: ${role} - الراتب: ${salary} - سقف الآجل: ${purchasesCreditLimit} - الأقسام: [${selectedSections.join(', ')}] - Superuser: ${isSuperuser ? 'مفعل' : 'معطل'}`,
+          `المستخدم (${name}) - الدور: ${role} - الأقسام: [${selectedSections.join(', ')}] - Superuser: ${isSuperuser ? 'مفعل' : 'معطل'}`,
           userObj.ID,
           'معتمد'
         );
-      } catch(e){}
+      } catch(e){ console.warn('Audit log failed on user save:', e); }
 
-      // If current user modified own permissions, apply live
-      if(state.user && state.user.name.toLowerCase() === name.toLowerCase()){
-        state.user.role = role;
-        state.user.superuser = isSuperuser;
-        state.user.Superuser = isSuperuser;
-        state.user.sections = selectedSections;
-        state.user.Salary = salary;
-        state.user.PurchasesCreditLimit = purchasesCreditLimit;
-        try{ sessionStorage.setItem('microerp_session', JSON.stringify(state.user)); }catch(e){}
-      }
-
-      showToast(`تم حفظ وتخصيص صلاحيات المستخدم (${name}) بنجاح`, 'success');
+      showToast(`تم حفظ وتأمين حساب (${name}) في Google Sheets بنجاح`, 'success');
       overlay.remove();
+      if (hasPass) {
+        showCredentialHandoffModal([{ name, pass: password, phone, mustChange }]);
+      }
       const main = document.getElementById('main');
       if(main) renderUsersManagementPage(main);
     }catch(e){
-      try {
-        recordAuditLog(
-          isEdit ? 'تعديل مستخدم محلياً' : 'إضافة مستخدم محلياً',
-          'users',
-          `حفظ محلي للمستخدم (${name})`,
-          userObj.ID,
-          'مكتمل'
-        );
-      } catch(err){}
-      showToast('تم حفظ المستخدم محلياً بنجاح', 'info');
-      overlay.remove();
-      const main = document.getElementById('main');
-      if(main) renderUsersManagementPage(main);
+      showToast('تعذر حفظ المستخدم: ' + (e.message || e), 'error', 4500);
+      saveBtn.disabled = false;
+      saveBtn.innerHTML = `${getSvgIcon("check", 14)} حفظ وتطبيق الصلاحيات`;
     }
   };
+}
+
+function showCredentialHandoffModal(credsList) {
+  if (!Array.isArray(credsList) || !credsList.length) return;
+  const shopName = (state.settings && state.settings.shopName) || 'ميكروERP';
+  const modal = document.createElement('div');
+  modal.className = 'modal-overlay';
+  modal.innerHTML = `
+    <div class="modal-content" style="max-width:520px;direction:rtl;">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:12px;">
+        <h3 style="margin:0;font-size:15.5px;font-weight:900;display:flex;align-items:center;gap:8px;">${getSvgIcon('shieldCheck', 17)} تسليم بيانات الدخول (لمرة واحدة فقط)</h3>
+        <button type="button" class="btn btn-ghost btn-xs" id="closeHandoffBtn">&times;</button>
+      </div>
+      <div style="font-size:12px;color:var(--amber-text);background:var(--amber-bg);padding:8px 11px;border-radius:7px;margin-bottom:12px;font-weight:700;">
+        كلمة المرور تم تشفيرها في Google Sheets ولن تظهر مجدداً بعد إغلاق هذه النافذة. انسخها أو أرسلها للموظف الآن.
+      </div>
+      <div style="display:flex;flex-direction:column;gap:8px;">
+        ${credsList.map((c, idx) => `
+          <div style="padding:10px 12px;border-radius:8px;background:var(--paper3);border:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+            <div>
+              <div style="font-weight:900;font-size:13px;color:var(--ink);">${escapeHtml(c.name)}</div>
+              <div class="mono" style="font-size:13.5px;font-weight:800;color:var(--primary);margin-top:2px;direction:ltr;text-align:right;">${escapeHtml(c.pass)}</div>
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn btn-outline btn-xs" data-handoff-copy="${idx}">${getSvgIcon('copy', 12)} نسخ</button>
+              <button type="button" class="btn btn-whatsapp btn-xs" data-handoff-wa="${idx}">${WA_ICON} واتساب</button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+      <div class="actions-row" style="margin-top:14px;">
+        <button type="button" class="btn btn-primary btn-sm" id="doneHandoffBtn">تم التسليم والإغلاق</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(modal);
+  const close = () => modal.remove();
+  modal.querySelector('#closeHandoffBtn').onclick = close;
+  modal.querySelector('#doneHandoffBtn').onclick = close;
+
+  const buildMsg = (c) => `مرحباً ${c.name}،\nبيانات دخولك لنظام ${shopName}:\nاسم المستخدم: ${c.name}\nكلمة المرور المؤقتة: ${c.pass}\n${c.mustChange ? '(سيُطلب منك تغيير كلمة المرور فور تسجيل الدخول الأول)' : ''}`;
+
+  modal.querySelectorAll('[data-handoff-copy]').forEach(btn => {
+    btn.onclick = async () => {
+      const c = credsList[Number(btn.dataset.handoffCopy)];
+      if (!c) return;
+      try {
+        await navigator.clipboard.writeText(buildMsg(c));
+        showToast('تم نسخ رسالة الدخول للموظف', 'success', 2000);
+      } catch (e) { showToast('انسخ كلمة المرور يدوياً', 'info'); }
+    };
+  });
+  modal.querySelectorAll('[data-handoff-wa]').forEach(btn => {
+    btn.onclick = () => {
+      const c = credsList[Number(btn.dataset.handoffWa)];
+      if (!c) return;
+      const msg = encodeURIComponent(buildMsg(c));
+      const cleanPh = String(c.phone || '').replace(/[^\d]/g, '');
+      const url = cleanPh ? `https://wa.me/${cleanPh.startsWith('0') ? '2' + cleanPh : cleanPh}?text=${msg}` : `https://wa.me/?text=${msg}`;
+      window.open(url, '_blank', 'noopener,noreferrer');
+    };
+  });
 }
 
 function renderUsersManagementPage(main){
@@ -425,18 +557,16 @@ function renderUsersManagementPage(main){
   const cashierUsers = usersList.filter(u => u.Role === 'cashier' || String(u.Sections||'').includes('pos')).length;
   const techUsers = usersList.filter(u => u.Role === 'technician' || String(u.Sections||'').includes('maintenance')).length;
 
+  const getUserKey = (u) => String(u.ID || u.Name || '');
+  let selectedUser = usersList.find(u => getUserKey(u) === state._selectedUserId) || null;
+  if(!selectedUser && state._selectedUserId){ state._selectedUserId = null; }
+  const canDeleteSelected = !!(selectedUser && String(selectedUser.Name || '').toLowerCase() !== 'admin' && (!state.user || String(state.user.name || '').toLowerCase() !== String(selectedUser.Name || '').toLowerCase()));
+
   main.innerHTML = `
     <div class="top-header">
       <div>
         <h2 class="page-title">${getSvgIcon("users", 22)} إدارة المستخدمين وتخصيص صلاحيات الشاشات</h2>
         <div class="subtitle mono" style="font-size:12px;color:var(--ink-secondary);">${totalUsers} مستخدم مسجل</div>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn btn-ghost btn-sm" id="navToAdvancesBtn">${getSvgIcon("creditCard", 13)} سلف ومشتريات الموظفين</button>
-        <button class="btn btn-ghost btn-sm" id="navToPayrollBtn">${getSvgIcon("checkCircle", 13)} مسير الرواتب الشهرية</button>
-        <button class="btn btn-ghost btn-sm" id="importTechsAsUsersBtn">${getSvgIcon("users", 13)} استيراد الفنيين كمستخدمين</button>
-        <button class="btn btn-ghost btn-sm" id="exportUsersExcelBtn">${getSvgIcon("download", 13)} تصدير CSV (Excel)</button>
-        <button class="btn btn-primary btn-sm" id="addNewUserBtn">${getSvgIcon("plus", 13)} إضافة مستخدم جديد وتخصيص الصلاحيات</button>
       </div>
     </div>
 
@@ -450,9 +580,9 @@ function renderUsersManagementPage(main){
         <div class="top-row"><span class="lbl">مدراء بصلاحيات كاملة</span><div class="icon-box">${getSvgIcon("shield", 18)}</div></div>
         <div class="num mono">${adminUsers}</div>
       </div>
-      <div class="stat-card red" style="border-color:#fca5a5;background:linear-gradient(135deg, #fff, #fef2f2);">
+      <div class="stat-card red">
         <div class="top-row"><span class="lbl">صلاحية الحذف المباشر (Superuser)</span><div class="icon-box">${getSvgIcon("key", 18)}</div></div>
-        <div class="num mono" style="color:#b91c1c;">${superUsers}</div>
+        <div class="num mono" style="color:var(--red-text);">${superUsers}</div>
       </div>
       <div class="stat-card green">
         <div class="top-row"><span class="lbl">مستخدمو نقطة البيع واليومية</span><div class="icon-box">${getSvgIcon("pos", 18)}</div></div>
@@ -465,26 +595,51 @@ function renderUsersManagementPage(main){
     </div>
 
     <div class="card">
-      <div class="table-wrap">
+      <!-- Unified Control Bar Above Table -->
+      <div class="table-control-bar" id="usersTableControlBar" role="toolbar" aria-label="شريط التحكم في جدول المستخدمين">
+        <div class="tcb-status ${selectedUser ? 'has-selection' : ''}" id="usersTcbStatus">
+          ${selectedUser
+            ? `<span>المحدد:</span><span class="tcb-selected-chip">${getSvgIcon("users", 13)} ${escapeHtml(selectedUser.Name)}</span>`
+            : `<span>اضغط على أي صف لتفعيل إجراءات المستخدم</span>`}
+        </div>
+        <div class="tcb-actions">
+          <button type="button" class="btn btn-xs btn-ghost" data-tcb-useract="advance" ${selectedUser ? '' : 'disabled'} title="صرف سلفة للمستخدم المحدد">${getSvgIcon('creditCard', 13)} سلفة</button>
+          <button type="button" class="btn btn-xs btn-purple" data-tcb-useract="statement" ${selectedUser ? '' : 'disabled'} title="كشف حساب المستخدم المحدد">${getSvgIcon('fileText', 13)} كشف حساب</button>
+          <button type="button" class="btn btn-xs btn-ghost" data-tcb-useract="resetPass" ${selectedUser ? '' : 'disabled'} title="إصدار كلمة مرور مؤقتة جديدة">${getSvgIcon('key', 13)} كلمة مرور مؤقتة</button>
+          <button type="button" class="btn btn-xs btn-ghost" data-tcb-useract="revoke" ${selectedUser ? '' : 'disabled'} title="إنهاء جميع جلسات المستخدم المحدد">${getSvgIcon('logout', 13)} طرد الجلسات</button>
+          <button type="button" class="btn btn-xs btn-primary" data-tcb-useract="edit" ${selectedUser ? '' : 'disabled'} title="تخصيص صلاحيات المستخدم المحدد">${getSvgIcon("edit", 13)} تخصيص</button>
+          <button type="button" class="btn btn-xs btn-red" data-tcb-useract="del" ${canDeleteSelected ? '' : 'disabled'} title="حذف المستخدم المحدد">${getSvgIcon('trash', 13)} حذف</button>
+          <span class="tcb-divider" aria-hidden="true"></span>
+          <button type="button" class="btn btn-xs btn-ghost" id="navToAdvancesBtn">${getSvgIcon("creditCard", 13)} سلف ومشتريات الموظفين</button>
+          <button type="button" class="btn btn-xs btn-ghost" id="navToPayrollBtn">${getSvgIcon("checkCircle", 13)} مسير الرواتب</button>
+          <button type="button" class="btn btn-xs btn-ghost" id="importTechsAsUsersBtn">${getSvgIcon("users", 13)} استيراد الفنيين</button>
+          <button type="button" class="btn btn-xs btn-ghost" id="exportUsersExcelBtn">${getSvgIcon("download", 13)} تصدير CSV</button>
+          <button type="button" class="btn btn-xs btn-primary" id="addNewUserBtn">${getSvgIcon("plus", 13)} إضافة مستخدم</button>
+        </div>
+      </div>
+
+      <div class="table-wrap table-selectable table-compact-fit">
         <table>
           <thead>
             <tr>
+              <th class="tcb-check-col" aria-label="تحديد"></th>
               <th>#</th>
               <th>اسم المستخدم</th>
               <th>المسمى / الدور</th>
               <th>الراتب الأساسي</th>
-              <th>سقف مشتريات الآجل</th>
+              <th>سقف الآجل</th>
               <th>سلف قائمة</th>
               <th>مشتريات آجلة</th>
               <th>صلاحية Superuser</th>
               <th>أمان الحساب</th>
               <th>الشاشات المسموح بها</th>
               <th>ملاحظات</th>
-              <th>الإجراءات والمعاملات</th>
             </tr>
           </thead>
           <tbody>
             ${usersList.map((u, idx)=>{
+              const uKey = getUserKey(u);
+              const isSelected = selectedUser && getUserKey(selectedUser) === uKey;
               const secs = Array.isArray(u.Sections) ? u.Sections : String(u.Sections||'').split(',').map(s=>s.trim()).filter(Boolean);
               const isAdmin = u.Role === 'admin';
               const isSuper = isAdmin || !!u.Superuser || !!u.superuser;
@@ -493,58 +648,61 @@ function renderUsersManagementPage(main){
                 : { salary: Number(u.Salary)||0, purchasesCreditLimit: Number(u.PurchasesCreditLimit)||0, advancesBalance: 0, purchasesBalance: 0, totalDueFromEmployee: 0 };
 
               return `
-                <tr>
+                <tr class="selectable-row ${isSelected ? 'selected-row' : ''}" data-select-uid="${escapeHtml(uKey)}">
+                  <td class="tcb-check-col">
+                    <input type="radio" class="tcb-radio" name="selectedUserRow" value="${escapeHtml(uKey)}" ${isSelected ? 'checked' : ''} aria-label="تحديد ${escapeHtml(u.Name)}">
+                  </td>
                   <td class="mono" style="color:var(--ink-secondary);">${idx+1}</td>
                   <td>
-                    <div style="font-weight:900;font-size:13.5px;color:var(--ink);">${escapeHtml(u.Name)}</div>
-                    ${u.ID ? `<div class="mono" style="font-size:10.5px;color:var(--slate-400);">${escapeHtml(u.ID)}</div>` : ''}
+                    <div style="font-weight:900;font-size:13px;color:var(--ink);white-space:nowrap;">${escapeHtml(u.Name)}</div>
+                    ${u.ID ? `<div class="mono" style="font-size:10px;color:var(--ink-secondary);">${escapeHtml(u.ID)}</div>` : ''}
                   </td>
                   <td>
-                    <span class="status-badge ${isAdmin ? 'st-done' : 'st-check'}" style="font-size:11px;">
+                    <span class="status-badge ${isAdmin ? 'st-done' : 'st-check'}" style="font-size:10.5px;white-space:nowrap;">
                       ${isAdmin ? 'مدير عام' : (u.Role === 'cashier' ? 'كاشير مبيعات' : (u.Role === 'technician' ? 'فني صيانة' : (u.Role === 'accountant' ? 'محاسب مالي' : (u.Role === 'storekeeper' ? 'أمين مخزن' : escapeHtml(u.Role)))))}
                     </span>
                   </td>
-                  <td class="mono font-bold" style="color:var(--ink);">${b.salary.toLocaleString()} ج.م</td>
-                  <td class="mono font-bold" style="color:#0284c7;">${b.purchasesCreditLimit.toLocaleString()} ج.م</td>
-                  <td class="mono font-bold" style="color:${b.advancesBalance>0?'#b45309':'var(--ink-secondary)'};">
+                  <td class="mono font-bold" style="color:var(--ink);white-space:nowrap;">${b.salary.toLocaleString()} ج.م</td>
+                  <td class="mono font-bold" style="color:#0284c7;white-space:nowrap;">${b.purchasesCreditLimit.toLocaleString()} ج.م</td>
+                  <td class="mono font-bold" style="color:${b.advancesBalance>0?'#b45309':'var(--ink-secondary)'};white-space:nowrap;">
                     ${b.advancesBalance>0 ? `<span class="badge red">${b.advancesBalance.toLocaleString()} ج.م</span>` : '0.00'}
                   </td>
-                  <td class="mono font-bold" style="color:${b.purchasesBalance>0?'#9d174d':'var(--ink-secondary)'};">
+                  <td class="mono font-bold" style="color:${b.purchasesBalance>0?'#9d174d':'var(--ink-secondary)'};white-space:nowrap;">
                     ${b.purchasesBalance>0 ? `<span class="badge orange">${b.purchasesBalance.toLocaleString()} ج.م</span>` : '0.00'}
                   </td>
-                  <td>
+                  <td style="white-space:nowrap;">
                     ${isSuper ? `
-                      <span class="status-badge" style="background:#fee2e2;color:#991b1b;border:1px solid #fecaca;font-size:11px;font-weight:900;display:inline-flex;align-items:center;gap:4px;">
+                      <span class="status-badge" style="background:#fee2e2;color:#991b1b;border:1px solid #fecaca;font-size:10.5px;font-weight:900;display:inline-flex;align-items:center;gap:4px;">
                         Superuser (مباشر)
                       </span>
                     ` : `
-                      <span class="status-badge" style="background:var(--paper3);color:var(--ink-secondary);border:1px solid var(--line);font-size:11px;display:inline-flex;align-items:center;gap:4px;">
+                      <span class="status-badge" style="background:var(--paper3);color:var(--ink-secondary);border:1px solid var(--line);font-size:10.5px;display:inline-flex;align-items:center;gap:4px;">
                         يتطلب إذن المدير
                       </span>
                     `}
                   </td>
-                  <td>
-                    <span class="status-badge st-done" style="font-size:11px;display:inline-flex;align-items:center;gap:4px;">
-                      ${getSvgIcon('lock', 12)} مُشفَّرة ومؤمَّنة
-                    </span>
+                  <td style="white-space:nowrap;">
+                    ${(() => {
+                      const h = (typeof getUserAuthHealth === 'function') ? getUserAuthHealth(u) : { label: 'مشفّر', tone: 'green', icon: 'shieldCheck' };
+                      return `
+                        <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+                          <span class="auth-health-badge tone-${h.tone}">${getSvgIcon(h.icon, 11)} ${escapeHtml(h.label)}</span>
+                          ${u.PinEnabled ? `<span class="auth-health-badge tone-blue">PIN</span>` : ''}
+                        </div>
+                      `;
+                    })()}
                   </td>
                   <td>
-                    <div style="display:flex;gap:4px;flex-wrap:wrap;max-width:280px;">
-                      ${secs.length === 0 ? '<span style="color:var(--red);font-size:11px;">لا توجد شاشات</span>' : secs.map(s => {
-                        const info = SECTION_INFO[s] || { label: s, icon: getSvgIcon('folder', 14) };
-                        return `<span class="status-badge" style="background:var(--paper3);border:1px solid var(--line);font-size:10.5px;padding:2px 6px;">${info.icon} ${info.label}</span>`;
-                      }).join('')}
+                    <div style="display:flex;gap:3px;flex-wrap:wrap;max-width:180px;">
+                      ${secs.length === 0 ? '<span style="color:var(--red);font-size:11px;">لا توجد شاشات</span>' : (
+                        secs.slice(0, 3).map(s => {
+                          const info = SECTION_INFO[s] || { label: s, icon: getSvgIcon('folder', 12) };
+                          return `<span class="status-badge" style="background:var(--paper3);border:1px solid var(--line);font-size:10px;padding:1px 5px;white-space:nowrap;">${info.label}</span>`;
+                        }).join('') + (secs.length > 3 ? `<span class="status-badge mono" style="background:var(--primary-light);color:var(--primary-text);font-size:10px;padding:1px 5px;" title="${escapeHtml(secs.join(', '))}">+${secs.length - 3}</span>` : '')
+                      )}
                     </div>
                   </td>
-                  <td style="font-size:11.5px;color:var(--ink-secondary);">${escapeHtml(u.Notes || '-')}</td>
-                  <td class="row-actions" style="white-space:nowrap;">
-                    <button class="btn btn-xs btn-ghost" data-useract="advance" data-uname="${escapeHtml(u.Name)}" title="صرف سلفة للموظف">${getSvgIcon('creditCard', 13)} سلفة</button>
-                    <button class="btn btn-xs btn-purple" data-useract="statement" data-uname="${escapeHtml(u.Name)}" title="كشف حساب الموظف">${getSvgIcon('fileText', 13)} كشف حساب</button>
-                    <button class="btn btn-xs btn-primary" data-useract="edit" data-uid="${escapeHtml(u.ID||u.Name)}">${getSvgIcon("edit", 13)} تخصيص</button>
-                    ${u.Name !== 'admin' && (!state.user || state.user.name !== u.Name) ? `
-                      <button class="btn btn-xs btn-red" data-useract="del" data-uid="${escapeHtml(u.ID||u.Name)}">${getSvgIcon('trash', 13)}</button>
-                    ` : ''}
-                  </td>
+                  <td style="font-size:11px;color:var(--ink-secondary);max-width:160px;">${escapeHtml(u.Notes || '-')}</td>
                 </tr>
               `;
             }).join('')}
@@ -553,6 +711,39 @@ function renderUsersManagementPage(main){
       </div>
     </div>
   `;
+
+  function updateUsersControlBarUI(){
+    const u = usersList.find(x => getUserKey(x) === state._selectedUserId) || null;
+    const statusEl = document.getElementById('usersTcbStatus');
+    if(statusEl){
+      statusEl.className = `tcb-status ${u ? 'has-selection' : ''}`;
+      statusEl.innerHTML = u
+        ? `<span>المحدد:</span><span class="tcb-selected-chip">${getSvgIcon("users", 13)} ${escapeHtml(u.Name)}</span>`
+        : `<span>اضغط على أي صف لتفعيل إجراءات المستخدم</span>`;
+    }
+    const canDel = !!(u && String(u.Name || '').toLowerCase() !== 'admin' && (!state.user || String(state.user.name || '').toLowerCase() !== String(u.Name || '').toLowerCase()));
+    main.querySelectorAll('[data-tcb-useract]').forEach(b => {
+      const a = b.dataset.tcbUseract;
+      b.disabled = (a === 'del') ? !canDel : !u;
+    });
+    main.querySelectorAll('tr[data-select-uid]').forEach(tr => {
+      const match = tr.dataset.selectUid === state._selectedUserId;
+      tr.classList.toggle('selected-row', match);
+      const radio = tr.querySelector('input.tcb-radio');
+      if(radio) radio.checked = match;
+    });
+  }
+
+  main.querySelectorAll('tr[data-select-uid]').forEach(tr => {
+    tr.onclick = () => {
+      state._selectedUserId = tr.dataset.selectUid;
+      updateUsersControlBarUI();
+    };
+    tr.ondblclick = () => {
+      const u = usersList.find(x => getUserKey(x) === tr.dataset.selectUid);
+      if(u) openUserModal(u);
+    };
+  });
 
   // Buttons
   document.getElementById('addNewUserBtn').onclick = ()=>openUserModal();
@@ -586,64 +777,117 @@ function renderUsersManagementPage(main){
   if(importTechBtn){
     importTechBtn.onclick = async ()=>{
       const techs = state.technicians || [];
-      let addedCount = 0;
+      const createdCreds = [];
+      let failCount = 0;
       for(const t of techs){
         if(!state.users.some(u => u.Name.toLowerCase() === t.toLowerCase())){
-          // Generate a random 8-char temporary password for each auto-imported account
-          const tempPass = Array.from(crypto.getRandomValues(new Uint8Array(4))).map(b => b.toString(16).padStart(2,'0')).join('');
-          await saveUserRemote({
-            ID: 'usr_' + Date.now() + '_' + Math.floor(Math.random()*1000),
-            Name: t,
-            Password: tempPass,
-            Role: 'technician',
-            Sections: 'maintenance',
-            Notes: 'تم استيراده تلقائياً من قائمة الفنيين — يرجى تغيير كلمة المرور'
-          });
-          addedCount++;
+          const tempPass = Array.from(crypto.getRandomValues(new Uint8Array(6))).map(b => b.toString(16).padStart(2,'0')).join('').slice(0, 10);
+          try {
+            await saveUserRemote({
+              ID: 'usr_' + Date.now() + '_' + Math.floor(Math.random()*1000),
+              Name: t,
+              Password: tempPass,
+              Role: 'technician',
+              Sections: 'maintenance',
+              Notes: 'تم استيراده تلقائياً من قائمة الفنيين — يرجى تغيير كلمة المرور'
+            });
+            createdCreds.push({ name: t, pass: tempPass });
+          } catch(err){
+            failCount++;
+            console.warn('importTechsAsUsersBtn error for', t, err);
+          }
         }
       }
-      if(addedCount > 0){
-        showToast(`تم استيراد ${addedCount} فني كحسابات مستخدمين بنجاح`, 'success');
+      if(createdCreds.length > 0){
+        const credModal = document.createElement('div');
+        credModal.className = 'modal-overlay';
+        credModal.innerHTML = `<div class="modal-content" style="max-width:480px;">
+          <h3 style="margin-top:0;">تم استيراد ${createdCreds.length} فني — احفظ كلمات المرور المؤقتة</h3>
+          <div style="font-size:12px;color:var(--ink-secondary);margin-bottom:10px;">تظهر كلمات المرور مرة واحدة فقط. يرجى تسليمها وتغييرها فور أول دخول.</div>
+          <div class="table-wrap"><table><thead><tr><th>المستخدم</th><th>كلمة المرور المؤقتة</th></tr></thead><tbody>
+            ${createdCreds.map(c => `<tr><td><b>${escapeHtml(c.name)}</b></td><td class="mono font-bold">${escapeHtml(c.pass)}</td></tr>`).join('')}
+          </tbody></table></div>
+          ${failCount ? `<div style="color:var(--red);font-size:12px;margin-top:8px;">فشل استيراد ${failCount} حساب.</div>` : ''}
+          <div class="actions-row" style="margin-top:12px;"><button class="btn btn-primary btn-sm" id="closeCredsBtn">تم الحفظ</button></div>
+        </div>`;
+        document.body.appendChild(credModal);
+        credModal.querySelector('#closeCredsBtn').onclick = () => credModal.remove();
         renderUsersManagementPage(main);
+      } else if(failCount > 0){
+        showToast(`تعذر استيراد ${failCount} فني`, 'error');
       } else {
         showToast('جميع الفنيين مسجلون بالفعل كمستخدمين', 'info');
       }
     };
   }
 
-  // Row actions
-  main.querySelectorAll('[data-useract]').forEach(btn => {
+  // Unified Control Bar actions
+  main.querySelectorAll('[data-tcb-useract]').forEach(btn => {
     btn.onclick = async ()=>{
-      const uid = btn.dataset.uid;
-      const uname = btn.dataset.uname;
-      const act = btn.dataset.useract;
+      const u = usersList.find(x => getUserKey(x) === state._selectedUserId);
+      if(!u){
+        showToast('يرجى تحديد مستخدم من الجدول أولاً', 'warning');
+        return;
+      }
+      const act = btn.dataset.tcbUseract;
 
       if(act === 'advance'){
         if(typeof openDisburseAdvanceModal === 'function'){
-          openDisburseAdvanceModal(uname, () => renderUsersManagementPage(main));
+          openDisburseAdvanceModal(u.Name, () => renderUsersManagementPage(main));
         }
         return;
       }
 
       if(act === 'statement'){
         if(typeof openEmployeeStatementModal === 'function'){
-          openEmployeeStatementModal(uname);
+          openEmployeeStatementModal(u.Name);
         }
         return;
       }
 
-      const u = state.users.find(x => (x.ID && x.ID === uid) || x.Name === uid);
-      if(!u) return;
+      if(act === 'resetPass'){
+        if(!navigator.onLine){ showToast('إصدار كلمة مرور مؤقتة يتطلب اتصالاً مباشراً بالسحابة', 'warning'); return; }
+        const tmp = (typeof generateTempPassword === 'function') ? generateTempPassword(12) : ('Mk-' + Date.now().toString(36));
+        if(!confirm(`سيتم توليد كلمة مرور مؤقتة جديدة للمستخدم (${u.Name}) وإنهاء جميع جلساته الحالية مع إلزامه بتغييرها عند الدخول القادم. متابعة؟`)) return;
+        try {
+          if(typeof resetUserPasswordRemote === 'function'){
+            await resetUserPasswordRemote({ userId: u.ID || '', username: u.Name, tempPassword: tmp, mustChangePassword: true });
+          } else {
+            await saveUserRemote({ ...u, Password: tmp, MustChangePassword: true });
+          }
+          u.MustChangePassword = true;
+          u.PasswordState = 'must_change';
+          showCredentialHandoffModal([{ name: u.Name, pass: tmp, phone: u.Phone || '', mustChange: true }]);
+          renderUsersManagementPage(main);
+        } catch(err){
+          showToast('تعذر إعادة تعيين كلمة المرور: ' + (err.message || err), 'error');
+        }
+        return;
+      }
+
+      if(act === 'revoke'){
+        if(!navigator.onLine){ showToast('إنهاء الجلسات يتطلب اتصالاً بالسحابة', 'warning'); return; }
+        if(!confirm(`إنهاء جميع الجلسات النشطة للمستخدم (${u.Name}) على كافة الأجهزة؟`)) return;
+        try {
+          if(typeof revokeUserSessionsRemote === 'function'){
+            await revokeUserSessionsRemote(u.Name);
+            showToast(`تم إنهاء كافة جلسات (${u.Name}) بنجاح`, 'success');
+          }
+        } catch(err){
+          showToast('تعذر إنهاء الجلسات: ' + (err.message || err), 'error');
+        }
+        return;
+      }
 
       if(act === 'edit'){
         openUserModal(u);
       }
       if(act === 'del'){
-        if(u.Name.toLowerCase() === 'admin'){
+        if(String(u.Name || '').toLowerCase() === 'admin'){
           showToast('لا يمكن حذف حساب المدير العام الأساسي للنظام', 'error');
           return;
         }
-        if(state.user && (state.user.name.toLowerCase() === u.Name.toLowerCase() || (u.ID && state.user.id === u.ID))){
+        if(state.user && (String(state.user.name || '').toLowerCase() === String(u.Name || '').toLowerCase() || (u.ID && state.user.id === u.ID))){
           showToast('لا يمكنك حذف حسابك الحالي أثناء تسجيل الدخول به', 'error');
           return;
         }
@@ -774,7 +1018,7 @@ function renderAuditSectionApp(app){
 /* ---------------- Audit & Control Center (مركز الرقابة والتدقيق وتصاريح العمليات) ---------------- */
 
 async function fetchServerAuditLogs(){
-  if(state.user && state.user.role === 'admin'){
+  if(state.user && (state.user.role === 'admin' || !!state.user.superuser || !!state.user.Superuser)){
     try {
       const res = await apiGet('getAuditLog');
       if(res && res.ok && Array.isArray(res.logs)){
@@ -782,12 +1026,12 @@ async function fetchServerAuditLogs(){
           id: r.RowHash || ('srv_' + r.Timestamp),
           timestamp: r.Timestamp ? new Date(r.Timestamp).toISOString() : new Date().toISOString(),
           user: r.User || 'نظام',
-          role: 'admin',
+          role: r.Role || 'staff',
           action: r.Action || '',
           section: r.RefType || '',
           details: r.Details || '',
           refId: r.ReceiptID || '',
-          status: 'success',
+          status: r.Status || 'success',
           rowHash: r.RowHash || ''
         })).reverse();
         setCache('audit_logs', state.auditLogs);
@@ -802,21 +1046,21 @@ function exportAuditLogsToExcel(list){
   const headers = ['#', 'التاريخ والوقت', 'المستخدم', 'الدور', 'نوع العملية', 'القسم', 'البيان والتفاصيل', 'المرجع', 'الحالة'];
   const rows = (list || []).map((l, idx) => [
     idx + 1,
-    new Date(l.timestamp).toLocaleString('ar-EG'),
-    l.user || '',
-    l.role === 'admin' ? 'مدير عام' : 'موظف',
-    l.action || '',
-    l.section || '',
-    l.details || '',
-    l.refId || '',
-    l.status || ''
+    _usrCsvCell(new Date(l.timestamp).toLocaleString('ar-EG')),
+    _usrCsvCell(l.user || ''),
+    _usrCsvCell(l.role === 'admin' ? 'مدير عام' : 'موظف'),
+    _usrCsvCell(l.action || ''),
+    _usrCsvCell(l.section || ''),
+    _usrCsvCell(l.details || ''),
+    _usrCsvCell(l.refId || ''),
+    _usrCsvCell(l.status || '')
   ]);
-  downloadCSV(`audit_logs_${new Date().toISOString().slice(0,10)}.csv`, headers, rows);
+  downloadCSV(`audit_logs_${_usrToday()}.csv`, headers, rows);
 }
 
 function renderAuditCenterPage(main){
-  if(state.user && state.user.role !== 'admin'){
-    main.innerHTML = `<div class="empty">عفواً: قسم الرقابة وتصاريح العمليات مقصور على المدير العام فقط.</div>`;
+  if(!canUserAccessSection('audit')){
+    main.innerHTML = `<div class="empty">عفواً: قسم الرقابة وتصاريح العمليات غير متاح لهذا الحساب.</div>`;
     return;
   }
 
@@ -1211,34 +1455,58 @@ function renderAuditCenterPage(main){
 
       btn.disabled = true; btn.textContent = 'جارٍ التنفيذ...';
       try {
-        // Execute the actual deletion based on entityType
-        if(req.entityType.includes('إيصال')){
-          await deleteReceiptRemote(req.entityId);
-          state.receipts = (state.receipts||[]).filter(x => x.id !== req.entityId);
-        } else if(req.entityType.includes('فاتورة')){
-          await deleteInvoiceRemote(req.entityId);
-          state.invoices = (state.invoices||[]).filter(x => x.ID !== req.entityId);
-        } else if(req.entityType.includes('مخزن') || req.entityType.includes('صنف')){
-          await deleteInventoryItemRemote(req.entityId);
-          state.inventory = (state.inventory||[]).filter(x => x.ID !== req.entityId);
-        } else if(req.entityType.includes('مصروف') || req.entityType.includes('يومية')){
-          await deleteExpenseRemote(req.entityId);
-          state.expenses = (state.expenses||[]).filter(x => x.ID !== req.entityId);
+        const eType = String(req.entityType || '');
+        const extraOpts = req.supervisorAuthToken ? { supervisorAuthToken: req.supervisorAuthToken } : undefined;
+        let delRes = null;
+
+        // Execute the actual deletion/reversal based on entityType
+        if(eType.includes('إيصال')){
+          delRes = await deleteReceiptRemote(req.entityId, extraOpts);
+          if(delRes && delRes.ok === false) throw new Error(delRes.error || 'فشل حذف الإيصال');
+          state.receipts = (state.receipts||[]).filter(x => String(x.id) !== String(req.entityId));
+        } else if(eType.includes('فاتورة')){
+          delRes = await deleteInvoiceRemote(req.entityId, extraOpts);
+          if(delRes && delRes.ok === false) throw new Error(delRes.error || 'فشل حذف الفاتورة');
+          state.invoices = (state.invoices||[]).filter(x => String(x.ID) !== String(req.entityId));
+        } else if(eType.includes('مخزن') || eType.includes('صنف')){
+          delRes = await deleteInventoryItemRemote(req.entityId, extraOpts);
+          if(delRes && delRes.ok === false) throw new Error(delRes.error || 'فشل حذف الصنف');
+          state.inventory = (state.inventory||[]).filter(x => String(x.ID) !== String(req.entityId));
+        } else if(eType.includes('دفعة')){
+          delRes = await deletePaymentRemote(req.entityId);
+          if(delRes && delRes.ok === false) throw new Error(delRes.error || 'فشل حذف الدفعة');
+        } else if(eType.includes('مستخدم')){
+          delRes = await deleteUserRemote(req.entityId);
+          if(delRes && delRes.ok === false) throw new Error(delRes.error || 'فشل حذف المستخدم');
+        } else if(eType.includes('مصروف') || eType.includes('يومية') || eType.includes('حركة')){
+          delRes = await deleteExpenseRemote(req.entityId, extraOpts);
+          if(delRes && delRes.ok === false) throw new Error(delRes.error || 'فشل حذف الحركة');
+          state.expenses = (state.expenses||[]).filter(x => String(x.ID) !== String(req.entityId));
+        } else if(eType.includes('قيد') && typeof reverseJournalEntryRemote === 'function'){
+          delRes = await reverseJournalEntryRemote(req.entityId, `اعتماد عكس قيد بطلب ${req.reqUser}`);
+          if(delRes && delRes.ok === false) throw new Error(delRes.error || 'فشل عكس القيد');
+        } else {
+          throw new Error(`نوع العنصر غير مدعوم للتنفيذ التلقائي: ${eType}`);
         }
 
         req.status = 'approved';
-        req.resolvedBy = state.user.name;
+        req.resolvedBy = state.user ? state.user.name : 'المدير العام';
         req.resolvedAt = new Date().toISOString();
         setCache('auth_requests', state.authRequests);
-        try { localStorage.setItem('microerp_auth_requests', JSON.stringify(state.authRequests)); } catch(e){}
+        if(typeof safeLocalStorageSet === 'function') safeLocalStorageSet('microerp_auth_requests', state.authRequests);
+        else { try { localStorage.setItem('microerp_auth_requests', JSON.stringify(state.authRequests)); } catch(e){} }
 
-        recordAuditLog('اعتماد تصريح حذف', req.entityType, `تم اعتماد حذف (${req.entityTitle}) المطلوب من الموظف (${req.reqUser}) بواسطة المدير (${state.user.name})`, req.entityId, 'معتمد');
+        recordAuditLog('اعتماد تصريح حذف', eType, `تم اعتماد حذف (${req.entityTitle}) المطلوب من الموظف (${req.reqUser}) بواسطة المدير (${req.resolvedBy})`, req.entityId, (delRes && (delRes.queued || delRes.offline)) ? 'في انتظار المزامنة' : 'معتمد');
 
-        showToast(`تم اعتماد الطلب وحذف (${req.entityTitle}) بنجاح`, 'success');
+        if(delRes && (delRes.queued || delRes.offline)){
+          showToast(`تم اعتماد الطلب ووضع الحذف في طابور المزامنة (${req.entityTitle})`, 'warning');
+        } else {
+          showToast(`تم اعتماد الطلب وحذف (${req.entityTitle}) بنجاح`, 'success');
+        }
         renderAuditCenterPage(main);
       } catch(err){
-        showToast('تعذر تنفيذ الحذف: ' + err.message, 'error');
-        btn.disabled = false; btn.textContent = '${getSvgIcon("check", 13)} موافقة واعتماد الحذف الآن';
+        showToast('تعذر تنفيذ الحذف: ' + (err.message || err), 'error');
+        btn.disabled = false; btn.innerHTML = `${getSvgIcon("check", 13)} موافقة واعتماد الحذف الآن`;
       }
     };
   });
@@ -1260,12 +1528,13 @@ function renderAuditCenterPage(main){
       if(!ok) return;
 
       req.status = 'rejected';
-      req.resolvedBy = state.user.name;
+      req.resolvedBy = state.user ? state.user.name : 'المدير العام';
       req.resolvedAt = new Date().toISOString();
       setCache('auth_requests', state.authRequests);
-      try { localStorage.setItem('microerp_auth_requests', JSON.stringify(state.authRequests)); } catch(e){}
+      if(typeof safeLocalStorageSet === 'function') safeLocalStorageSet('microerp_auth_requests', state.authRequests);
+      else { try { localStorage.setItem('microerp_auth_requests', JSON.stringify(state.authRequests)); } catch(e){} }
 
-      recordAuditLog('رفض تصريح حذف', req.entityType, `تم رفض طلب حذف (${req.entityTitle}) المطلوب من الموظف (${req.reqUser}) بواسطة المدير (${state.user.name})`, req.entityId, 'مرفوض');
+      recordAuditLog('رفض تصريح حذف', req.entityType, `تم رفض طلب حذف (${req.entityTitle}) المطلوب من الموظف (${req.reqUser}) بواسطة المدير (${req.resolvedBy})`, req.entityId, 'مرفوض');
 
       showToast(`تم رفض طلب الحذف`, 'info');
       renderAuditCenterPage(main);

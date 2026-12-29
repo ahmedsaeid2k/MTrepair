@@ -35,10 +35,9 @@ function renderAiMarkdownToHtml(md){
 
 async function callGeminiAI(options = {}){
   const cfg = getGeminiSettings();
-  const apiKey = (options.apiKey || cfg.apiKey || '').trim();
-  if(!apiKey){
-    const err = new Error('لم يتم إدخال مفتاح Google Gemini API بعد. يرجى ضبط المفتاح في قسم الإعدادات > الذكاء الاصطناعي.');
-    err.code = 'NO_API_KEY';
+  if(cfg.enabled === false && !options.ignoreEnabledFlag){
+    const err = new Error('ميزة الذكاء الاصطناعي معطّلة حالياً من الإعدادات.');
+    err.code = 'AI_DISABLED';
     throw err;
   }
 
@@ -46,6 +45,7 @@ async function callGeminiAI(options = {}){
   const temperature = options.temperature != null ? options.temperature : (cfg.temperature ?? 0.7);
   const maxTokens = options.maxTokens || 2048;
   const systemPrompt = options.systemPrompt || cfg.systemInstruction || DEFAULT_GEMINI_SETTINGS.systemInstruction;
+  const timeoutMs = Number(options.timeoutMs) || 25000;
 
   let contents = [];
   if(Array.isArray(options.contents) && options.contents.length > 0){
@@ -70,39 +70,81 @@ async function callGeminiAI(options = {}){
     };
   }
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+  const apiKey = (options.apiKey || cfg.apiKey || '').trim();
+  const useBackendProxy = !options.apiKey && (cfg.useBackendProxy === true || !apiKey) && typeof apiPostDirect === 'function';
 
-  let response;
-  try {
-    response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(requestBody)
-    });
-  } catch(netErr){
-    throw new Error('تعذر الاتصال بخوادم Google Gemini. يرجى التحقق من اتصال الإنترنت.');
-  }
+  let data = {};
+  if(useBackendProxy && !apiKey){
+    // Prefer backend proxy (key stored securely in GAS PropertiesService, never sent from client)
+    try {
+      const proxyRes = await apiPostDirect('proxyGeminiRequest', { model, requestBody }, timeoutMs);
+      if(proxyRes && proxyRes.ok && proxyRes.data){
+        data = proxyRes.data;
+      } else if(proxyRes && proxyRes.error){
+        throw new Error(proxyRes.error);
+      } else {
+        const err = new Error('لم يتم إدخال مفتاح Google Gemini API بعد. يرجى ضبط المفتاح في قسم الإعدادات > الذكاء الاصطناعي.');
+        err.code = 'NO_API_KEY';
+        throw err;
+      }
+    } catch(proxyErr){
+      if(proxyErr && proxyErr.code === 'NO_API_KEY') throw proxyErr;
+      const err = new Error('لم يتم إدخال مفتاح Google Gemini API أو تعذر الاتصال بالخادم الوسيط.');
+      err.code = 'NO_API_KEY';
+      throw err;
+    }
+  } else {
+    if(!apiKey){
+      const err = new Error('لم يتم إدخال مفتاح Google Gemini API بعد. يرجى ضبط المفتاح في قسم الإعدادات > الذكاء الاصطناعي.');
+      err.code = 'NO_API_KEY';
+      throw err;
+    }
 
-  const data = await response.json().catch(() => ({}));
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const controller = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
-  if(!response.ok){
-    const apiError = data.error || {};
-    const errMsg = apiError.message || 'خطأ غير معروف أثناء استدعاء الذكاء الاصطناعي';
-    const status = apiError.status || '';
+    let response;
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey
+        },
+        body: JSON.stringify(requestBody),
+        signal: controller ? controller.signal : undefined
+      });
+    } catch(netErr){
+      if(netErr && netErr.name === 'AbortError'){
+        throw new Error('انتهت مهلة الاتصال بخوادم Google Gemini (Timeout). يرجى المحاولة مرة أخرى.');
+      }
+      throw new Error('تعذر الاتصال بخوادم Google Gemini. يرجى التحقق من اتصال الإنترنت.');
+    } finally {
+      if(timer) clearTimeout(timer);
+    }
 
-    if(errMsg.toLowerCase().includes('api key') || errMsg.includes('API_KEY_INVALID') || (status === 'INVALID_ARGUMENT' && errMsg.includes('API_KEY'))){
-      throw new Error('مفتاح Google Gemini API غير صالح. يرجى التأكد من نسخه بشكل صحيح من Google AI Studio.');
+    data = await response.json().catch(() => ({}));
+
+    if(!response.ok){
+      const apiError = data.error || {};
+      const errMsg = apiError.message || 'خطأ غير معروف أثناء استدعاء الذكاء الاصطناعي';
+      const status = apiError.status || '';
+
+      if(errMsg.toLowerCase().includes('api key') || errMsg.includes('API_KEY_INVALID') || (status === 'INVALID_ARGUMENT' && errMsg.includes('API_KEY'))){
+        throw new Error('مفتاح Google Gemini API غير صالح. يرجى التأكد من نسخه بشكل صحيح من Google AI Studio.');
+      }
+      if(status === 'RESOURCE_EXHAUSTED' || response.status === 429){
+        throw new Error('تم تجاوز حد الاستخدام المسموح لنموذج Gemini مؤقتاً (Rate Limit). يرجى المحاولة بعد قليل.');
+      }
+      if(response.status === 503 || errMsg.includes('high demand') || errMsg.includes('overloaded')){
+        throw new Error('خوادم Google تواجه ضغطاً مؤقتاً حالياً (503). يرجى المحاولة بعد قليل أو تجربة نموذج gemini-2.5-flash-lite.');
+      }
+      if(response.status === 404 || errMsg.includes('models/')){
+        throw new Error(`النموذج (${model}) غير متاح لحسابك. يرجى اختيار gemini-2.5-flash من الإعدادات.`);
+      }
+      throw new Error(`خطأ Gemini (${response.status}): ${errMsg}`);
     }
-    if(status === 'RESOURCE_EXHAUSTED' || response.status === 429){
-      throw new Error('تم تجاوز حد الاستخدام المسموح لنموذج Gemini مؤقتاً (Rate Limit). يرجى المحاولة بعد قليل.');
-    }
-    if(response.status === 503 || errMsg.includes('high demand') || errMsg.includes('overloaded')){
-      throw new Error('خوادم Google تواجه ضغطاً مؤقتاً حالياً (503). يرجى المحاولة بعد قليل أو تجربة نموذج gemini-2.5-flash-lite.');
-    }
-    if(response.status === 404 || errMsg.includes('models/')){
-      throw new Error(`النموذج (${model}) غير متاح لحسابك. يرجى اختيار gemini-2.5-flash من الإعدادات.`);
-    }
-    throw new Error(`خطأ Gemini (${response.status}): ${errMsg}`);
   }
 
   const candidate = data.candidates && data.candidates[0];
@@ -188,10 +230,14 @@ async function generateSmartCostEstimateDraft(rawR, currentNotes = ''){
 
   try {
     const drafted = await callGeminiAI({ prompt, maxTokens: 1500, temperature: 0.4 });
-    return drafted.trim().replace(/^["']|["']$/g, '');
+    return { text: drafted.trim().replace(/^["']|["']$/g, ''), source: 'ai' };
   } catch(err) {
     console.warn('Gemini API call failed or no key set, falling back to offline expert hardware diagnosis engine:', err);
-    return generateOfflineExpertCostDraft(r, currentNotes);
+    return {
+      text: generateOfflineExpertCostDraft(r, currentNotes),
+      source: 'offline_template',
+      error: err && err.message ? err.message : ''
+    };
   }
 }
 
@@ -296,8 +342,8 @@ function openAiDiagnosisModal(rawR){
           <div>
             <h3 style="margin:0;font-size:16px;color:var(--ink);display:flex;align-items:center;gap:8px;">
               المساعد الذكي لتشخيص الأعطال
-              <span class="mono" style="background:rgba(124,58,237,0.1);color:#7c3aed;font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;border:1px solid rgba(124,58,237,0.25);">
-                ${cfg.model || 'gemini-2.5-flash'}
+              <span class="mono" style="background:rgba(124,58,237,0.1);color:#6d28d9;font-size:11px;font-weight:700;padding:2px 8px;border-radius:6px;border:1px solid rgba(124,58,237,0.25);">
+                ${escapeHtml(cfg.model || 'gemini-2.5-flash')}
               </span>
             </h3>
             <div style="font-size:11.5px;color:var(--ink-secondary);margin-top:2px;">
@@ -305,7 +351,7 @@ function openAiDiagnosisModal(rawR){
             </div>
           </div>
         </div>
-        <button class="btn btn-ghost btn-sm" id="closeAiDiagModal" style="border-radius:50%;width:32px;height:32px;padding:0;display:flex;align-items:center;justify-content:center;">&times;</button>
+        <button class="btn btn-ghost btn-sm" id="closeAiDiagModal" aria-label="إغلاق" style="border-radius:50%;width:32px;height:32px;padding:0;display:flex;align-items:center;justify-content:center;">&times;</button>
       </div>
 
       <!-- Device Summary Bar -->
@@ -447,14 +493,21 @@ function openAiDiagnosisModal(rawR){
     insertToNotesBtn.onclick = async () => {
       if(!lastDiagnosisText) return;
       const summaryLine = `[تشخيص AI - ${new Date().toLocaleDateString('ar-EG')}]: ${lastDiagnosisText.replace(/\n+/g, ' ').substring(0, 300)}...`;
-      r.notes = (r.notes ? r.notes + '\n\n' : '') + summaryLine;
+      r.faultNotes = (r.faultNotes ? r.faultNotes + '\n\n' : '') + summaryLine;
+      r.updatedAt = new Date().toISOString();
       const idx = (state.receipts || []).findIndex(x => String(x.id) === String(r.id));
       if(idx > -1) state.receipts[idx] = r;
       setCache('receipts', state.receipts);
       try {
-        await saveReceiptRemote(r);
-      } catch(e){}
-      showToast('تم إدراج ملخص التشخيص في ملاحظات الإيصال بنجاح', 'success');
+        const res = await saveReceiptRemote(r);
+        if(res && (res.queued || res.offline)){
+          showToast('تم إدراج ملخص التشخيص محلياً وفي طابور المزامنة', 'warning');
+        } else {
+          showToast('تم إدراج ملخص التشخيص في ملاحظات الفحص بالإيصال بنجاح', 'success');
+        }
+      } catch(e){
+        showToast('تم الحفظ محلياً فقط — تعذرت المزامنة: ' + (e.message || e), 'warning');
+      }
     };
   }
 

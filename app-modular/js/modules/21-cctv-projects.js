@@ -5,11 +5,100 @@
    field service visits, customer signatures, warranties & milestone billing.
    ============================================================ */
 
+/* ---------------- CCTV Shared Helpers ---------------- */
+function _cctvToday(){
+  if(typeof localDateStr === 'function') return localDateStr();
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+function _cctvR2(n){
+  return typeof round2 === 'function' ? round2(n) : (Math.round((Number(n)||0) * 100) / 100);
+}
+function _cctvAddMonthsClamped(dateStr, months){
+  const parts = String(dateStr || _cctvToday()).slice(0, 10).split('-').map(Number);
+  const y = parts[0] || new Date().getFullYear();
+  const m = (parts[1] || 1) - 1;
+  const day = parts[2] || 1;
+  const totalM = m + Number(months || 0);
+  const ny = y + Math.floor(totalM / 12);
+  const nm = ((totalM % 12) + 12) % 12;
+  const lastDay = new Date(ny, nm + 1, 0).getDate();
+  const nd = Math.min(day, lastDay);
+  return `${ny}-${String(nm + 1).padStart(2, '0')}-${String(nd).padStart(2, '0')}`;
+}
+function _cctvIsQueued(res){
+  return !!(res && (res.queued || res.offline));
+}
+function _cctvBuildMilestonesForTerms(projId, val, terms){
+  const ts = String(terms || '50/30/20');
+  let specs = [];
+  if(ts.includes('50/50')){
+    specs = [
+      { pct: 50, title: 'دفعة مقدمة (50%) عند توقيع العقد وبدء الأعمال', cond: 'عند توقيع العقد والبدء الفعلي' },
+      { pct: 50, title: 'دفعة ختامية (50%) عند التشغيل والتسليم', cond: 'عند التشغيل والتسليم النهائي' }
+    ];
+  } else if(ts.includes('100%')){
+    specs = [
+      { pct: 100, title: 'دفعة كاملة (100%) عند التوريد والبدء', cond: 'عند توقيع العقد والتوريد' }
+    ];
+  } else if(ts.includes('آجل')){
+    specs = [
+      { pct: 100, title: 'مستخلص تعاقدي (100%) — آجل ميسر', cond: 'وفق جدول المستخلصات المتفق عليه' }
+    ];
+  } else {
+    specs = [
+      { pct: 50, title: 'دفعة مقدمة (50%) عند توقيع العقد وبدء الأعمال', cond: 'عند توقيع العقد والبدء الفعلي' },
+      { pct: 30, title: 'دفعة توريد (30%) عند وصول المهمات والأجهزة للموقع', cond: 'عند توريد الأجهزة والكاميرات بالموقع' },
+      { pct: 20, title: 'دفعة ختامية (20%) عند التشغيل النهائي والتسليم', cond: 'عند التشغيل والتسليم واختبار البث' }
+    ];
+  }
+  let allocated = 0;
+  const stamp = Date.now();
+  return specs.map((sp, i) => {
+    const isLast = i === specs.length - 1;
+    const amt = isLast ? _cctvR2(val - allocated) : _cctvR2(val * (sp.pct / 100));
+    allocated = _cctvR2(allocated + amt);
+    return {
+      ID: `ms_${stamp}_${i + 1}`,
+      ProjectID: projId,
+      Title: sp.title,
+      Percent: sp.pct,
+      Amount: amt,
+      DueCondition: sp.cond,
+      InvoiceID: '',
+      Status: 'معلق'
+    };
+  });
+}
+function _cctvComputeProjectPnL(projId){
+  const pDevs = (state.cctvDevices || []).filter(d => String(d.ProjectID) === String(projId));
+  const pVisits = (state.cctvVisits || []).filter(v => String(v.ProjectID) === String(projId));
+  const pMilestones = (state.cctvMilestones || []).filter(m => String(m.ProjectID) === String(projId));
+  const billedRevenue = _cctvR2(pMilestones.filter(m => m.Status === 'تمت الفوترة').reduce((s, m) => s + Number(m.Amount || 0), 0));
+  const devicesCost = _cctvR2(pDevs.reduce((s, d) => s + Number(d.CostPrice || 0), 0));
+  let visitPartsCost = 0;
+  pVisits.forEach(v => {
+    let parts = [];
+    if(v.PartsJSON){
+      try { parts = typeof v.PartsJSON === 'string' ? JSON.parse(v.PartsJSON) : v.PartsJSON; } catch(e){ console.warn('[cctvPnL] invalid PartsJSON:', e); }
+    }
+    if(Array.isArray(parts)){
+      parts.forEach(pt => { visitPartsCost += _cctvR2(Number(pt.qty || 1) * Number(pt.unitCost || 0)); });
+    }
+  });
+  const totalExpenses = _cctvR2((state.expenses || []).filter(ex => String(ex.ProjectID || '') === String(projId) && ex.Type === 'out').reduce((s, ex) => s + Number(ex.Amount || 0), 0));
+  const totalCost = _cctvR2(devicesCost + visitPartsCost + totalExpenses);
+  const margin = _cctvR2(billedRevenue - totalCost);
+  const marginPct = billedRevenue > 0 ? Math.round((margin / billedRevenue) * 100) : 0;
+  return { billedRevenue, devicesCost, visitPartsCost, totalExpenses, totalCost, margin, marginPct };
+}
+const _cctvGeneratingMilestone = new Set();
+
 /* ---------------- Remote CRUD Helpers for CCTV Data ---------------- */
 
 async function saveSiteRemote(site){
   if(!site.ID) site.ID = 'site_' + Date.now() + '_' + Math.floor(Math.random()*1000);
-  if(!site.CreatedAt) site.CreatedAt = new Date().toISOString().slice(0, 10);
+  if(!site.CreatedAt) site.CreatedAt = _cctvToday();
   site.CreatedBy = site.CreatedBy || (state.user ? state.user.name : 'المسؤول');
 
   const idx = (state.cctvSites || []).findIndex(s => String(s.ID) === String(site.ID));
@@ -19,9 +108,12 @@ async function saveSiteRemote(site){
 
   try {
     const res = await apiPost('saveSite', { data: site });
-    return res.site || site;
+    const out = res.site || site;
+    out._queued = _cctvIsQueued(res);
+    return out;
   } catch(e) {
     enqueueOfflineTask({ type: 'saveSite', data: site });
+    site._queued = true;
     return site;
   }
 }
@@ -39,64 +131,64 @@ async function deleteSiteRemote(id){
 
 async function saveProjectRemote(proj){
   if(!proj.ID) proj.ID = 'proj_' + Date.now() + '_' + Math.floor(Math.random()*1000);
-  if(!proj.StartDate) proj.StartDate = new Date().toISOString().slice(0, 10);
+  if(!proj.StartDate) proj.StartDate = _cctvToday();
   if(!proj.Type) proj.Type = 'تركيب';
   if(!proj.Status) proj.Status = 'قيد التخطيط';
 
   const idx = (state.cctvProjects || []).findIndex(p => String(p.ID) === String(proj.ID));
+  const prevProj = idx > -1 ? state.cctvProjects[idx] : null;
   if(idx > -1) state.cctvProjects[idx] = proj;
   else (state.cctvProjects = state.cctvProjects || []).push(proj);
   setCache('cctv_projects', state.cctvProjects);
 
-  // Auto-generate standard 50/30/20 milestones if new project has contract value and no milestones exist
+  // Generate milestones matching selected PaymentTerms (with rounding residual on last milestone)
   const existingMilestones = (state.cctvMilestones || []).filter(m => String(m.ProjectID) === String(proj.ID));
   const val = Number(proj.ContractValue || 0);
   if(val > 0 && existingMilestones.length === 0){
-    const ms1 = {
-      ID: 'ms_' + Date.now() + '_1',
-      ProjectID: proj.ID,
-      Title: 'دفعة مقدمة (50%) عند توقيع العقد وبدء الأعمال',
-      Percent: 50,
-      Amount: Math.round(val * 0.50 * 100) / 100,
-      DueCondition: 'عند توقيع العقد والبدء الفعلي',
-      InvoiceID: '',
-      Status: 'معلق'
-    };
-    const ms2 = {
-      ID: 'ms_' + Date.now() + '_2',
-      ProjectID: proj.ID,
-      Title: 'دفعة توريد (30%) عند وصول المهمات والأجهزة للموقع',
-      Percent: 30,
-      Amount: Math.round(val * 0.30 * 100) / 100,
-      DueCondition: 'عند توريد الأجهزة والكاميرات بالموقع',
-      InvoiceID: '',
-      Status: 'معلق'
-    };
-    const ms3 = {
-      ID: 'ms_' + Date.now() + '_3',
-      ProjectID: proj.ID,
-      Title: 'دفعة ختامية (20%) عند التشغيل النهائي والتسليم',
-      Percent: 20,
-      Amount: Math.round(val * 0.20 * 100) / 100,
-      DueCondition: 'عند التشغيل والتسليم واختبار البث',
-      InvoiceID: '',
-      Status: 'معلق'
-    };
-    [ms1, ms2, ms3].forEach(m => saveProjectMilestoneRemote(m));
+    const milestones = _cctvBuildMilestonesForTerms(proj.ID, val, proj.PaymentTerms);
+    for(const m of milestones){
+      try { await saveProjectMilestoneRemote(m); } catch(mErr){ console.warn('Milestone save warn:', mErr); }
+    }
+  } else if(prevProj && Math.abs(Number(prevProj.ContractValue || 0) - val) > 0.01 && existingMilestones.length > 0){
+    // Proportionally recalculate unbilled milestones when ContractValue changes
+    const billedTotal = _cctvR2(existingMilestones.filter(m => m.Status === 'تمت الفوترة').reduce((s, m) => s + Number(m.Amount || 0), 0));
+    const unbilled = existingMilestones.filter(m => m.Status !== 'تمت الفوترة');
+    const remVal = Math.max(0, _cctvR2(val - billedTotal));
+    const pctSum = unbilled.reduce((s, m) => s + Number(m.Percent || 0), 0) || unbilled.length;
+    let alloc = 0;
+    for(let i = 0; i < unbilled.length; i++){
+      const m = unbilled[i];
+      const share = (i === unbilled.length - 1)
+        ? _cctvR2(remVal - alloc)
+        : _cctvR2(remVal * ((Number(m.Percent || 0) || 1) / pctSum));
+      alloc = _cctvR2(alloc + share);
+      m.Amount = share;
+      try { await saveProjectMilestoneRemote(m); } catch(mErr){ console.warn('Milestone recalc warn:', mErr); }
+    }
   }
 
   try {
     const res = await apiPost('saveProject', { data: proj });
-    return res.project || proj;
+    const out = res.project || proj;
+    out._queued = _cctvIsQueued(res);
+    return out;
   } catch(e) {
     enqueueOfflineTask({ type: 'saveProject', data: proj });
+    proj._queued = true;
     return proj;
   }
 }
 
 async function deleteProjectRemote(id){
+  const hasDevices = (state.cctvDevices || []).some(d => String(d.ProjectID) === String(id));
+  const hasBilledMs = (state.cctvMilestones || []).some(m => String(m.ProjectID) === String(id) && m.Status === 'تمت الفوترة');
+  if(hasDevices || hasBilledMs){
+    throw new Error('لا يمكن حذف مشروع يحتوي على أجهزة مركبة أو مراحل مفوترة — احذف الأجهزة أو ألغِ المشروع بدلاً من حذفه');
+  }
   state.cctvProjects = (state.cctvProjects || []).filter(p => String(p.ID) !== String(id));
+  state.cctvMilestones = (state.cctvMilestones || []).filter(m => String(m.ProjectID) !== String(id));
   setCache('cctv_projects', state.cctvProjects);
+  setCache('cctv_milestones', state.cctvMilestones);
 
   try {
     await apiPost('deleteProject', { id });
@@ -107,12 +199,10 @@ async function deleteProjectRemote(id){
 
 async function saveProjectDeviceRemote(dev){
   if(!dev.ID) dev.ID = 'pdev_' + Date.now() + '_' + Math.floor(Math.random()*1000);
-  if(!dev.InstallDate) dev.InstallDate = new Date().toISOString().slice(0, 10);
+  if(!dev.InstallDate) dev.InstallDate = _cctvToday();
   dev.WarrantyMonths = Number(dev.WarrantyMonths || 12);
   if(!dev.WarrantyEnd && dev.InstallDate){
-    const d = new Date(dev.InstallDate);
-    d.setMonth(d.getMonth() + dev.WarrantyMonths);
-    dev.WarrantyEnd = d.toISOString().slice(0, 10);
+    dev.WarrantyEnd = _cctvAddMonthsClamped(dev.InstallDate, dev.WarrantyMonths);
   }
   if(!dev.Status) dev.Status = 'مُركّب';
 
@@ -121,24 +211,37 @@ async function saveProjectDeviceRemote(dev){
   else (state.cctvDevices = state.cctvDevices || []).push(dev);
   setCache('cctv_devices', state.cctvDevices);
 
-  // Link to Serials table if serial number is present
+  // Link to Serials table using unified status enum 'Installed' (matches 14-inventory-warehouse.js!)
   if(dev.Serial && String(dev.Serial).trim()){
     const sNum = String(dev.Serial).trim();
     const existingSerial = (state.serials || []).find(s => String(s.Serial).trim() === sNum);
     if(existingSerial){
-      existingSerial.Status = 'مركب بمشروع';
+      existingSerial.Status = 'Installed';
       existingSerial.SoldRef = dev.ProjectID;
+      existingSerial.ProjectID = dev.ProjectID;
       existingSerial.SoldDate = dev.InstallDate;
+      existingSerial.WarrantyEnd = dev.WarrantyEnd || existingSerial.WarrantyEnd;
       setCache('serials', state.serials);
-      try { apiPost('markSerialSold', { serial: sNum, soldRef: dev.ProjectID }); } catch(e){}
+      try {
+        if(typeof saveSerialRemote === 'function'){
+          await saveSerialRemote(existingSerial);
+        } else {
+          await apiPost('markSerialSold', { serial: sNum, soldRef: dev.ProjectID, projectId: dev.ProjectID, soldDate: dev.InstallDate, warrantyEnd: dev.WarrantyEnd, status: 'Installed' });
+        }
+      } catch(e){
+        console.warn('[saveProjectDeviceRemote] serial sync error:', e);
+      }
     }
   }
 
   try {
     const res = await apiPost('saveProjectDevice', { data: dev });
-    return res.device || dev;
+    const out = res.device || dev;
+    out._queued = _cctvIsQueued(res);
+    return out;
   } catch(e) {
     enqueueOfflineTask({ type: 'saveProjectDevice', data: dev });
+    dev._queued = true;
     return dev;
   }
 }
@@ -156,7 +259,7 @@ async function deleteProjectDeviceRemote(id){
 
 async function saveServiceVisitRemote(visit){
   if(!visit.ID) visit.ID = 'vis_' + Date.now() + '_' + Math.floor(Math.random()*1000);
-  if(!visit.ScheduledDate) visit.ScheduledDate = new Date().toISOString().slice(0, 10);
+  if(!visit.ScheduledDate) visit.ScheduledDate = _cctvToday();
   if(!visit.Status) visit.Status = 'مجدولة';
 
   const idx = (state.cctvVisits || []).findIndex(v => String(v.ID) === String(visit.ID));
@@ -166,9 +269,12 @@ async function saveServiceVisitRemote(visit){
 
   try {
     const res = await apiPost('saveServiceVisit', { data: visit });
-    return res.visit || visit;
+    const out = res.visit || visit;
+    out._queued = _cctvIsQueued(res);
+    return out;
   } catch(e) {
     enqueueOfflineTask({ type: 'saveServiceVisit', data: visit });
+    visit._queued = true;
     return visit;
   }
 }
@@ -186,7 +292,7 @@ async function deleteServiceVisitRemote(id){
 
 async function saveMaintenanceContractRemote(contract){
   if(!contract.ID) contract.ID = 'mc_' + Date.now() + '_' + Math.floor(Math.random()*1000);
-  if(!contract.StartDate) contract.StartDate = new Date().toISOString().slice(0, 10);
+  if(!contract.StartDate) contract.StartDate = _cctvToday();
   if(!contract.Status) contract.Status = 'ساري';
   contract.VisitsIncluded = Number(contract.VisitsIncluded || 12);
   contract.VisitsUsed = Number(contract.VisitsUsed || 0);
@@ -198,9 +304,12 @@ async function saveMaintenanceContractRemote(contract){
 
   try {
     const res = await apiPost('saveMaintenanceContract', { data: contract });
-    return res.contract || contract;
+    const out = res.contract || contract;
+    out._queued = _cctvIsQueued(res);
+    return out;
   } catch(e) {
     enqueueOfflineTask({ type: 'saveMaintenanceContract', data: contract });
+    contract._queued = true;
     return contract;
   }
 }
@@ -248,6 +357,11 @@ async function deleteProjectMilestoneRemote(id){
 /* ---------------- Main CCTV Shell & Navigation ---------------- */
 
 function renderCamerasApp(app){
+  if(typeof canUserAccessSection === 'function' && !canUserAccessSection('cameras')){
+    showToast('ليس لديك صلاحية للوصول إلى قسم أنظمة ومشاريع الكاميرات', 'error');
+    state.currentSection = null;
+    return render();
+  }
   if(!state.cctvTab) state.cctvTab = state.camTab || 'projects';
   // Keep legacy state.camTab in sync
   state.camTab = state.cctvTab;
@@ -343,13 +457,13 @@ function renderCamerasApp(app){
 function renderCctvProjectsView(main){
   const projects = state.cctvProjects || [];
   const sites = state.cctvSites || [];
-  const today = new Date().toISOString().slice(0, 10);
+  const today = _cctvToday();
 
   const totalCount = projects.length;
   const inProgress = projects.filter(p => p.Status === 'جاري التنفيذ' || p.Status === 'قيد التخطيط');
   const delayed = projects.filter(p => p.Status !== 'مكتمل' && p.Status !== 'ملغي' && p.TargetDate && p.TargetDate < today);
   const completed = projects.filter(p => p.Status === 'مكتمل');
-  const totalValue = projects.reduce((s, p) => s + Number(p.ContractValue || 0), 0);
+  const totalValue = projects.filter(p => p.Status !== 'ملغي').reduce((s, p) => s + Number(p.ContractValue || 0), 0);
 
   if(!state.cctvProjectFilter) state.cctvProjectFilter = { q: '', status: 'all', type: 'all' };
   const filter = state.cctvProjectFilter;
@@ -375,6 +489,11 @@ function renderCctvProjectsView(main){
         <div style="font-size:12px;color:var(--ink-secondary);margin-top:2px;">إدارة عقود التوريد والتركيب، الخرائط الفنية، والتسليمات الميدانية</div>
       </div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        ${(function(){
+          const pendingCctv = (state.cctvProjects || []).filter(x=>x._queued).length + (state.cctvSites || []).filter(x=>x._queued).length + (state.cctvDevices || []).filter(x=>x._queued).length + (state.cctvVisits || []).filter(x=>x._queued).length;
+          return pendingCctv > 0 ? `<span class="badge" style="background:#fef3c7;color:#92400e;font-weight:800;font-size:11px;padding:4px 8px;">⏳ ${pendingCctv} بانتظار المزامنة</span>` : '';
+        })()}
+        <button class="btn btn-outline btn-sm" id="cctvOpenCalendarBtn" title="تقويم زيارات الصيانة وعقود الكاميرات (Alt+C)">${getSvgIcon("calendar", 14)} تقويم الزيارات والعقود</button>
         <button class="btn btn-outline btn-sm" id="cctvNewSiteBtn">${getSvgIcon("folder", 14)} موقع جديد</button>
         <button class="btn btn-primary btn-sm" id="cctvNewProjectBtn">${getSvgIcon("plus", 14)} مشروع كاميرات جديد</button>
       </div>
@@ -495,6 +614,8 @@ function renderCctvProjectsView(main){
   if(tyFilter) tyFilter.onchange = (e)=>{ state.cctvProjectFilter.type = e.target.value; renderCctvProjectsView(main); };
 
   // Buttons
+  const calBtn = document.getElementById('cctvOpenCalendarBtn');
+  if(calBtn) calBtn.onclick = () => { if(typeof openOdooCalendarDrawer === 'function') openOdooCalendarDrawer('cctv'); };
   document.getElementById('cctvNewProjectBtn').onclick = ()=>openProjectModal();
   document.getElementById('cctvNewSiteBtn').onclick = ()=>openSiteModal();
 }
@@ -568,7 +689,7 @@ function openProjectModal(editProject = null){
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
           <div class="field">
             <label>تاريخ البدء</label>
-            <input type="date" id="projStartDate" value="${editProject?.StartDate || new Date().toISOString().slice(0,10)}">
+            <input type="date" id="projStartDate" value="${editProject?.StartDate || _cctvToday()}">
           </div>
           <div class="field">
             <label>تاريخ التسليم المستهدف</label>
@@ -627,8 +748,8 @@ function openProjectModal(editProject = null){
     };
 
     try {
-      await saveProjectRemote(p);
-      showToast('تم حفظ المشروع بنجاح', 'success');
+      const savedProj = await saveProjectRemote(p);
+      showToast(savedProj && savedProj._queued ? 'حُفظ المشروع في طابور المزامنة' : 'تم حفظ المشروع بنجاح', savedProj && savedProj._queued ? 'warning' : 'success');
       overlay.remove();
       renderCamerasApp(document.getElementById('app'));
     } catch(err) {
@@ -675,29 +796,43 @@ function openProjectDetailModal(p){
           <button class="btn btn-ghost btn-xs" id="closeProjDetailModal">✕</button>
         </div>
 
-        <!-- Metric Ribbon -->
-        <div class="card" style="padding:10px 14px;background:var(--paper2);margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-          <div style="display:flex;gap:14px;align-items:center;">
+        <!-- Metric Ribbon + Analytic Project P&L Card -->
+        ${(function(){
+          const pnl = _cctvComputeProjectPnL(p.ID);
+          return `
+        <div class="card" style="padding:10px 14px;background:var(--paper2);margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
+          <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;">
             <div>
               <span style="font-size:10px;color:var(--ink-secondary);display:block;">القيمة التعاقدية</span>
               <b class="mono" style="font-size:15px;color:var(--primary);">${val.toLocaleString()} ج.م</b>
             </div>
             <div style="border-right:1px solid var(--line);height:28px;"></div>
             <div>
-              <span style="font-size:10px;color:var(--ink-secondary);display:block;">تاريخ التسليم</span>
-              <b class="mono" style="font-size:12.5px;">${p.TargetDate ? cleanDate(p.TargetDate) : 'غير محدد'}</b>
+              <span style="font-size:10px;color:var(--ink-secondary);display:block;">المفوتر (4103)</span>
+              <b class="mono" style="font-size:13.5px;color:var(--green-text);">${pnl.billedRevenue.toLocaleString()} ج.م</b>
             </div>
             <div style="border-right:1px solid var(--line);height:28px;"></div>
             <div>
-              <span style="font-size:10px;color:var(--ink-secondary);display:block;">الحالة الحالية</span>
+              <span style="font-size:10px;color:var(--ink-secondary);display:block;">تكلفة المواد والمصروفات</span>
+              <b class="mono" style="font-size:13.5px;color:var(--red);">${pnl.totalCost.toLocaleString()} ج.م</b>
+            </div>
+            <div style="border-right:1px solid var(--line);height:28px;"></div>
+            <div>
+              <span style="font-size:10px;color:var(--ink-secondary);display:block;">هامش الربح الفعلي</span>
+              <b class="mono" style="font-size:13.5px;color:${pnl.margin>=0?'var(--green-text)':'var(--red)'};">${pnl.margin.toLocaleString()} ج.م (${pnl.marginPct}%)</b>
+            </div>
+            <div style="border-right:1px solid var(--line);height:28px;"></div>
+            <div>
+              <span style="font-size:10px;color:var(--ink-secondary);display:block;">الحالة</span>
               <span class="badge ${p.Status==='مكتمل'?'badge-green':(p.Status==='جاري التنفيذ'?'badge-blue':'')}">${escapeHtml(p.Status)}</span>
             </div>
           </div>
           <div style="display:flex;gap:6px;">
             <button class="btn btn-outline btn-xs" id="editProjFromDetailBtn">${getSvgIcon("edit", 12)} تعديل المشروع</button>
-            ${site?.CustomerPhone ? `<a href="https://wa.me/${normalizePhoneForWa(site.CustomerPhone)}" target="_blank" class="btn btn-ghost btn-xs" style="color:#22c55e;">${getSvgIcon("message", 12)} واتساب العميل</a>` : ''}
+            ${site?.CustomerPhone ? `<a href="https://wa.me/${normalizePhoneForWa(site.CustomerPhone)}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost btn-xs" style="color:#22c55e;">${getSvgIcon("message", 12)} واتساب العميل</a>` : ''}
           </div>
-        </div>
+        </div>`;
+        })()}
 
         <!-- Inner Tabs -->
         <div style="display:flex;gap:6px;border-bottom:1.5px solid var(--line);margin-bottom:12px;">
@@ -1007,11 +1142,38 @@ function openAddDeviceModal(p, onDone){
     const serial = overlay.querySelector('#devSerial').value.trim();
     const loc = overlay.querySelector('#devLocation').value.trim();
 
+    // Prevent duplicate Channel assignment within the same project
+    if(channel){
+      const dupCh = (state.cctvDevices || []).find(d => String(d.ProjectID) === String(p.ID) && Number(d.Channel) === channel);
+      if(dupCh){
+        showToast(`القناة CH ${channel} مشغولة بالفعل بالجهاز "${dupCh.Brand || ''} ${dupCh.Model || dupCh.Category}"`, 'error');
+        btn.disabled = false;
+        btn.textContent = 'حفظ وتثبيت الجهاز';
+        return;
+      }
+    }
+
+    // Validate stock BEFORE deducting!
+    let invItem = null;
+    let unitCost = 0;
+    if(invId){
+      invItem = (state.inventory || []).find(it => String(it.ID) === String(invId));
+      if(!invItem || Number(invItem.Quantity || 0) < 1){
+        showToast(`عفواً، الصنف المختار غير متوفر بالمخزن حالياً`, 'error');
+        btn.disabled = false;
+        btn.textContent = 'حفظ وتثبيت الجهاز';
+        return;
+      }
+      unitCost = Number(invItem.PurchasePrice || 0);
+    }
+
+    const installDate = _cctvToday();
     const devObj = {
       ID: 'pdev_' + Date.now(),
       ProjectID: p.ID,
       Category: cat,
       ItemID: invId || '',
+      CostPrice: unitCost,
       Serial: serial,
       Brand: brand,
       Model: model,
@@ -1019,45 +1181,97 @@ function openAddDeviceModal(p, onDone){
       Location: loc,
       LensType: lens,
       Resolution: res,
-      InstallDate: new Date().toISOString().slice(0, 10),
+      InstallDate: installDate,
       WarrantyMonths: wMonths,
+      WarrantyEnd: _cctvAddMonthsClamped(installDate, wMonths),
       Status: 'مُركّب'
     };
 
-    // If picked from inventory, deduct quantity by 1
-    if(invId){
-      const invItem = (state.inventory || []).find(it => String(it.ID) === String(invId));
-      if(invItem){
-        invItem.Quantity = Math.max(0, Number(invItem.Quantity || 0) - 1);
-        setCache('inventory', state.inventory);
-        try { apiPost('adjustInventoryQty', { id: invId, delta: -1, quantity: invItem.Quantity }); } catch(err){}
-      }
-    }
-
     try {
-      await saveProjectDeviceRemote(devObj);
-      showToast('تمت إضافة الجهاز وتثبيته بنجاح', 'success');
+      const savedDev = await saveProjectDeviceRemote(devObj);
+      // Deduct stock & post analytic COGS JE ONLY after device save succeeds/queues
+      if(invItem){
+        invItem.Quantity = Math.max(0, _cctvR2(Number(invItem.Quantity || 0) - 1));
+        setCache('inventory', state.inventory);
+        try {
+          const adjRes = await apiPost('adjustInventoryQty', { id: invId, delta: -1, quantity: invItem.Quantity });
+          if(adjRes && adjRes.ok === false && !_cctvIsQueued(adjRes)){
+            console.warn('adjustInventoryQty rejected:', adjRes.error);
+          }
+        } catch(adjErr){
+          showToast('تم تثبيت الجهاز ولكن تعذر مزامنة خصم المخزن: ' + ((adjErr && adjErr.message) || adjErr), 'warning');
+        }
+        if(unitCost > 0 && typeof recordAutoJournalEntry === 'function'){
+          recordAutoJournalEntry(
+            `تكلفة مواد مشروع كاميرات #${String(p.ID).slice(-8)}: ${invItem.Name}`,
+            'CCTV_Project_Material',
+            devObj.ID,
+            [
+              { AccountCode: '5102', AccountName: 'تكلفة البضاعة والمهمات (مشاريع كاميرات)', Debit: unitCost, Credit: 0, Notes: `ProjectID:${p.ID}` },
+              { AccountCode: '1104', AccountName: 'مخزون البضائع وقطع الغيار', Debit: 0, Credit: unitCost, Notes: `صرف جهاز لمشروع #${String(p.ID).slice(-8)}` }
+            ]
+          ).catch(jeErr => console.warn('CCTV material COGS JE error:', jeErr));
+        }
+      }
+      showToast(savedDev && savedDev._queued ? 'حُفظ الجهاز في طابور المزامنة' : 'تمت إضافة الجهاز وتثبيته بنجاح', savedDev && savedDev._queued ? 'warning' : 'success');
       overlay.remove();
       if(typeof onDone === 'function') onDone();
     } catch(err) {
       showToast('فشل حفظ الجهاز: ' + err.message, 'error');
       btn.disabled = false;
+      btn.textContent = 'حفظ وتثبيت الجهاز';
     }
   };
 }
 
 async function handleDeleteProjectDevice(devId){
+  const dev = (state.cctvDevices || []).find(d => String(d.ID) === String(devId));
+  if(!dev){ showToast('تعذر العثور على الجهاز', 'error'); return; }
   const ok = await openConfirmModal({
     title: 'حذف جهاز من المشروع',
-    message: 'هل أنت متأكد من حذف هذا الجهاز من المشروع؟',
-    confirmText: 'حذف',
+    message: 'هل أنت متأكد من حذف هذا الجهاز من المشروع؟ سيتم استرجاع الرصيد للمخزن (إن كان مرتبطاً بصنف مخزني) وتحديث حالة السيريال.',
+    confirmText: 'حذف واسترجاع',
     cancelText: 'إلغاء',
     confirmClass: 'btn-danger'
   });
   if(!ok) return;
   try {
     await deleteProjectDeviceRemote(devId);
-    showToast('تم حذف الجهاز بنجاح', 'success');
+    // Reverse inventory deduction if device came from stock
+    if(dev.ItemID){
+      const invItem = (state.inventory || []).find(it => String(it.ID) === String(dev.ItemID));
+      if(invItem){
+        invItem.Quantity = _cctvR2(Number(invItem.Quantity || 0) + 1);
+        setCache('inventory', state.inventory);
+        apiPost('adjustInventoryQty', { id: dev.ItemID, delta: 1, quantity: invItem.Quantity }).catch(e => console.warn('Device restock warn:', e));
+        const unitCost = Number(dev.CostPrice || invItem.PurchasePrice || 0);
+        if(unitCost > 0 && typeof recordAutoJournalEntry === 'function'){
+          recordAutoJournalEntry(
+            `عكس تكلفة مواد حذف جهاز من مشروع #${String(dev.ProjectID||'').slice(-8)}`,
+            'CCTV_Project_Material_Reversal',
+            devId,
+            [
+              { AccountCode: '1104', AccountName: 'مخزون البضائع وقطع الغيار', Debit: unitCost, Credit: 0, Notes: `استرجاع جهاز من مشروع` },
+              { AccountCode: '5102', AccountName: 'تكلفة البضاعة والمهمات (مشاريع كاميرات)', Debit: 0, Credit: unitCost, Notes: `ProjectID:${dev.ProjectID}` }
+            ]
+          ).catch(jeErr => console.warn('Reverse COGS JE warn:', jeErr));
+        }
+      }
+    }
+    // Revert linked serial to In Stock
+    if(dev.Serial){
+      const sObj = (state.serials || []).find(s => String(s.Serial).trim() === String(dev.Serial).trim());
+      if(sObj){
+        sObj.Status = 'In Stock';
+        sObj.SoldRef = '';
+        sObj.ProjectID = '';
+        setCache('serials', state.serials);
+        if(typeof saveSerialRemote === 'function'){
+          saveSerialRemote(sObj).catch(e => console.warn('Serial revert warn:', e));
+        }
+      }
+    }
+    showToast('تم حذف الجهاز واسترجاع رصيده بنجاح', 'success');
     renderCamerasApp(document.getElementById('app'));
   } catch(e){
     showToast('فشل حذف الجهاز: ' + e.message, 'error');
@@ -1067,57 +1281,86 @@ async function handleDeleteProjectDevice(devId){
 /* ---------------- Milestone Billing & Direct 4103 Revenue ---------------- */
 
 async function generateMilestoneInvoice(milestoneId, projectId){
+  const key = `${projectId}:${milestoneId}`;
+  if(_cctvGeneratingMilestone.has(key)) return;
   const m = (state.cctvMilestones || []).find(x => String(x.ID) === String(milestoneId));
   const p = (state.cctvProjects || []).find(x => String(x.ID) === String(projectId));
   if(!m || !p){ showToast('تعذر العثور على بيانات المرحلة', 'error'); return; }
+  if(m.Status === 'تمت الفوترة' || m.InvoiceID){
+    showToast('تم إصدار فاتورة هذه المرحلة بالفعل مسبقاً', 'warning');
+    return;
+  }
 
-  const site = (state.cctvSites || []).find(s => String(s.ID) === String(p.SiteID));
-  const amount = Number(m.Amount || 0);
-
-  const invNumber = (typeof nextInvoiceNumber === 'function') 
-    ? nextInvoiceNumber() 
-    : ('INV-' + new Date().getFullYear() + '-' + String(Date.now()).slice(-4));
-
-  const invObj = {
-    ID: 'inv_' + Date.now(),
-    InvoiceNumber: invNumber,
-    Date: new Date().toISOString().slice(0, 10),
-    DueDate: new Date().toISOString().slice(0, 10),
-    CustomerName: site?.CustomerName || 'عميل مشروع',
-    CustomerPhone: site?.CustomerPhone || '',
-    CustomerAddress: site?.Address || '',
-    Items: [
-      {
-        Name: `[${m.Percent}%] ${m.Title} — مشروع: ${p.Title}`,
-        Qty: 1,
-        Price: amount,
-        Total: amount
-      }
-    ],
-    Subtotal: amount,
-    TaxPercent: 0,
-    TaxAmount: 0,
-    Discount: 0,
-    Total: amount,
-    AmountPaid: 0,
-    Remaining: amount,
-    Status: 'غير مدفوعة (آجلة)',
-    PaymentMethod: 'آجل',
-    ReferenceType: 'مشروع كاميرات',
-    ReferenceID: String(p.ID),
-    AccountCode: '4103', // Routes directly to account 4103
-    Notes: `فاتورة مرحلية (${m.Percent}%) عن مشروع #${String(p.ID).slice(-8)}`
-  };
-
+  _cctvGeneratingMilestone.add(key);
   try {
-    await saveInvoiceRemote(invObj);
+    const site = (state.cctvSites || []).find(s => String(s.ID) === String(p.SiteID));
+    const amount = _cctvR2(Number(m.Amount || 0));
+    const posSettings = typeof getPosSettings === 'function' ? getPosSettings() : {};
+    const taxOn = Boolean(posSettings.enableTax != null ? posSettings.enableTax : posSettings.applyTax);
+    const taxRate = taxOn ? Math.max(0, Number(posSettings.taxRate != null ? posSettings.taxRate : 14)) : 0;
+    const taxAmt = _cctvR2(amount * taxRate / 100);
+    const total = _cctvR2(amount + taxAmt);
+
+    // Clear any prior deposit collected on the linked quotation against this milestone invoice
+    let appliedDeposit = 0;
+    if(p.QuotationID){
+      const linkedQ = (state.quotations || []).find(q => String(q.ID) === String(p.QuotationID));
+      const alreadyApplied = (state.invoices || []).filter(inv => String(inv.ReferenceID) === String(p.ID)).reduce((s, inv) => s + Number(inv.AppliedDeposit || 0), 0);
+      const availDeposit = Math.max(0, _cctvR2(Number(linkedQ ? linkedQ.PaidAmount : 0) - alreadyApplied));
+      appliedDeposit = Math.min(total, availDeposit);
+    }
+
+    const invNumber = (typeof nextInvoiceNumber === 'function')
+      ? nextInvoiceNumber()
+      : ('INV-' + new Date().getFullYear() + '-' + String(Date.now()).slice(-4));
+
+    const remaining = Math.max(0, _cctvR2(total - appliedDeposit));
+    const invObj = {
+      ID: 'inv_' + Date.now(),
+      InvoiceNumber: invNumber,
+      Date: _cctvToday(),
+      DueDate: _cctvToday(),
+      CustomerName: site?.CustomerName || 'عميل مشروع',
+      CustomerPhone: site?.CustomerPhone || '',
+      CustomerAddress: site?.Address || '',
+      Items: [
+        {
+          Name: `[${m.Percent}%] ${m.Title} — مشروع: ${p.Title}`,
+          Qty: 1,
+          Price: amount,
+          Total: amount
+        }
+      ],
+      Subtotal: amount,
+      TaxPercent: taxRate,
+      TaxAmount: taxAmt,
+      Discount: 0,
+      Total: total,
+      AppliedDeposit: appliedDeposit,
+      AmountPaid: appliedDeposit,
+      Remaining: remaining,
+      Status: remaining <= 0.005 ? 'مدفوعة بالكامل' : (appliedDeposit > 0 ? 'مدفوعة جزئياً' : 'غير مدفوعة (آجلة)'),
+      PaymentMethod: appliedDeposit >= total - 0.005 ? 'تسوية عربون' : 'آجل',
+      ReferenceType: 'مشروع كاميرات',
+      ReferenceID: String(p.ID),
+      ProjectID: String(p.ID),
+      AccountCode: '4103',
+      Notes: `فاتورة مرحلية (${m.Percent}%) عن مشروع #${String(p.ID).slice(-8)}${appliedDeposit > 0 ? ` — تسوية دفعة مقدمة ${appliedDeposit} ج.م` : ''}`
+    };
+
+    const invRes = await saveInvoiceRemote(invObj);
+    if(invRes && invRes.ok === false && !_cctvIsQueued(invRes)){
+      throw new Error(invRes.error || 'تعذر إصدار الفاتورة');
+    }
     m.Status = 'تمت الفوترة';
     m.InvoiceID = invObj.ID;
     await saveProjectMilestoneRemote(m);
-    showToast(`تم إصدار الفاتورة (${invNumber}) وترحيل الإيراد لحساب 4103 بنجاح`, 'success');
+    showToast(_cctvIsQueued(invRes) ? `حُفظت الفاتورة (${invNumber}) في طابور المزامنة` : `تم إصدار الفاتورة (${invNumber}) وترحيل الإيراد لحساب 4103${appliedDeposit > 0 ? ` (مع تسوية عربون ${appliedDeposit} ج.م)` : ''}`, _cctvIsQueued(invRes) ? 'warning' : 'success');
     renderCamerasApp(document.getElementById('app'));
   } catch(err) {
     showToast('خطأ أثناء إصدار الفاتورة: ' + err.message, 'error');
+  } finally {
+    _cctvGeneratingMilestone.delete(key);
   }
 }
 
@@ -1298,6 +1541,12 @@ function openSiteModal(editSite = null){
 }
 
 async function handleDeleteSite(id){
+  const hasProjs = (state.cctvProjects || []).some(p => String(p.SiteID) === String(id));
+  const hasContracts = (state.cctvContracts || []).some(c => String(c.SiteID) === String(id));
+  if(hasProjs || hasContracts){
+    showToast('لا يمكن حذف موقع مرتبط بمشاريع أو عقود صيانة نشطة — احذفها أو انقلها أولاً', 'error');
+    return;
+  }
   const ok = await openConfirmModal({
     title: 'حذف موقع',
     message: 'هل أنت متأكد من حذف هذا الموقع؟ لا يمكن التراجع عن هذا الإجراء.',
@@ -1627,7 +1876,7 @@ function openScheduleVisitModal(preProject = null, onDone = null){
 
         <div class="field">
           <label>تاريخ الزيارة المجدول *</label>
-          <input type="date" id="vDate" value="${new Date().toISOString().slice(0,10)}" required>
+          <input type="date" id="vDate" value="${_cctvToday()}" required>
         </div>
 
         <div class="field">
@@ -1752,10 +2001,11 @@ function openVisitExecutionModal(v){
               <option value="">-- اختر صنف من المخزن لخصمه --</option>
               ${inventory.map(it => `<option value="${escapeHtml(it.ID)}">${escapeHtml(it.Name)} (متاح: ${it.Quantity||0})</option>`).join('')}
             </select>
-            <input type="number" id="vPartQty" value="1" min="1" style="width:75px;" placeholder="الكمية">
-            <button type="button" class="btn btn-primary btn-sm" id="vAddPartBtn">خصم وإضافة</button>
+            <input type="number" id="vPartQty" value="1" min="0.01" step="any" style="width:75px;" placeholder="الكمية">
+            <button type="button" class="btn btn-primary btn-sm" id="vAddPartBtn">إضافة للقائمة</button>
           </div>
           <input id="vPartsUsedText" value="${escapeHtml(v.PartsUsed || '')}" placeholder="ملخص القطع..." style="margin-top:6px;">
+          <div style="font-size:10.5px;color:var(--ink-secondary);margin-top:3px;">يتم خصم المخزون وترحيل التكلفة فقط عند الضغط على «حفظ وتأكيد إنجاز الزيارة».</div>
         </div>
 
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
@@ -1795,10 +2045,11 @@ function openVisitExecutionModal(v){
   `;
 
   document.body.appendChild(overlay);
-  overlay.querySelector('#closeExecModalBtn').onclick = ()=>overlay.remove();
-  overlay.querySelector('#cancelExecModalBtn').onclick = ()=>overlay.remove();
+  const prevStatus = v.Status;
+  let pendingParts = []; // Committed atomically ONLY when form is submitted!
+  let hasSigStroke = Boolean(v.CustomerSignature && v.CustomerSignature.startsWith('data:image'));
 
-  // Signature canvas setup
+  // Signature canvas setup with proper listener cleanup on close
   const canvas = overlay.querySelector('#sigCanvas');
   const ctx = canvas.getContext('2d');
   ctx.strokeStyle = '#000000';
@@ -1807,7 +2058,7 @@ function openVisitExecutionModal(v){
   let drawing = false;
 
   // Restore existing signature if exists
-  if(v.CustomerSignature && v.CustomerSignature.startsWith('data:image')){
+  if(hasSigStroke){
     const img = new Image();
     img.onload = ()=>ctx.drawImage(img, 0, 0);
     img.src = v.CustomerSignature;
@@ -1823,9 +2074,16 @@ function openVisitExecutionModal(v){
     };
   }
 
-  function startDraw(e){ drawing = true; const p = getPos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); }
-  function doDraw(e){ if(!drawing) return; const p = getPos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); }
+  function startDraw(e){ drawing = true; hasSigStroke = true; const p = getPos(e); ctx.beginPath(); ctx.moveTo(p.x, p.y); }
+  function doDraw(e){ if(!drawing) return; hasSigStroke = true; const p = getPos(e); ctx.lineTo(p.x, p.y); ctx.stroke(); }
   function stopDraw(){ drawing = false; }
+
+  const closeExecModal = () => {
+    window.removeEventListener('mouseup', stopDraw);
+    overlay.remove();
+  };
+  overlay.querySelector('#closeExecModalBtn').onclick = closeExecModal;
+  overlay.querySelector('#cancelExecModalBtn').onclick = closeExecModal;
 
   canvas.addEventListener('mousedown', startDraw);
   canvas.addEventListener('mousemove', doDraw);
@@ -1836,6 +2094,7 @@ function openVisitExecutionModal(v){
 
   overlay.querySelector('#clearSigBtn').onclick = ()=>{
     ctx.clearRect(0, 0, canvas.width, canvas.height);
+    hasSigStroke = false;
   };
 
   // Stamp Check-in/out
@@ -1852,49 +2111,105 @@ function openVisitExecutionModal(v){
     showToast('تم تسجيل وقت المغادرة: ' + t, 'info');
   };
 
-  // Add Part with deduction
+  // Stage Part with stock check (DO NOT deduct until save succeeds!)
   overlay.querySelector('#vAddPartBtn').onclick = ()=>{
     const pSel = overlay.querySelector('#vPartSelect');
-    const pQty = Number(overlay.querySelector('#vPartQty').value) || 1;
+    const pQty = Number(overlay.querySelector('#vPartQty').value) || 0;
     const itId = pSel.value;
     if(!itId){ showToast('اختر صنفاً من المخزن', 'error'); return; }
+    if(pQty <= 0){ showToast('أدخل كمية صحيحة أكبر من صفر', 'error'); return; }
     const it = inventory.find(x => String(x.ID) === String(itId));
     if(!it) return;
 
-    it.Quantity = Math.max(0, Number(it.Quantity||0) - pQty);
-    setCache('inventory', state.inventory);
-    try { apiPost('adjustInventoryQty', { id: itId, delta: -pQty, quantity: it.Quantity }); } catch(err){}
+    const alreadyStaged = pendingParts.filter(pp => String(pp.itemId) === String(itId)).reduce((s, pp) => s + Number(pp.qty || 0), 0);
+    if(alreadyStaged + pQty > Number(it.Quantity || 0) + 0.0001){
+      showToast(`الكمية المطلوبة (${alreadyStaged + pQty}) تتجاوز الرصيد المتاح (${it.Quantity || 0})`, 'error');
+      return;
+    }
+
+    pendingParts.push({
+      itemId: it.ID,
+      name: it.Name,
+      qty: pQty,
+      unitCost: Number(it.PurchasePrice || 0)
+    });
 
     const pText = overlay.querySelector('#vPartsUsedText');
     const entry = `${it.Name} × ${pQty}`;
     pText.value = pText.value ? (pText.value + '، ' + entry) : entry;
-    showToast(`تم خصم ${pQty} من رصيد ${it.Name}`, 'success');
+    showToast(`أُضيف ${pQty} من ${it.Name} — سيُخصم عند حفظ الزيارة`, 'info');
   };
 
-  // Form submit
+  // Form submit — atomic commit of visit + parts deduction + COGS JE + contract completion counter
   overlay.querySelector('#execForm').onsubmit = async (e)=>{
     e.preventDefault();
     const btn = overlay.querySelector('#saveExecModalBtn');
     btn.disabled = true;
     btn.textContent = 'جارٍ الحفظ...';
 
-    const sigData = canvas.toDataURL('image/png');
+    const existingParts = (function(){
+      if(!v.PartsJSON) return [];
+      try { const p = typeof v.PartsJSON === 'string' ? JSON.parse(v.PartsJSON) : v.PartsJSON; return Array.isArray(p) ? p : []; } catch(_){ return []; }
+    })();
+
+    const sigData = hasSigStroke ? canvas.toDataURL('image/png') : '';
 
     v.Findings = overlay.querySelector('#vFindingsText').value.trim();
     v.ActionsTaken = overlay.querySelector('#vActionsText').value.trim();
     v.PartsUsed = overlay.querySelector('#vPartsUsedText').value.trim();
+    v.PartsJSON = JSON.stringify(existingParts.concat(pendingParts));
     v.Status = overlay.querySelector('#vExecStatus').value;
     v.NextVisitDate = overlay.querySelector('#vNextDate').value;
     v.CustomerSignature = sigData;
 
     try {
-      await saveServiceVisitRemote(v);
-      showToast('تم حفظ وتوثيق الزيارة بنجاح', 'success');
-      overlay.remove();
+      const savedVisit = await saveServiceVisitRemote(v);
+
+      // Deduct staged parts & post analytic-tagged COGS JE ONLY after visit save succeeds
+      for(const pp of pendingParts){
+        const inv = inventory.find(x => String(x.ID) === String(pp.itemId));
+        if(inv){
+          inv.Quantity = Math.max(0, _cctvR2(Number(inv.Quantity || 0) - Number(pp.qty || 0)));
+          setCache('inventory', state.inventory);
+          try {
+            await apiPost('adjustInventoryQty', { id: pp.itemId, delta: -Number(pp.qty), quantity: inv.Quantity });
+          } catch(adjErr){
+            showToast(`تعذر مزامنة خصم (${pp.name})`, 'warning');
+          }
+          const lineCost = _cctvR2(Number(pp.qty || 0) * Number(pp.unitCost || 0));
+          if(lineCost > 0 && typeof recordAutoJournalEntry === 'function'){
+            recordAutoJournalEntry(
+              `تكلفة قطع زيارة صيانة #${String(v.ID).slice(-8)}: ${pp.name} × ${pp.qty}`,
+              'CCTV_Visit_Parts',
+              `${v.ID}_${pp.itemId}`,
+              [
+                { AccountCode: '5102', AccountName: 'تكلفة البضاعة والمهمات (مشاريع كاميرات)', Debit: lineCost, Credit: 0, Notes: `ProjectID:${v.ProjectID||''}` },
+                { AccountCode: '1104', AccountName: 'مخزون البضائع وقطع الغيار', Debit: 0, Credit: lineCost, Notes: `زيارة ميدانية ${v.ID}` }
+              ]
+            ).catch(jeErr => console.warn('Visit parts COGS JE error:', jeErr));
+          }
+        }
+      }
+
+      // Increment maintenance contract VisitsUsed ONLY when transitioning to 'مكتملة'
+      if(prevStatus !== 'مكتملة' && v.Status === 'مكتملة' && (v.ContractID || v.VisitType === 'صيانة دورية')){
+        const linkedContract = (state.cctvContracts || []).find(c =>
+          (v.ContractID && String(c.ID) === String(v.ContractID)) ||
+          (!v.ContractID && String(c.SiteID) === String(v.SiteID) && c.Status === 'ساري')
+        );
+        if(linkedContract){
+          linkedContract.VisitsUsed = Number(linkedContract.VisitsUsed || 0) + 1;
+          saveMaintenanceContractRemote(linkedContract).catch(cErr => console.warn('Contract counter warn:', cErr));
+        }
+      }
+
+      showToast(savedVisit && savedVisit._queued ? 'حُفظت الزيارة في طابور المزامنة' : 'تم حفظ وتوثيق الزيارة بنجاح', savedVisit && savedVisit._queued ? 'warning' : 'success');
+      closeExecModal();
       renderCamerasApp(document.getElementById('app'));
     } catch(err) {
       showToast('فشل حفظ الزيارة: ' + err.message, 'error');
       btn.disabled = false;
+      btn.textContent = 'حفظ وتأكيد إنجاز الزيارة';
     }
   };
 }
@@ -1905,7 +2220,7 @@ function renderCctvWarrantiesView(main){
   const devices = state.cctvDevices || [];
   const projects = state.cctvProjects || [];
   const sites = state.cctvSites || [];
-  const today = new Date().toISOString().slice(0, 10);
+  const today = _cctvToday();
 
   const thirtyDaysLater = new Date();
   thirtyDaysLater.setDate(thirtyDaysLater.getDate() + 30);
@@ -2121,7 +2436,7 @@ function openMaintenanceContractModal(){
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
           <div class="field">
             <label>تاريخ بدء العقد</label>
-            <input type="date" id="mcStart" value="${new Date().toISOString().slice(0,10)}">
+            <input type="date" id="mcStart" value="${_cctvToday()}">
           </div>
           <div class="field">
             <label>تاريخ انتهاء العقد</label>
@@ -2181,27 +2496,39 @@ function openMaintenanceContractModal(){
 async function quickScheduleVisitFromContract(cId){
   const c = (state.cctvContracts || []).find(x => String(x.ID) === String(cId));
   if(!c) return;
+  const used = Number(c.VisitsUsed || 0);
+  const included = Number(c.VisitsIncluded || 12);
+  if(used >= included){
+    const proceed = await openConfirmModal({
+      title: 'تنبيه: تجاوز عدد الزيارات المشمولة بالعقد',
+      message: `تم تنفيذ (${used}/${included}) زيارة في هذا العقد بالفعل.<br>هل تريد جدولة زيارة إضافية خارج الباقة؟`,
+      confirmText: 'جدولة زيارة إضافية',
+      cancelText: 'إلغاء',
+      confirmClass: 'btn-warning'
+    });
+    if(!proceed) return;
+  }
 
   const vObj = {
     ID: 'vis_' + Date.now(),
     ProjectID: c.ProjectID || '',
+    ContractID: c.ID,
     SiteID: c.SiteID,
-    ScheduledDate: new Date().toISOString().slice(0, 10),
+    ScheduledDate: _cctvToday(),
     VisitType: 'صيانة دورية',
-    Technician: state.technicians[0] || 'أحمد فتحي',
+    Technician: (state.technicians && state.technicians[0]) || 'أحمد فتحي',
     Status: 'مجدولة',
     Findings: 'زيارة صيانة دورية تعاقدية',
     ActionsTaken: '',
     PartsUsed: '',
+    PartsJSON: '[]',
     NextVisitDate: '',
     CustomerSignature: ''
   };
 
   try {
-    await saveServiceVisitRemote(vObj);
-    c.VisitsUsed = Number(c.VisitsUsed || 0) + 1;
-    await saveMaintenanceContractRemote(c);
-    showToast('تمت جدولة زيارة الصيانة وزيادة عداد الزيارات المنفذة بنجاح', 'success');
+    const saved = await saveServiceVisitRemote(vObj);
+    showToast(saved && saved._queued ? 'جُدولت الزيارة في طابور المزامنة (سيُحتسب العداد عند الإتمام)' : 'تمت جدولة زيارة الصيانة بنجاح (سيُحتسب العداد عند إتمامها)', saved && saved._queued ? 'warning' : 'success');
     renderCamerasApp(document.getElementById('app'));
   } catch(err) {
     showToast('خطأ: ' + err.message, 'error');
@@ -2243,7 +2570,7 @@ function renderQuotationBuilder(main){
         <div class="field" style="flex:2;margin-bottom:0;"><label>المنتج</label>
           <select id="quoPickItem">
             <option value="">-- اختر منتج --</option>
-            ${state.inventory.filter(it=>(it.Category||'صيانة')==='كاميرات').map(it=>`<option value="${escapeHtml(it.ID)}">${escapeHtml(it.Name)} (متاح: ${Number(it.Quantity)||0}) - ${Number(it.SellPrice||it.PurchasePrice)||0} ج.م</option>`).join('')}
+            ${state.inventory.filter(it=>(it.Category||'صيانة')==='كاميرات' || (it.Category||'')==='كمبيوتر').map(it=>`<option value="${escapeHtml(it.ID)}">${escapeHtml(it.Name)} (متاح: ${Number(it.Quantity)||0}) - ${Number(it.SellPrice||it.PurchasePrice)||0} ج.م</option>`).join('')}
           </select>
         </div>
         <div class="field" style="flex:1;margin-bottom:0;"><label>الكمية</label><input id="quoPickQty" type="number" value="1" min="1"></div>
@@ -2287,6 +2614,10 @@ function renderQuotationBuilder(main){
     const qty = Number(document.getElementById('quoPickQty').value);
     if(!itemId || !qty){ showToast('اختر صنف وكمية صحيحة', 'error'); return; }
     const item = state.inventory.find(x=>x.ID===itemId);
+    if(!item){ showToast('الصنف غير موجود بالمخزن', 'error'); return; }
+    if(qty > Number(item.Quantity || 0)){
+      showToast(`تنبيه: الكمية المطلوبة (${qty}) تتجاوز المتاح حالياً (${Number(item.Quantity || 0)})`, 'warning');
+    }
     cart.push({type:'product', itemId, name:item.Name, qty, price:Number(item.SellPrice||item.PurchasePrice||0)});
     renderQuotationBuilder(main);
   };
@@ -2317,7 +2648,7 @@ function renderQuotationBuilder(main){
     const itemsSummary = cart.map(c=>`${c.name} × ${c.qty} (${c.qty*c.price} ج.م)`).join('، ');
     const q = {
       ID: 'quo_' + Date.now(),
-      Date: new Date().toISOString().slice(0,10),
+      Date: _cctvToday(),
       ClientTitle: clientTitle,
       ClientName: clientName,
       ClientPhone: clientPhone,
@@ -2347,7 +2678,7 @@ function renderQuotationBuilder(main){
 function getQuotationItems(q){
   if(Array.isArray(q.Items) && q.Items.length > 0) return q.Items;
   if(typeof q.Items === 'string' && q.Items.startsWith('[')){
-    try { return JSON.parse(q.Items); } catch(e){}
+    try { return JSON.parse(q.Items); } catch(e){ console.warn('[getQuotationItems] invalid JSON:', e); }
   }
   if(q.ItemsSummary){
     const parts = q.ItemsSummary.split('،').map(p=>p.trim()).filter(Boolean);
@@ -2615,12 +2946,20 @@ function openQuotationDetailModal(q){
           </div>
         </div>
 
-        <!-- Add Payment Box -->
         <div class="card" style="padding:12px 14px;background:var(--paper3);margin-bottom:14px;">
-          <h4 style="margin-top:0;margin-bottom:6px;font-size:13px;">${getSvgIcon("dollar", 14)} تحصيل دفعة / عربون لحساب الخزينة</h4>
-          <div style="display:flex;gap:8px;align-items:flex-end;">
-            <div class="field" style="margin-bottom:0;flex:1;"><label>المبلغ (ج.م)</label><input type="number" id="newQuoPayAmt" placeholder="${remaining>0?remaining:0}"></div>
-            <div class="field" style="margin-bottom:0;flex:2;"><label>البيان / ملاحظة الدفعة</label><input id="newQuoPayNote" placeholder="عربون مقدم / دفعة توريد..."></div>
+          <h4 style="margin-top:0;margin-bottom:6px;font-size:13px;">${getSvgIcon("dollar", 14)} تحصيل دفعة / عربون لحساب الخزينة أو البنك</h4>
+          <div style="display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;">
+            <div class="field" style="margin-bottom:0;flex:1;min-width:120px;"><label>المبلغ (ج.م)</label><input type="number" step="any" min="0.01" id="newQuoPayAmt" placeholder="${remaining>0?remaining:0}"></div>
+            <div class="field" style="margin-bottom:0;flex:1;min-width:130px;">
+              <label>طريقة الدفع</label>
+              <select id="newQuoPayMethod">
+                <option value="نقدي">نقدي (الخزينة 1101)</option>
+                <option value="فيزا / بنكي">فيزا / تحويل بنكي (1102)</option>
+                <option value="إنستاباي">إنستاباي InstaPay (1102)</option>
+                <option value="محفظة إلكترونية">محفظة إلكترونية (1102)</option>
+              </select>
+            </div>
+            <div class="field" style="margin-bottom:0;flex:2;min-width:160px;"><label>البيان / ملاحظة الدفعة</label><input id="newQuoPayNote" placeholder="عربون مقدم / دفعة توريد..."></div>
             <button class="btn btn-green btn-sm" id="addNewQuoPayBtn">${getSvgIcon("check", 14)} تسجيل الدفعة</button>
           </div>
         </div>
@@ -2650,12 +2989,13 @@ function openQuotationDetailModal(q){
 
     overlay.querySelector('#addNewQuoPayBtn').onclick = async ()=>{
       const amt = Number(overlay.querySelector('#newQuoPayAmt').value);
+      const method = overlay.querySelector('#newQuoPayMethod')?.value || 'نقدي';
       const note = overlay.querySelector('#newQuoPayNote').value.trim();
       if(!amt || amt <= 0){ showToast('اكتب مبلغاً صحيحاً', 'error'); return; }
 
       try {
-        await saveQuotationPaymentRemote(q.ID, amt, note);
-        showToast('تم تسجيل الدفعة بنجاح', 'success');
+        const res = await saveQuotationPaymentRemote(q.ID, amt, note, method);
+        showToast(_cctvIsQueued(res) ? 'حُفظت الدفعة في طابور المزامنة' : 'تم تسجيل الدفعة بنجاح', _cctvIsQueued(res) ? 'warning' : 'success');
         renderModalContent();
         renderQuotationsList(document.getElementById('main'));
       } catch(err){
@@ -2680,7 +3020,7 @@ function openQuotationDetailModal(q){
         ContractValue: Number(q.Total || 0),
         PaymentTerms: '50/30/20',
         Engineer: state.user ? state.user.name : '',
-        StartDate: new Date().toISOString().slice(0, 10),
+        StartDate: _cctvToday(),
         TargetDate: '',
         Status: 'جاري التنفيذ',
         QuotationID: q.ID,
@@ -2725,8 +3065,8 @@ function convertQuotationToInvoice(q){
   const newInv = {
     ID: 'inv_' + Date.now(),
     InvoiceNumber: (typeof nextInvoiceNumber === 'function') ? nextInvoiceNumber() : ('INV-' + new Date().getFullYear() + '-0001'),
-    Date: new Date().toISOString().slice(0,10),
-    DueDate: new Date().toISOString().slice(0,10),
+    Date: _cctvToday(),
+    DueDate: _cctvToday(),
     CustomerName: q.ClientName || 'عميل',
     CustomerPhone: q.ClientPhone || '',
     CustomerTaxNumber: '',

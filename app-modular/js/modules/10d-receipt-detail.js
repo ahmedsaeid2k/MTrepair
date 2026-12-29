@@ -19,7 +19,7 @@ async function openReceiptDetail(rawR){
     const titleOptions = [''].concat(CUSTOMER_TITLES).map(t=>`<option value="${escapeHtml(t)}" ${curTitle===t?'selected':''}>${t ? escapeHtml(t) : '-- بدون لقب --'}</option>`).join('');
 
     overlay.innerHTML = `
-    <div class="modal-content" style="max-width:700px;">
+    <div class="modal-content" style="max-width:790px;">
       <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:14px;flex-wrap:wrap;gap:8px;">
         <h3 style="margin:0;font-size:17px;display:flex;align-items:center;gap:6px;">${getSvgIcon("tool", 18)} إيصال صيانة: <span class="mono" style="color:var(--primary);">${escapeHtml(r.receiptNumber)}</span></h3>
         <div style="display:flex;align-items:center;gap:6px;">
@@ -30,9 +30,58 @@ async function openReceiptDetail(rawR){
         </div>
       </div>
 
-      <div style="background:var(--paper2);border:1px solid var(--line);border-radius:var(--radius-sm);padding:7px 12px;margin-bottom:12px;font-size:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
+      <div style="background:var(--paper2);border:1px solid var(--line);border-radius:var(--radius-sm);padding:7px 12px;margin-bottom:10px;font-size:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
         <div><b>تاريخ ووقت الاستلام:</b> <span class="mono">${cleanDate(r.date)}</span> <b class="mono" style="color:var(--primary);margin-right:4px;">${escapeHtml(formatReceiptTime(r) || r.time || 'غير محدد')}</b></div>
         ${r.createdBy ? `<div style="color:var(--ink-secondary);font-size:11.5px;">الموظف المستلم: <b>${escapeHtml(r.createdBy)}</b></div>` : ''}
+      </div>
+
+      <!-- Odoo 20 Interactive Smart Stat Buttons & Clickable Chevron Statusbar -->
+      <div class="odoo-smart-buttons" style="margin-bottom:10px;">
+        <button type="button" class="odoo-smart-btn" id="smartJumpPayments">
+          <span class="odoo-smart-icon">${getSvgIcon('creditCard', 16)}</span>
+          <span class="odoo-smart-meta">
+            <span class="odoo-smart-val mono">${(typeof getReceiptPayments==='function'?getReceiptPayments(r).length:0)} (${Number(r.deposit||0).toLocaleString()} ج.م)</span>
+            <span class="odoo-smart-lbl">الدفعات المسجلة</span>
+          </span>
+        </button>
+        <button type="button" class="odoo-smart-btn" id="smartJumpParts">
+          <span class="odoo-smart-icon">${getSvgIcon('package', 16)}</span>
+          <span class="odoo-smart-meta">
+            <span class="odoo-smart-val mono">${(r.partsList||[]).length}</span>
+            <span class="odoo-smart-lbl">قطع الغيار</span>
+          </span>
+        </button>
+        <button type="button" class="odoo-smart-btn" id="smartJumpPhotos">
+          <span class="odoo-smart-icon">${getSvgIcon('camera', 16)}</span>
+          <span class="odoo-smart-meta">
+            <span class="odoo-smart-val mono">${(r.photos||[]).length}</span>
+            <span class="odoo-smart-lbl">صور التوثيق</span>
+          </span>
+        </button>
+        <button type="button" class="odoo-smart-btn" id="smartJumpWarranty">
+          <span class="odoo-smart-icon">${getSvgIcon('shield', 16)}</span>
+          <span class="odoo-smart-meta">
+            <span class="odoo-smart-val">${Number(r.warrantyMonths||0)>0 ? escapeHtml(String(r.warrantyMonths))+' ش' : 'بدون'}</span>
+            <span class="odoo-smart-lbl">الضمان المعتمد</span>
+          </span>
+        </button>
+        <button type="button" class="odoo-smart-btn" id="smartJumpCustomer">
+          <span class="odoo-smart-icon">${getSvgIcon('users', 16)}</span>
+          <span class="odoo-smart-meta">
+            <span class="odoo-smart-val">CRM</span>
+            <span class="odoo-smart-lbl">ملف العميل</span>
+          </span>
+        </button>
+      </div>
+      <div class="odoo-chevron-bar" id="detailChevronStatusbar" role="group" aria-label="مراحل صيانة الجهاز">
+        ${(() => {
+          const stages = ['قيد الفحص','بانتظار موافقة العميل','بانتظار قطعة غيار','الصيانة','مكتمل','تم التسليم'];
+          const curIdx = stages.indexOf(r.status);
+          return stages.map((stName, idx) => {
+            const cls = idx === curIdx ? 'active' : (curIdx > idx ? 'done' : '');
+            return `<button type="button" class="odoo-chevron-step ${cls}" data-chev-stage="${escapeHtml(stName)}" title="تغيير الحالة إلى: ${escapeHtml(stName)}">${curIdx > idx ? getSvgIcon('check', 11) : ''}<span>${escapeHtml(stName)}</span></button>`;
+          }).join('');
+        })()}
       </div>
 
       ${r.previousReceiptNumber ? `
@@ -313,6 +362,27 @@ async function openReceiptDetail(rawR){
 
     ${renderDeviceHistoryCard(r)}
 
+    <!-- Odoo 20 Interactive Filterable Chatter & Internal Note Composer -->
+    <div class="odoo-chatter" id="detailChatterBox" style="margin-top:12px;">
+      <div class="odoo-chatter-tabs">
+        <span style="font-weight:800;font-size:12px;display:inline-flex;align-items:center;gap:5px;">${getSvgIcon('message', 13)} سجل النشاط (Chatter)</span>
+        <button type="button" class="odoo-chatter-tab active" data-chatter-filter="all">الكل</button>
+        <button type="button" class="odoo-chatter-tab" data-chatter-filter="notes">ملاحظات داخلية</button>
+        <button type="button" class="odoo-chatter-tab" data-chatter-filter="system">تحديثات وواتساب</button>
+        <span style="color:var(--ink-secondary);font-size:10.5px;margin-right:auto;">${r.updatedBy ? `آخر تعديل: ${escapeHtml(r.updatedBy)}` : ''}</span>
+      </div>
+      <div id="detailChatterFeed" style="padding:10px 12px;display:flex;flex-direction:column;gap:6px;max-height:170px;overflow-y:auto;font-size:11.5px;">
+        ${typeof formatWaLastNotificationLine === 'function' ? `<div class="chatter-ev" data-ev-cat="system" id="detailWaChatterLine" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;"><span>${formatWaLastNotificationLine(r.id)}</span>${(typeof getLastWaNotificationFor==='function' && typeof confirmLastWaNotificationSent==='function' && (()=>{ const l = getLastWaNotificationFor(r.id); return l && (l.deliveryState||'opened')!=='confirmed'; })()) ? `<button type="button" class="btn btn-xs btn-ghost" id="detailConfirmWaSentBtn" style="color:#047857;border:1px solid #86efac;padding:1px 7px;font-size:10px;font-weight:700;">تأكيد تم الإرسال ✓</button>` : ''}</div>` : ''}
+        ${r.customerApproval && r.customerApproval.approved ? `<div class="chatter-ev" data-ev-cat="system" style="color:#047857;">✅ موافقة عميل موثقة: <b>${escapeHtml(r.customerApproval.approverName||'')}</b> (${escapeHtml(r.customerApproval.channel||'')}) — ${Number(r.customerApproval.approvedCost||0).toLocaleString()} ج.م</div>` : ''}
+        ${r.completedAt ? `<div class="chatter-ev" data-ev-cat="system" style="color:var(--primary);">✔ اكتمل الإصلاح في: <span class="mono">${cleanDate(r.completedAt)}</span></div>` : ''}
+        <div class="chatter-ev" data-ev-cat="notes" id="detailChatterNotesBlock" style="color:var(--ink-secondary);border-top:1px dashed var(--line);padding-top:5px;white-space:pre-wrap;${r.notes ? '' : 'display:none;'}"><b>ملاحظات داخلية:</b>\n${escapeHtml(r.notes || '')}</div>
+      </div>
+      <div class="odoo-chatter-composer">
+        <input type="text" id="detailChatterNoteInp" placeholder="أضف ملاحظة داخلية للفريق (تُحفظ باسمك وتاريخ اليوم)...">
+        <button type="button" class="btn btn-primary btn-xs" id="detailChatterSendBtn" style="white-space:nowrap;">تسجيل ملاحظة</button>
+      </div>
+    </div>
+
     <div class="actions-row" style="flex-wrap:wrap;margin-top:16px;">
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
         <button class="btn btn-whatsapp btn-xs" id="detailCostEstimateBtn" title="عرض ومقايسة التكلفة للعميل عبر واتساب (موافقة/رفض)">مقايسة التكلفة (واتساب)</button>
@@ -335,6 +405,111 @@ async function openReceiptDetail(rawR){
   </div>`;
 
   document.body.appendChild(overlay);
+
+  // Odoo 20 Smart Stat Buttons Jump Handlers
+  const scrollTarget = (sel) => {
+    const el = overlay.querySelector(sel);
+    if(el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  };
+  const sjPay = overlay.querySelector('#smartJumpPayments');
+  if(sjPay) sjPay.onclick = () => scrollTarget('#paymentsList');
+  const sjParts = overlay.querySelector('#smartJumpParts');
+  if(sjParts) sjParts.onclick = () => scrollTarget('#detailSparePartsList');
+  const sjPhotos = overlay.querySelector('#smartJumpPhotos');
+  if(sjPhotos) sjPhotos.onclick = () => scrollTarget('#detailPhotosGrid');
+  const sjWar = overlay.querySelector('#smartJumpWarranty');
+  if(sjWar) sjWar.onclick = () => scrollTarget('#eWarrantyMonths');
+  const sjCust = overlay.querySelector('#smartJumpCustomer');
+  if(sjCust) sjCust.onclick = () => {
+    overlay.remove();
+    state.currentSection = 'maintenance';
+    state.tab = 'customers';
+    state.custSearch = curName || (r.customer && r.customer.phone) || '';
+    renderMain();
+  };
+
+  // Odoo 20 Interactive Clickable Chevron Statusbar Sync with #eStatus
+  const syncChevronVisual = (statusVal) => {
+    const stages = ['قيد الفحص','بانتظار موافقة العميل','بانتظار قطعة غيار','الصيانة','مكتمل','تم التسليم'];
+    const idx = stages.indexOf(statusVal);
+    overlay.querySelectorAll('#detailChevronStatusbar .odoo-chevron-step').forEach((btn, i) => {
+      btn.classList.toggle('active', i === idx);
+      btn.classList.toggle('done', idx > i);
+    });
+  };
+  const eStatusSel = overlay.querySelector('#eStatus');
+  if(eStatusSel){
+    eStatusSel.addEventListener('change', () => {
+      const cleanSt = eStatusSel.value.replace(/^[^\s]+\s/, '').trim();
+      syncChevronVisual(cleanSt);
+    });
+  }
+  overlay.querySelectorAll('#detailChevronStatusbar [data-chev-stage]').forEach(btn => {
+    btn.onclick = () => {
+      const targetStage = btn.dataset.chevStage;
+      const curSt = eStatusSel ? eStatusSel.value.replace(/^[^\s]+\s/, '').trim() : r.status;
+      if(targetStage === curSt) return;
+      if(typeof FinanceEngine !== 'undefined' && typeof FinanceEngine.canTransitionReceiptStatus === 'function'){
+        if(!FinanceEngine.canTransitionReceiptStatus(curSt, targetStage)){
+          showToast(`الانتقال المباشر من "${curSt}" إلى "${targetStage}" غير مسموح وفق دورة الصيانة`, 'warning', 3000);
+          return;
+        }
+      }
+      if(eStatusSel){
+        const matchingOpt = Array.from(eStatusSel.options).find(o => o.value.replace(/^[^\s]+\s/, '').trim() === targetStage);
+        if(matchingOpt){
+          eStatusSel.value = matchingOpt.value;
+          eStatusSel.dispatchEvent(new Event('change'));
+          showToast(`تم تحديد المرحلة: ${targetStage} (اضغط حفظ التعديلات للاعتماد)`, 'info', 2200);
+        }
+      }
+    };
+  });
+
+  // Odoo 20 Chatter Filter Tabs & Quick Internal Note Composer
+  overlay.querySelectorAll('#detailChatterBox [data-chatter-filter]').forEach(tab => {
+    tab.onclick = () => {
+      const flt = tab.dataset.chatterFilter;
+      overlay.querySelectorAll('#detailChatterBox [data-chatter-filter]').forEach(t => t.classList.toggle('active', t === tab));
+      overlay.querySelectorAll('#detailChatterFeed .chatter-ev').forEach(ev => {
+        if(ev.id === 'detailChatterNotesBlock' && !r.notes){
+          ev.style.display = 'none';
+          return;
+        }
+        ev.style.display = (flt === 'all' || ev.dataset.evCat === flt) ? '' : 'none';
+      });
+    };
+  });
+  const sendNoteBtn = overlay.querySelector('#detailChatterSendBtn');
+  const noteInp = overlay.querySelector('#detailChatterNoteInp');
+  const submitChatterNote = async () => {
+    const txt = noteInp ? noteInp.value.trim() : '';
+    if(!txt) return;
+    const author = (state.user && state.user.name) || 'موظف';
+    const stamp = new Date().toLocaleDateString('ar-EG') + ' ' + new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+    const line = `[${stamp} — ${author}]: ${txt}`;
+    r.notes = r.notes ? (r.notes + '\n' + line) : line;
+    r.updatedBy = author;
+    r.updatedAt = new Date().toISOString();
+    noteInp.value = '';
+    const notesBlock = overlay.querySelector('#detailChatterNotesBlock');
+    if(notesBlock){
+      notesBlock.style.display = '';
+      notesBlock.innerHTML = '<b>ملاحظات داخلية:</b>\n' + escapeHtml(r.notes);
+    }
+    try {
+      await saveReceiptRemote(r);
+      showToast('تم حفظ الملاحظة الداخلية في سجل النشاط', 'success', 2000);
+    } catch(err){
+      showToast('حُفظت الملاحظة محلياً (سيتم مزامنتها لاحقاً)', 'warning', 2200);
+    }
+  };
+  if(sendNoteBtn) sendNoteBtn.onclick = submitChatterNote;
+  if(noteInp){
+    noteInp.onkeydown = (e) => {
+      if(e.key === 'Enter'){ e.preventDefault(); submitChatterNote(); }
+    };
+  }
 
   function renderPaymentsList(){
     const box = overlay.querySelector('#paymentsList');
@@ -459,8 +634,15 @@ async function openReceiptDetail(rawR){
     const otherVal = parseFloat(toEngDigits(overlay.querySelector('#eOtherAmount')?.value || '0')) || 0;
 
     // Calculate spare parts (sell price to client and cost price to shop)
-    const partsSellTotal = detailSpareParts.reduce((acc, cur) => acc + ((parseFloat(toEngDigits(cur.sellPrice)) || 0) * (Number(cur.qty || 1))), 0);
-    const partsCostTotal = detailSpareParts.reduce((acc, cur) => acc + ((parseFloat(toEngDigits(cur.costPrice)) || 0) * (Number(cur.qty || 1))), 0);
+    // Fall back to costPrice/purchasePrice when sellPrice is absent (e.g. intake receipts created before sellPrice)
+    const partsSellTotal = detailSpareParts.reduce((acc, cur) => {
+      const sp = (cur.sellPrice != null && cur.sellPrice !== '') ? parseFloat(toEngDigits(cur.sellPrice)) : (parseFloat(toEngDigits(cur.costPrice || cur.purchasePrice)) || 0);
+      return acc + ((isNaN(sp) ? 0 : sp) * (Number(cur.qty || 1)));
+    }, 0);
+    const partsCostTotal = detailSpareParts.reduce((acc, cur) => {
+      const cp = parseFloat(toEngDigits(cur.costPrice != null ? cur.costPrice : cur.purchasePrice)) || 0;
+      return acc + (cp * (Number(cur.qty || 1)));
+    }, 0);
     r.partsCost = partsSellTotal;
     r.partsBuyCost = partsCostTotal;
 
@@ -482,7 +664,8 @@ async function openReceiptDetail(rawR){
     if(otherDisplay) otherDisplay.value = otherVal;
 
     const totalDue = costVal + partsSellTotal + otherVal;
-    const currentRem = Math.max(0, totalDue - depositVal + refundedVal);
+    const effectivePaid = Math.max(0, depositVal - refundedVal);
+    const currentRem = Math.max(0, (typeof round2 === 'function' ? round2(totalDue - effectivePaid) : (totalDue - effectivePaid)));
 
     const remInput = overlay.querySelector('#eRem');
     if(remInput) remInput.value = currentRem;
@@ -519,7 +702,8 @@ async function openReceiptDetail(rawR){
         ? `<span class="badge" style="background:${currentStock > 0 ? '#dcfce7' : '#fee2e2'};color:${currentStock > 0 ? '#166534' : '#991b1b'};font-size:10.5px;padding:2px 6px;">مخزن: ${currentStock}</span>`
         : `<span class="badge" style="background:#f1f5f9;color:#475569;font-size:10.5px;padding:2px 6px;">قطعة خارجية</span>`;
 
-      const partTotal = (Number(part.qty || 1) * Number(part.sellPrice || 0));
+      const partSellUnit = (part.sellPrice != null && part.sellPrice !== '') ? Number(part.sellPrice) : Number(part.costPrice || part.purchasePrice || 0);
+      const partTotal = (Number(part.qty || 1) * partSellUnit);
 
       return `
         <div style="display:flex;gap:6px;align-items:center;background:var(--paper2);padding:7px 10px;border-radius:var(--radius-xs);border:1px solid var(--line);flex-wrap:wrap;">
@@ -528,13 +712,18 @@ async function openReceiptDetail(rawR){
             <input type="text" class="detail-part-name" data-idx="${idx}" value="${escapeHtml(part.name || '')}" placeholder="اسم القطعة وموديلها..." style="flex:1;padding:5px 8px;font-size:12px;font-weight:700;">
             ${stockBadge}
           </div>
+          <div style="display:flex;align-items:center;gap:3px;min-width:92px;">
+            <select class="detail-part-tier" data-idx="${idx}" style="padding:4px 3px;font-size:11px;font-weight:700;" title="جودة القطعة">
+              ${['أصلي','وكالة','فرز أول','تجاري'].map(tr => `<option value="${escapeHtml(tr)}" ${(part.qualityTier||'فرز أول')===tr?'selected':''}>${escapeHtml(tr)}</option>`).join('')}
+            </select>
+          </div>
           <div style="display:flex;align-items:center;gap:3px;flex:1;min-width:70px;">
             <label style="font-size:10px;color:var(--ink-secondary);">كمية:</label>
             <input type="number" min="1" step="1" class="detail-part-qty" data-idx="${idx}" value="${part.qty || 1}" style="width:100%;padding:5px 4px;text-align:center;font-size:12px;font-weight:bold;">
           </div>
           <div style="display:flex;align-items:center;gap:3px;flex:1.2;min-width:90px;">
             <label style="font-size:10px;color:var(--ink-secondary);">بيع:</label>
-            <input type="number" min="0" step="any" class="detail-part-price" data-idx="${idx}" value="${part.sellPrice != null ? part.sellPrice : ''}" placeholder="0" style="width:100%;padding:5px 4px;font-size:12px;font-weight:bold;color:var(--primary);">
+            <input type="number" min="0" step="any" class="detail-part-price" data-idx="${idx}" value="${partSellUnit}" placeholder="0" style="width:100%;padding:5px 4px;font-size:12px;font-weight:bold;color:var(--primary);">
             <span style="font-size:10px;color:var(--ink-secondary);">ج.م</span>
           </div>
           <div style="display:flex;align-items:center;gap:3px;flex:1.4;min-width:105px;">
@@ -585,6 +774,12 @@ async function openReceiptDetail(rawR){
         }
       };
     });
+    overlay.querySelectorAll('.detail-part-tier').forEach(sel => {
+      sel.onchange = (e) => {
+        const idx = Number(e.target.dataset.idx);
+        if(detailSpareParts[idx]) detailSpareParts[idx].qualityTier = e.target.value;
+      };
+    });
     overlay.querySelectorAll('.detail-part-warranty').forEach(sel => {
       sel.onchange = (e) => {
         const idx = Number(e.target.dataset.idx);
@@ -592,15 +787,26 @@ async function openReceiptDetail(rawR){
       };
     });
     overlay.querySelectorAll('.detail-part-del-btn').forEach(btn => {
-      btn.onclick = (e) => {
+      btn.onclick = async () => {
         const idx = Number(btn.dataset.idx);
-        const removed = detailSpareParts.splice(idx, 1)[0];
-        if(removed && removed.isStockDeducted && removed.itemId){
+        const removed = detailSpareParts[idx];
+        if(!removed) return;
+        if(removed.isStockDeducted && removed.itemId){
           try {
-            adjustInventoryQtyRemote(removed.itemId, Number(removed.qty || 1));
-            showToast(`تمت إعادة ${removed.qty} من (${removed.name}) إلى رصيد المخزن`, 'info');
-          } catch(err){}
+            const rRes = await adjustInventoryQtyRemote(removed.itemId, Number(removed.qty || 1));
+            removed.isStockDeducted = false;
+            if(rRes && (rRes.queued || rRes.offline)){
+              showToast(`تمت جدولة إعادة ${removed.qty} من (${removed.name}) في طابور المزامنة`, 'warning');
+            } else {
+              showToast(`تمت إعادة ${removed.qty} من (${removed.name}) إلى رصيد المخزن`, 'info');
+            }
+          } catch(err){
+            console.error('Restock failed on part remove:', err);
+            showToast(`تعذرت إعادة (${removed.name}) للمخزن — لم يتم حذف البند`, 'error');
+            return;
+          }
         }
+        detailSpareParts.splice(idx, 1);
         renderDetailSpareParts();
       };
     });
@@ -799,10 +1005,14 @@ async function openReceiptDetail(rawR){
 
         let finalUrl = compressedUrl;
         let driveInfo = null;
+        let backupStatus = 'local_only';
         if(navigator.onLine){
           driveInfo = await uploadPhotoToServer(compressedUrl, r.receiptNumber || 'rec', file.name || 'photo.jpg');
           if(driveInfo && driveInfo.url){
             finalUrl = driveInfo.url;
+            backupStatus = 'synced';
+          } else {
+            backupStatus = 'failed';
           }
         }
 
@@ -811,6 +1021,7 @@ async function openReceiptDetail(rawR){
           url: finalUrl,
           thumb: compressedUrl,
           fileId: driveInfo ? driveInfo.fileId : null,
+          backupStatus,
           angle: angle,
           stage: stage,
           timestamp: new Date().toISOString()
@@ -818,7 +1029,12 @@ async function openReceiptDetail(rawR){
         added++;
       }
       if(added > 0){
-        showToast(`تمت إضافة ${added} صور موثقة للجهاز بنجاح`, 'success');
+        const unsynced = detailPhotos.filter(p => p.backupStatus && p.backupStatus !== 'synced').length;
+        if(unsynced > 0){
+          showToast(`تم حفظ ${added} صور محلياً فقط (${unsynced} غير مرفوعة على Google Drive)`, 'warning');
+        } else {
+          showToast(`تمت إضافة ${added} صور موثقة ورفعها بنجاح`, 'success');
+        }
       }
       renderDetailPhotosGallery();
     } catch(err){
@@ -901,8 +1117,15 @@ async function openReceiptDetail(rawR){
         `;
         const revBtn = bannerEl.querySelector('#activeDevRevertBtn');
         if(revBtn){
-          revBtn.onclick = () => {
-            if(!confirm('هل أنت متأكد من التراجع عن تسليم هذا الجهاز وإعادته للورشة؟')) return;
+          revBtn.onclick = async () => {
+            const ok = await openConfirmModal({
+              title: 'تراجع عن تسليم جهاز',
+              message: 'هل أنت متأكد من التراجع عن تسليم هذا الجهاز وإعادته للورشة؟',
+              confirmText: 'نعم، إعادة للورشة',
+              confirmClass: 'btn-danger',
+              icon: 'refresh'
+            });
+            if(!ok) return;
             dev.status = 'مكتمل';
             dev.deliveredAt = '';
             dev.deliveredBy = '';
@@ -910,8 +1133,9 @@ async function openReceiptDetail(rawR){
             if(typeof computeReceiptOverallStatus === 'function'){
               r.status = computeReceiptOverallStatus(r);
             }
+            if(r.status === 'مكتمل' && !r.completedAt) r.completedAt = new Date().toISOString();
             syncCurrentDevToDom(idx);
-            showToast('تم التراجع عن تسليم الجهاز', 'info');
+            showToast('تم التراجع عن تسليم الجهاز — اضغط حفظ لتأكيد التعديل', 'info');
           };
         }
       } else {
@@ -952,6 +1176,8 @@ async function openReceiptDetail(rawR){
     dev.model = (overlay.querySelector('#eModel')?.value || '').trim();
     dev.password = (overlay.querySelector('#ePassword')?.value || '').trim();
     dev.faultNotes = (overlay.querySelector('#eFaultNotes')?.value || '').trim();
+    // Preserve existing accessories & per-device photos on tab switch
+    if(dev.accessories == null) dev.accessories = '';
   }
 
   if(hasMultipleDevices){
@@ -992,6 +1218,18 @@ async function openReceiptDetail(rawR){
   const detailAiDiagBtn = overlay.querySelector('#detailAiDiagBtn');
   if(detailAiDiagBtn) detailAiDiagBtn.onclick = () => openAiDiagnosisModal(r);
 
+  const detailConfirmWaBtn = overlay.querySelector('#detailConfirmWaSentBtn');
+  if(detailConfirmWaBtn && typeof confirmLastWaNotificationSent === 'function'){
+    detailConfirmWaBtn.onclick = () => {
+      confirmLastWaNotificationSent(r.id);
+      const waLine = overlay.querySelector('#detailWaChatterLine');
+      if(waLine && typeof formatWaLastNotificationLine === 'function'){
+        waLine.innerHTML = `<span>${formatWaLastNotificationLine(r.id)}</span>`;
+      }
+      showToast('تم تأكيد إرسال رسالة واتساب بنجاح', 'success');
+    };
+  }
+
   function collectEdits(){
     const selectedTitle = (overlay.querySelector('#eTitle')?.value || '').trim();
     const rawNameVal = overlay.querySelector('#eName').value.trim();
@@ -1027,23 +1265,28 @@ async function openReceiptDetail(rawR){
         });
         r.status = 'تم التسليم';
       } else {
-        r.status = (typeof computeReceiptOverallStatus === 'function') ? computeReceiptOverallStatus(r) : formStatus;
+        // Respect manual status dropdown changes if not partially delivered
+        const computed = (typeof computeReceiptOverallStatus === 'function') ? computeReceiptOverallStatus(r) : formStatus;
+        r.status = (computed === 'تسليم جزئي') ? computed : formStatus;
       }
     } else {
       r.status = formStatus;
     }
+    if(r.status === 'مكتمل' && initialStatus !== 'مكتمل' && !r.completedAt){
+      r.completedAt = new Date().toISOString();
+    }
     r.photos = detailPhotos;
-    if(Array.isArray(r.devices) && r.devices.length > 0){
-      if(r.devices[currentEditDevIdx]){
-        r.devices[currentEditDevIdx].photos = detailPhotos;
-      } else {
-        r.devices[0].photos = detailPhotos;
-      }
+    // Isolate per-device photos on multi-device receipts instead of overwriting one device with flattened photos
+    if(!hasMultipleDevices && Array.isArray(r.devices) && r.devices.length === 1){
+      r.devices[0].photos = detailPhotos;
     }
     r.serviceItems = detailServiceItems.filter(it => (it.desc && it.desc.trim()) || Number(it.price) > 0);
     r.partsList = detailSpareParts;
-    r.partsCost = detailSpareParts.reduce((sum, p) => sum + (Number(p.sellPrice || 0) * Number(p.qty || 1)), 0);
-    r.partsBuyCost = detailSpareParts.reduce((sum, p) => sum + (Number(p.costPrice || 0) * Number(p.qty || 1)), 0);
+    r.partsCost = detailSpareParts.reduce((sum, p) => {
+      const sp = (p.sellPrice != null && p.sellPrice !== '') ? Number(p.sellPrice) : Number(p.costPrice || p.purchasePrice || 0);
+      return sum + (sp * Number(p.qty || 1));
+    }, 0);
+    r.partsBuyCost = detailSpareParts.reduce((sum, p) => sum + (Number(p.costPrice != null ? p.costPrice : p.purchasePrice || 0) * Number(p.qty || 1)), 0);
     r.partsUsed = detailSpareParts.map(p => `${p.name} (x${p.qty||1})`).join('، ');
     r.otherAccountDesc = (overlay.querySelector('#eOtherDesc')?.value || '').trim();
     r.otherAccountAmount = parseFloat(toEngDigits(overlay.querySelector('#eOtherAmount')?.value || '0')) || 0;
@@ -1060,46 +1303,61 @@ async function openReceiptDetail(rawR){
     r.updatedAt = new Date().toISOString();
   }
 
-  overlay.querySelector('#saveEditBtn').onclick = async ()=>{
+  const runSaveEdit = async (skipApprovalCheck = false) => {
     collectEdits();
 
-    // التحقق: منع التحويل إلى الصيانة بدون توثيق موافقة العميل
-    if(r.status === 'الصيانة' && (!r.customerApproval || !r.customerApproval.approved)){
+    const _canTransition = (typeof window !== 'undefined' && typeof window.canTransitionReceiptStatus === 'function')
+      ? window.canTransitionReceiptStatus
+      : ((typeof FinanceEngine !== 'undefined' && typeof FinanceEngine.canTransitionReceiptStatus === 'function') ? FinanceEngine.canTransitionReceiptStatus : null);
+    if(r.status !== initialStatus && _canTransition && !_canTransition(initialStatus, r.status)){
+      showToast(`انتقال غير مسموح به من «${initialStatus}» إلى «${r.status}» حسب سياسة الصيانة`, 'warning');
+      return;
+    }
+
+    // التحقق: منع التحويل إلى الصيانة أو مكتمل أو تم التسليم بدون توثيق موافقة العميل
+    if(!skipApprovalCheck && (r.status === 'الصيانة' || r.status === 'مكتمل' || r.status === 'تم التسليم') && (!r.customerApproval || !r.customerApproval.approved)){
       openCustomerApprovalModal(r, async (appr)=>{
         recordAuditLog('اعتماد موافقة العميل', 'صيانة', `تم تسجيل موافقة العميل (${appr.approverName}) عبر [${appr.channel}] بتكلفة ${appr.approvedCost} ج.م للإيصال #${r.receiptNumber}`, r.id);
         showToast('تم تسجيل موافقة العميل بنجاح، جاري استكمال الحفظ...', 'info');
-        overlay.querySelector('#saveEditBtn').click();
+        await runSaveEdit(true);
       }, ()=>{
-        showToast('لا يمكن تحويل الجهاز إلى "الصيانة" دون توثيق موافقة العميل المعتمدة', 'warning');
+        showToast(`لا يمكن تحويل الجهاز إلى «${r.status}» دون توثيق موافقة العميل المعتمدة`, 'warning');
       });
       return;
     }
 
-    // Deduct un-deducted inventory parts
+    // Deduct un-deducted inventory parts (with explicit error warning)
+    let stockFailed = 0;
     for(const p of detailSpareParts){
       if(p.itemId && !p.isStockDeducted){
         try {
           await adjustInventoryQtyRemote(p.itemId, -Number(p.qty || 1));
           p.isStockDeducted = true;
         } catch(e){
+          stockFailed++;
           console.warn('Error deducting stock for part:', p.name, e);
         }
       }
     }
     // Restock any removed initially deducted parts
     for(const initP of initiallyDeductedParts){
-      const stillPresent = detailSpareParts.some(p => p.id === initP.id || (p.itemId === initP.itemId && p.isStockDeducted));
+      const stillPresent = detailSpareParts.some(p => (initP.id && p.id === initP.id) || (p.itemId === initP.itemId && p.isStockDeducted));
       if(!stillPresent){
         try {
           await adjustInventoryQtyRemote(initP.itemId, Number(initP.qty || 1));
-        } catch(e){}
+        } catch(e){
+          stockFailed++;
+          console.warn('Error restocking removed part:', initP.name, e);
+        }
       }
+    }
+    if(stockFailed > 0){
+      showToast(`تحذير: تعذرت مزامنة رصيد المخزن لـ (${stockFailed}) قطعة غيار`, 'warning');
     }
 
     const totalDue = (typeof getReceiptTotalDue === 'function') ? getReceiptTotalDue(r) : (Number(r.cost||0) + Number(r.partsCost||0) + Number(r.otherAccountAmount||0));
     const totalPaid = Number(r.deposit||0);
 
-    // إذا كان إجمالي المطلوب أقل من المبلغ المسدد مسبقاً، تنبيه الكاشير دون حظر الحفظ
     if(totalDue > 0 && totalPaid > totalDue){
       const refundDue = totalPaid - totalDue - Number(r.refunded || 0);
       if(refundDue > 0){
@@ -1107,17 +1365,20 @@ async function openReceiptDetail(rawR){
       }
     }
 
-    const remainingNow = (typeof getReceiptRemaining === 'function') ? getReceiptRemaining(r) : Math.max(0, totalDue - totalPaid + Number(r.refunded||0));
+    const remainingNow = (typeof getReceiptRemaining === 'function') ? getReceiptRemaining(r) : Math.max(0, totalDue - Math.max(0, totalPaid - Number(r.refunded||0)));
     const statusChanged = (initialStatus !== r.status);
 
     if(r.status === 'تم التسليم' && remainingNow > 0){
       promptDeliveryRemainingPayment(r, remainingNow, async (shouldPay, payMethodName)=>{
+        const prevStatus = r.status;
+        const prevDeposit = Number(r.deposit || 0);
+        const prevPaid = r.paid;
         const totalCostDue = (typeof getReceiptTotalDue === 'function') ? getReceiptTotalDue(r) : (Number(r.cost||0) + Number(r.partsCost||0) + Number(r.otherAccountAmount||0));
-        const depositBefore = Math.min(totalCostDue, Number(r.deposit || 0));
+        const depositBefore = Math.min(totalCostDue, prevDeposit);
         const remainingDebt = Math.max(0, totalCostDue - depositBefore);
 
         if(shouldPay){
-          r.deposit = Number(r.deposit||0) + remainingNow;
+          r.deposit = prevDeposit + remainingNow;
           r.paid = true;
         }
 
@@ -1125,7 +1386,26 @@ async function openReceiptDetail(rawR){
         r.updatedAt = new Date().toISOString();
         r._localModifiedAt = Date.now();
 
-        // Update local state immediately
+        let anyQueued = false;
+        try {
+          // Single source of AR truth: postReceiptDeliveryRevenue debits 1103 & clears 2102
+          await postReceiptDeliveryRevenue(r, depositBefore, remainingDebt);
+          if(shouldPay){
+            const pRes = await savePaymentRemote(r.id, remainingNow, 'سداد المتبقي عند التسليم', payMethodName || 'نقدي (كاش)');
+            if(pRes && (pRes.queued || pRes.offline)) anyQueued = true;
+            if(typeof refreshPayments === 'function') await refreshPayments();
+          }
+          const rRes = await saveReceiptRemote(r);
+          if(rRes && (rRes.queued || rRes.offline)) anyQueued = true;
+        } catch(err){
+          r.status = prevStatus;
+          r.deposit = prevDeposit;
+          r.paid = prevPaid;
+          console.error('Delivery save error:', err);
+          showToast('تعذر حفظ تسليم الجهاز: ' + (err.message || err), 'error');
+          return;
+        }
+
         const targetId = String(r.id || '');
         const targetNum = String(r.receiptNumber || '');
         const idx = (state.receipts || []).findIndex(x => x && (
@@ -1139,7 +1419,6 @@ async function openReceiptDetail(rawR){
           markReceiptOptimisticallyUpdated(r.id || r.receiptNumber, 'تم التسليم');
         }
 
-        // Close modal & update UI immediately
         overlay.remove();
         if(typeof window.updateReceiptStatusDOM === 'function'){
           window.updateReceiptStatusDOM(r.id || r.receiptNumber, 'تم التسليم');
@@ -1150,42 +1429,34 @@ async function openReceiptDetail(rawR){
           renderMain();
         }
 
-        showToast(shouldPay ? `✅ تم سداد ${remainingNow.toLocaleString()} ج.م وتسليم الجهاز بنجاح` : '✅ تم تسليم الجهاز بنجاح (المتبقي آجل)', 'success');
-        if(initialStatus !== 'تم التسليم'){
-          setTimeout(()=>{
-            openWhatsappStatusNotificationModal(r, 'تم التسليم');
-          }, 350);
+        if(anyQueued){
+          showToast('تم تسجيل التسليم في طابور المزامنة (بانتظار الاتصال بالخادم)', 'warning');
+        } else {
+          showToast(shouldPay ? `✅ تم سداد ${remainingNow.toLocaleString()} ج.م وتسليم الجهاز بنجاح` : '✅ تم تسليم الجهاز بنجاح (المتبقي آجل)', 'success');
         }
-
-        // Background finance & remote save
-        (async () => {
-          try {
-            await postReceiptDeliveryRevenue(r, depositBefore, remainingDebt);
-            if(shouldPay){
-              await savePaymentRemote(r.id, remainingNow, 'سداد المتبقي عند التسليم', payMethodName || 'نقدي (كاش)');
-              await refreshPayments();
-            } else {
-              const custName = r.customer ? r.customer.name : '';
-              const custPhone = r.customer ? r.customer.phone : '';
-              const cust = (state.customers || []).find(c => (custName && (c.name||'').trim().toLowerCase() === custName.trim().toLowerCase()) || (custPhone && c.phone === custPhone));
-              if(cust){
-                cust.Debt = Number(cust.Debt || cust.debt || 0) + remainingNow;
-                await saveCustomerRemote(cust);
-              }
-            }
-            await saveReceiptRemote(r);
-          } catch(err){
-            console.warn('Background delivery save error:', err);
-          }
-        })();
+        if(initialStatus !== 'تم التسليم'){
+          setTimeout(()=>{ openWhatsappStatusNotificationModal(r, 'تم التسليم'); }, 350);
+        }
       });
       return;
     }
 
-    // 1. Optimistic local state update
     r.updatedBy = (state.user && state.user.name) || 'نظام';
     r.updatedAt = new Date().toISOString();
     r._localModifiedAt = Date.now();
+
+    let saveRes = null;
+    try {
+      if(r.status === 'تم التسليم' && initialStatus !== 'تم التسليم' && typeof postReceiptDeliveryRevenue === 'function'){
+        const depBefore = Math.min(totalDue, Number(r.deposit || 0));
+        await postReceiptDeliveryRevenue(r, depBefore, Math.max(0, totalDue - depBefore));
+      }
+      saveRes = await saveReceiptRemote(r);
+    } catch(err){
+      console.error('Receipt save error:', err);
+      showToast('تعذر حفظ تعديلات الإيصال: ' + (err.message || err), 'error');
+      return;
+    }
 
     const targetId = String(r.id || '');
     const targetNum = String(r.receiptNumber || '');
@@ -1202,9 +1473,12 @@ async function openReceiptDetail(rawR){
 
     recordAuditLog('تعديل إيصال صيانة', 'صيانة', `تم تعديل بيانات الإيصال #${r.receiptNumber}`, r.id);
 
-    // 2. Instant UI feedback (0ms)
     overlay.remove();
-    showToast('✅ تم حفظ وتحديث بيانات الإيصال بنجاح', 'success');
+    if(saveRes && (saveRes.queued || saveRes.offline)){
+      showToast('تم حفظ تعديلات الإيصال في طابور المزامنة (بانتظار الاتصال)', 'warning');
+    } else {
+      showToast('✅ تم حفظ وتحديث بيانات الإيصال بنجاح', 'success');
+    }
 
     if(typeof window.updateReceiptStatusDOM === 'function'){
       window.updateReceiptStatusDOM(r.id || r.receiptNumber, r.status);
@@ -1216,16 +1490,10 @@ async function openReceiptDetail(rawR){
     }
 
     if(statusChanged){
-      setTimeout(()=>{
-        openWhatsappStatusNotificationModal(r, r.status);
-      }, 350);
+      setTimeout(()=>{ openWhatsappStatusNotificationModal(r, r.status); }, 350);
     }
-
-    // 3. Background reliable network sync
-    saveReceiptRemote(r).catch(err => {
-      console.warn('Background receipt save error:', err);
-    });
   };
+  overlay.querySelector('#saveEditBtn').onclick = () => runSaveEdit(false);
 
   let isAddPaySubmitting = false;
   overlay.querySelector('#addPayBtn').onclick = async ()=>{
@@ -1258,23 +1526,31 @@ async function openReceiptDetail(rawR){
     if(amt >= remainingBefore && r.status !== 'تم التسليم'){
       promptPaymentDeliveryStatus(r, amt, async (shouldDeliver, payMethodName)=>{
         try{
-          const methodToUse = payMethodName || chosenMethod;
-          await savePaymentRemote(r.id, amt, note || (shouldDeliver ? 'سداد المتبقي عند التسليم' : 'سداد الدفعة المتبقية'), methodToUse);
+          const methodToUse = chosenMethod || payMethodName || 'نقدي (كاش)';
+          const depBefore = Math.min(totalDue, Number(r.deposit || 0));
+          const pRes = await savePaymentRemote(r.id, amt, note || (shouldDeliver ? 'سداد المتبقي عند التسليم' : 'سداد الدفعة المتبقية'), methodToUse);
           r.deposit = Number(r.deposit||0) + amt;
           if(r.deposit >= totalDue) r.paid = true;
           if(shouldDeliver){
             r.status = 'تم التسليم';
+            if(typeof postReceiptDeliveryRevenue === 'function'){
+              await postReceiptDeliveryRevenue(r, depBefore, Math.max(0, totalDue - depBefore));
+            }
           }
           r.updatedBy = state.user ? state.user.name : 'نظام';
           r.updatedAt = new Date().toISOString();
 
-          await saveReceiptRemote(r);
+          const rRes = await saveReceiptRemote(r);
           await refreshPayments();
           overlay.remove();
-          showToast(shouldDeliver ? 'تم سداد كامل المبلغ وتحديث الحالة إلى تم التسليم' : 'تم سداد كامل المبلغ وتحديث الحسابات بنجاح', 'success');
+          if((pRes && (pRes.queued || pRes.offline)) || (rRes && (rRes.queued || rRes.offline))){
+            showToast('تم تسجيل السداد في طابور المزامنة (بانتظار الاتصال)', 'warning');
+          } else {
+            showToast(shouldDeliver ? 'تم سداد كامل المبلغ وتحديث الحالة إلى تم التسليم' : 'تم سداد كامل المبلغ وتحديث الحسابات بنجاح', 'success');
+          }
           renderMain();
-        }catch(e){ 
-          showToast('تم الحفظ محلياً: '+e.message, 'info'); 
+        }catch(e){
+          showToast('تعذر تسجيل الدفعة: ' + (e.message || e), 'error');
           isAddPaySubmitting = false;
           if(addPayBtn){ addPayBtn.disabled = false; addPayBtn.textContent = 'تسجيل دفعة'; }
         }
@@ -1283,23 +1559,27 @@ async function openReceiptDetail(rawR){
     }
 
     try{
-      await savePaymentRemote(r.id, amt, note, chosenMethod);
+      const pRes = await savePaymentRemote(r.id, amt, note, chosenMethod);
       r.deposit = Number(r.deposit||0) + amt;
       if(r.deposit >= totalDue) r.paid = true;
-      const newRem = (typeof getReceiptRemaining === 'function') ? getReceiptRemaining(r) : Math.max(0, totalDue - Number(r.deposit||0) + Number(r.refunded||0));
+      const newRem = (typeof getReceiptRemaining === 'function') ? getReceiptRemaining(r) : Math.max(0, totalDue - Math.max(0, Number(r.deposit||0) - Number(r.refunded||0)));
       const remInp = overlay.querySelector('#eRem');
       if(remInp) remInp.value = newRem;
       const depInp = overlay.querySelector('#eDeposit');
       if(depInp) depInp.value = r.deposit;
       overlay.querySelector('#newPayAmt').value = '';
       overlay.querySelector('#newPayNote').value = '';
-      await saveReceiptRemote(r);
+      const rRes = await saveReceiptRemote(r);
       renderPaymentsList();
       await refreshPayments();
-      showToast('تم تسجيل الدفعة بنجاح', 'success');
+      if((pRes && (pRes.queued || pRes.offline)) || (rRes && (rRes.queued || rRes.offline))){
+        showToast('تم تسجيل الدفعة في طابور المزامنة (بانتظار الاتصال)', 'warning');
+      } else {
+        showToast('تم تسجيل الدفعة بنجاح', 'success');
+      }
       renderMain();
-    }catch(e){ 
-      showToast('تم تسجيل الدفعة محلياً', 'info'); 
+    }catch(e){
+      showToast('تعذر تسجيل الدفعة: ' + (e.message || e), 'error');
     }finally{
       isAddPaySubmitting = false;
       if(addPayBtn){ addPayBtn.disabled = false; addPayBtn.textContent = 'تسجيل دفعة'; }
@@ -1311,7 +1591,7 @@ async function openReceiptDetail(rawR){
   if(payBtn) payBtn.onclick = async ()=>{
     if(isPayBtnSubmitting) return;
     const totalDue = (typeof getReceiptTotalDue === 'function') ? getReceiptTotalDue(r) : (Number(r.cost||0) + Number(r.partsCost||0) + Number(r.otherAccountAmount||0));
-    const remainingNow = (typeof getReceiptRemaining === 'function') ? getReceiptRemaining(r) : Math.max(0, totalDue - Number(r.deposit||0) + Number(r.refunded||0));
+    const remainingNow = (typeof getReceiptRemaining === 'function') ? getReceiptRemaining(r) : Math.max(0, totalDue - Math.max(0, Number(r.deposit||0) - Number(r.refunded||0)));
     if(remainingNow <= 0){
       showToast('الإيصال مسدد بالكامل بالفعل', 'info');
       return;
@@ -1323,24 +1603,33 @@ async function openReceiptDetail(rawR){
 
     promptPaymentDeliveryStatus(r, remainingNow, async (shouldDeliver, payMethodName)=>{
       try{
-        await savePaymentRemote(r.id, remainingNow, shouldDeliver ? 'سداد المتبقي عند التسليم' : 'سداد المتبقي بالكامل', payMethodName || 'نقدي (كاش)');
+        const depBefore = Math.min(totalDue, Number(r.deposit || 0));
+        const pRes = await savePaymentRemote(r.id, remainingNow, shouldDeliver ? 'سداد المتبقي عند التسليم' : 'سداد المتبقي بالكامل', payMethodName || 'نقدي (كاش)');
         r.deposit = Number(r.deposit||0) + remainingNow;
         r.paid = true;
         if(shouldDeliver){
           r.status = 'تم التسليم';
+          if(typeof postReceiptDeliveryRevenue === 'function'){
+            await postReceiptDeliveryRevenue(r, depBefore, Math.max(0, totalDue - depBefore));
+          }
         } else if(r.status === 'قيد الفحص' || r.status === 'الصيانة'){
           r.status = 'مكتمل';
+          if(!r.completedAt) r.completedAt = new Date().toISOString();
         }
         r.updatedBy = state.user ? state.user.name : 'نظام';
         r.updatedAt = new Date().toISOString();
 
-        await saveReceiptRemote(r);
+        const rRes = await saveReceiptRemote(r);
         await refreshPayments();
         overlay.remove();
-        showToast(shouldDeliver ? 'تم سداد المتبقي بالكامل وتحديث الحالة إلى "تم التسليم"' : 'تم سداد المتبقي بنجاح وتحديث الحسابات', 'success');
+        if((pRes && (pRes.queued || pRes.offline)) || (rRes && (rRes.queued || rRes.offline))){
+          showToast('تم تسجيل السداد في طابور المزامنة (بانتظار الاتصال)', 'warning');
+        } else {
+          showToast(shouldDeliver ? 'تم سداد المتبقي بالكامل وتحديث الحالة إلى "تم التسليم"' : 'تم سداد المتبقي بنجاح وتحديث الحسابات', 'success');
+        }
         renderMain();
       }catch(e){
-        showToast('تم السداد محلياً: '+e.message, 'info');
+        showToast('تعذر إتمام السداد: ' + (e.message || e), 'error');
         payBtn.disabled = false;
         payBtn.textContent = 'سداد المتبقي';
         isPayBtnSubmitting = false;

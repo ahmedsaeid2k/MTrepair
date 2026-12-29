@@ -4,17 +4,24 @@ function renderDailyJournalPage(main){
   if(!state.dailyCustomDate) state.dailyCustomDate = new Date().toISOString().slice(0,10);
   if(!state.dailyTypeFilter) state.dailyTypeFilter = 'all'; // 'all' | 'in' | 'out' | 'petty' | 'maintenance' | 'pos' | 'invoice' | 'expense'
   if(!state.dailySearchQ) state.dailySearchQ = '';
+  if(state.dailyGroupBy === undefined) state.dailyGroupBy = '';
+  if(!state._dailyPager) state._dailyPager = { page: 1, pageSize: 40 };
+
+  const activeEl = document.activeElement;
+  const wasDailySearchActive = activeEl && activeEl.id === 'dailySearchInp';
+  const selStart = wasDailySearchActive ? activeEl.selectionStart : null;
+  const selEnd = wasDailySearchActive ? activeEl.selectionEnd : null;
 
   const allTx = getUnifiedDailyTransactions();
-  const todayStr = new Date().toISOString().slice(0,10);
+  const todayStr = (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0,10);
 
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayStr = yesterday.toISOString().slice(0,10);
+  const yesterdayStr = (typeof localDateStr === 'function') ? localDateStr(yesterday) : yesterday.toISOString().slice(0,10);
 
   const weekAgo = new Date();
   weekAgo.setDate(weekAgo.getDate() - 7);
-  const weekAgoStr = weekAgo.toISOString().slice(0,10);
+  const weekAgoStr = (typeof localDateStr === 'function') ? localDateStr(weekAgo) : weekAgo.toISOString().slice(0,10);
 
   const monthStartStr = todayStr.slice(0,7) + '-01';
 
@@ -104,22 +111,109 @@ function renderDailyJournalPage(main){
   const currentTotalCashInDrawer = allTx.filter(t => isMethodMatch(t.method, 'cash')).reduce((s,t)=>s + Number(t.in||0) - Number(t.out||0), 0);
   const totalAllLiquidity = allTx.filter(t => !isMethodMatch(t.method, 'credit')).reduce((s,t)=>s + Number(t.in||0) - Number(t.out||0), 0);
 
+  const dailyOrdered = filtered.slice().reverse();
+  const dPager = state._dailyPager;
+  const dTotalPages = Math.max(1, Math.ceil(dailyOrdered.length / dPager.pageSize));
+  if(dPager.page > dTotalPages) dPager.page = dTotalPages;
+  if(dPager.page < 1) dPager.page = 1;
+  const dStartIdx = (dPager.page - 1) * dPager.pageSize;
+  const dEndIdx = Math.min(dailyOrdered.length, dStartIdx + dPager.pageSize);
+  const dPageSlice = dailyOrdered.slice(dStartIdx, dEndIdx);
+
+  const DAILY_COLS = [
+    { key: 'date', label: 'التاريخ' },
+    { key: 'title', label: 'البيان والمعاملة' },
+    { key: 'method', label: 'طريقة الدفع' },
+    { key: 'ref', label: 'المرجع / القسم' },
+    { key: 'account', label: 'الحساب المحاسبي', defaultVisible: false },
+    { key: 'cat', label: 'التصنيف' },
+    { key: 'in', label: 'وارد (مدين)' },
+    { key: 'out', label: 'منصرف (دائن)' },
+    { key: 'bal', label: 'الرصيد اللحظي' },
+    { key: 'by', label: 'المسؤول', defaultVisible: false }
+  ];
+  const dVisCols = (typeof getOdooVisibleColumns === 'function') ? getOdooVisibleColumns('daily_journal', DAILY_COLS) : {};
+  const dColStyle = (k) => (dVisCols[k] === false ? 'display:none;' : '');
+  const dTypeLabels = { all: 'كل العمليات', in: 'وارد فقط', out: 'منصرف فقط', maintenance: 'الصيانة', pos: 'مبيعات POS', invoice: 'فواتير', expense: 'مصروفات', petty: 'نثريات' };
+  const dDateLabels = { today: 'اليوم', yesterday: 'أمس', week: 'آخر 7 أيام', month: 'هذا الشهر', all: 'كل الأوقات', custom: state.dailyCustomDate };
+  const dGbLabels = { '': 'بدون تجميع', method: 'حسب وسيلة الدفع', source: 'حسب القسم', date: 'حسب التاريخ' };
+  const dailyFacets = [];
+  if(state.dailyDateFilter !== 'all') dailyFacets.push({ key: 'date', label: 'الفترة: ' + (dDateLabels[state.dailyDateFilter] || state.dailyDateFilter) });
+  if(state.dailyTypeFilter !== 'all') dailyFacets.push({ key: 'type', label: dTypeLabels[state.dailyTypeFilter] || state.dailyTypeFilter });
+  if(state.dailyMethodFilter && state.dailyMethodFilter !== 'all') dailyFacets.push({ key: 'method', label: 'الدفع: ' + state.dailyMethodFilter });
+  if(state.dailyGroupBy) dailyFacets.push({ key: 'gb', label: 'تجميع: ' + (dGbLabels[state.dailyGroupBy] || state.dailyGroupBy), isGroup: true });
+
+  const dailyFcpCfg = {
+    idPrefix: 'dailyFcp',
+    viewKey: 'daily_journal',
+    icon: 'daily',
+    title: 'دفتر اليومية العامة',
+    countText: `${filtered.length} حركة`,
+    breadcrumb: [
+      { label: 'المركز الرئيسي', onClick: () => { state.currentSection = null; render(); } },
+      { label: 'المالية والخزينة', onClick: () => { if(canUserAccessSection('finance')){ state.currentSection = 'finance'; render(); } } },
+      { label: 'اليومية العامة' }
+    ],
+    primaryAction: { id: 'recordManualInBtn', label: 'تسجيل وارد', icon: 'plus' },
+    menuActions: [
+      { id: 'recordManualOutBtn', key: 'out', icon: 'arrowDown', label: 'تسجيل منصرف نقدي' },
+      { id: 'recordExpenseBtn', key: 'exp', icon: 'wallet', label: 'تسجيل مصروف تشغيلي' },
+      { id: 'recordPettyBtn', key: 'petty', icon: 'tag', label: 'تسجيل نثريات وبوفيه' },
+      ...(canUserAccessSection('cashdrawer') ? [{ id: 'goToDrawerBtn', key: 'drawer', icon: 'cashdrawer', label: 'حركة الخزينة والدرج' }] : []),
+      { id: 'exportDailyExcelBtn', key: 'export', icon: 'download', label: 'تصدير CSV (Excel)' },
+      { id: 'printDailyCloseBtn', key: 'print', icon: 'printer', label: 'طباعة تقرير اليومية' }
+    ],
+    searchInputId: 'dailySearchInp',
+    searchValue: state.dailySearchQ,
+    searchPlaceholder: 'بحث في المعاملات، الإيصالات، النثريات، أو المسؤول...',
+    clearBtnId: 'clearDailyFilters',
+    activeFacets: dailyFacets,
+    filterOptions: [
+      { key: 'all', label: 'كل أنواع العمليات', active: state.dailyTypeFilter === 'all' },
+      { key: 'in', label: 'وارد ومقبوضات فقط', active: state.dailyTypeFilter === 'in' },
+      { key: 'out', label: 'منصرف ومسحوبات فقط', active: state.dailyTypeFilter === 'out' },
+      { key: 'maintenance', label: 'حركات الصيانة (4101)', active: state.dailyTypeFilter === 'maintenance' },
+      { key: 'pos', label: 'مبيعات POS (4102)', active: state.dailyTypeFilter === 'pos' },
+      { key: 'expense', label: 'المصروفات والمشتريات', active: state.dailyTypeFilter === 'expense' },
+      { key: 'petty', label: 'نثريات وبوفيه', active: state.dailyTypeFilter === 'petty' }
+    ],
+    groupByOptions: [
+      { key: '', label: 'بدون تجميع' },
+      { key: 'method', label: 'تجميع حسب وسيلة الدفع' },
+      { key: 'source', label: 'تجميع حسب القسم' },
+      { key: 'date', label: 'تجميع حسب التاريخ' }
+    ],
+    activeGroupBy: state.dailyGroupBy,
+    columns: DAILY_COLS,
+    pager: { page: dPager.page, totalPages: dTotalPages, start: dStartIdx, end: dEndIdx, total: dailyOrdered.length },
+    onFilterSelect: (k) => { state.dailyTypeFilter = k; dPager.page = 1; renderDailyJournalPage(main); },
+    onGroupBySelect: (k) => { state.dailyGroupBy = k; renderDailyJournalPage(main); },
+    onRemoveFacet: (k) => {
+      if(k === 'date') state.dailyDateFilter = 'all';
+      if(k === 'type') state.dailyTypeFilter = 'all';
+      if(k === 'method') state.dailyMethodFilter = 'all';
+      if(k === 'gb') state.dailyGroupBy = '';
+      dPager.page = 1;
+      renderDailyJournalPage(main);
+    },
+    onPageChange: (p) => { dPager.page = p; renderDailyJournalPage(main); },
+    getFavoriteSnapshot: () => ({ date: state.dailyDateFilter, type: state.dailyTypeFilter, method: state.dailyMethodFilter, q: state.dailySearchQ, gb: state.dailyGroupBy }),
+    onApplyFavorite: (fav) => {
+      if(fav && fav.filter){
+        state.dailyDateFilter = fav.filter.date || 'today';
+        state.dailyTypeFilter = fav.filter.type || 'all';
+        state.dailyMethodFilter = fav.filter.method || 'all';
+        state.dailySearchQ = fav.filter.q || '';
+        state.dailyGroupBy = fav.filter.gb || '';
+      }
+      dPager.page = 1;
+      renderDailyJournalPage(main);
+    },
+    onRerender: () => renderDailyJournalPage(main)
+  };
+
   main.innerHTML = `
-    <div class="top-header">
-      <div>
-        <h2 class="page-title">${getSvgIcon("daily", 22)} دفتر اليومية العامة وسجل العمليات</h2>
-        <div class="subtitle mono" style="font-size:12px;color:var(--ink-secondary);">${filtered.length} حركة وقيد مسجل باليومية • سجل الإيرادات الشاملة والمصروفات الإدارية</div>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn btn-ghost btn-sm" id="exportDailyExcelBtn">${getSvgIcon("download", 14)} تصدير CSV (Excel)</button>
-        ${canUserAccessSection('cashdrawer') ? `<button class="btn btn-blue btn-sm" id="goToDrawerBtn">${getSvgIcon("cashdrawer", 14)} حركة الخزينة والدرج</button>` : ''}
-        <button class="btn btn-green btn-sm" id="recordManualInBtn">${getSvgIcon("plus", 14)} تسجيل وارد</button>
-        <button class="btn btn-amber btn-sm" id="recordManualOutBtn">${getSvgIcon("arrowDown", 14)} تسجيل منصرف</button>
-        <button class="btn btn-red btn-sm" id="recordExpenseBtn">${getSvgIcon("wallet", 14)} مصروف</button>
-        <button class="btn btn-primary btn-sm" id="recordPettyBtn">${getSvgIcon("tag", 14)} نثريات</button>
-        <button class="btn btn-ghost btn-sm" id="printDailyCloseBtn">${getSvgIcon("printer", 14)} تقرير اليومية</button>
-      </div>
-    </div>
+    ${typeof renderOdooListControlPanel === 'function' ? renderOdooListControlPanel(dailyFcpCfg) : ''}
 
     <!-- KPIs Grid (Separated Maintenance & Sales without overlap) -->
     <div class="stat-grid" style="grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:12px;margin-bottom:14px;">
@@ -206,31 +300,12 @@ function renderDailyJournalPage(main){
       <div class="chip ${state.dailyTypeFilter==='petty'?'sel':''}" data-tchip="petty">النثريات والبوفيه</div>
     </div>
 
-    <div class="filters-bar" style="margin-bottom:14px;flex-wrap:wrap;">
-      ${state.dailyDateFilter==='custom' ? `
-        <input id="dailyCustomDateInp" type="date" value="${state.dailyCustomDate}" style="width:140px;">
-      ` : ''}
-      <select id="dailyTypeFilterSelect" style="min-width:180px;">
-        <option value="all" ${state.dailyTypeFilter==='all'?'selected':''}>كل أنواع العمليات (الكل)</option>
-        <option value="in" ${state.dailyTypeFilter==='in'?'selected':''}>وارد ومقبوضات فقط</option>
-        <option value="out" ${state.dailyTypeFilter==='out'?'selected':''}>منصرف ومسحوبات فقط</option>
-        <option value="maintenance" ${state.dailyTypeFilter==='maintenance'?'selected':''}>حركات ودفعات الصيانة (ح/ 4101)</option>
-        <option value="pos" ${state.dailyTypeFilter==='pos'?'selected':''}>مبيعات نقطة البيع POS (ح/ 4102)</option>
-        <option value="invoice" ${state.dailyTypeFilter==='invoice'?'selected':''}>مقبوضات الفواتير العامة</option>
-        <option value="expense" ${state.dailyTypeFilter==='expense'?'selected':''}>المصروفات والمشتريات</option>
-        <option value="petty" ${state.dailyTypeFilter==='petty'?'selected':''}>نثريات وبوفيه فقط</option>
-      </select>
-      <select id="dailyMethodFilterSelect" style="min-width:140px;">
-        <option value="all" ${(!state.dailyMethodFilter || state.dailyMethodFilter==='all')?'selected':''}>كل طرق الدفع</option>
-        <option value="cash" ${state.dailyMethodFilter==='cash'?'selected':''}>نقدي (كاش)</option>
-        <option value="visa" ${state.dailyMethodFilter==='visa'?'selected':''}>فيزا وبطاقات</option>
-        <option value="instapay" ${state.dailyMethodFilter==='instapay'?'selected':''}>إنستاباي</option>
-        <option value="wallet" ${state.dailyMethodFilter==='wallet'?'selected':''}>محفظة نقدية</option>
-        <option value="credit" ${state.dailyMethodFilter==='credit'?'selected':''}>آجل / على الحساب</option>
-      </select>
-      <input id="dailySearchInp" placeholder="بحث في المعاملات، الإيصالات، النثريات، أو المسؤول..." value="${state.dailySearchQ}" style="flex:1;min-width:220px;">
-      ${(state.dailySearchQ || state.dailyTypeFilter!=='all' || (state.dailyMethodFilter && state.dailyMethodFilter!=='all') || state.dailyDateFilter!=='today') ? `<button class="btn btn-ghost btn-sm" id="clearDailyFilters">إعادة ضبط</button>` : ''}
-    </div>
+    ${state.dailyDateFilter==='custom' ? `
+      <div style="margin-bottom:12px;display:flex;align-items:center;gap:8px;">
+        <label style="margin:0;font-size:12px;">تحديد التاريخ:</label>
+        <input id="dailyCustomDateInp" type="date" value="${state.dailyCustomDate}" style="width:160px;padding:6px 10px;">
+      </div>
+    ` : ''}
 
     <!-- Detected Duplicates Alert Banner -->
     ${(()=>{
@@ -249,7 +324,7 @@ function renderDailyJournalPage(main){
               </div>
             </div>
           </div>
-          ${state.user.role==='admin' ? `
+          ${(state.user && state.user.role==='admin') ? `
             <button class="btn btn-sm btn-red font-bold" id="autoFixDuplicatePaymentsBtn" style="box-shadow:0 2px 6px rgba(220,38,38,0.25);">
               ${getSvgIcon("alert", 14)} مراجعة وتدقيق الدفعات المشتبه بتكرارها
             </button>
@@ -266,63 +341,74 @@ function renderDailyJournalPage(main){
           <thead>
             <tr>
               <th style="width:40px;">#</th>
-              <th>التاريخ</th>
-              <th>البيان والمعاملة</th>
-              <th>طريقة الدفع</th>
-              <th>المرجع / القسم</th>
-              <th>الحساب المحاسبي</th>
-              <th>التصنيف</th>
-              <th style="text-align:center;">وارد (مدين)</th>
-              <th style="text-align:center;">منصرف (دائن)</th>
-              <th style="text-align:center;">الرصيد اللحظي</th>
-              <th>المسؤول</th>
+              <th data-col-key="date" style="${dColStyle('date')}">التاريخ</th>
+              <th data-col-key="title" style="${dColStyle('title')}">البيان والمعاملة</th>
+              <th data-col-key="method" style="${dColStyle('method')}">طريقة الدفع</th>
+              <th data-col-key="ref" style="${dColStyle('ref')}">المرجع / القسم</th>
+              <th data-col-key="account" style="${dColStyle('account')}">الحساب المحاسبي</th>
+              <th data-col-key="cat" style="${dColStyle('cat')}">التصنيف</th>
+              <th data-col-key="in" style="text-align:center;${dColStyle('in')}">وارد (مدين)</th>
+              <th data-col-key="out" style="text-align:center;${dColStyle('out')}">منصرف (دائن)</th>
+              <th data-col-key="bal" style="text-align:center;${dColStyle('bal')}">الرصيد اللحظي</th>
+              <th data-col-key="by" style="${dColStyle('by')}">المسؤول</th>
               <th></th>
             </tr>
           </thead>
           <tbody>
-            ${filtered.slice().reverse().map((t, idx)=>{
-              return `
+            ${(() => {
+              const renderTxRow = (t, idx) => `
                 <tr>
-                  <td class="mono font-bold" style="color:var(--ink-secondary);font-size:11px;">${filtered.length - idx}</td>
-                  <td style="font-size:11.5px;color:var(--ink-secondary);white-space:nowrap;">${cleanDate(t.date)}</td>
-                  <td>
+                  <td class="mono font-bold" style="color:var(--ink-secondary);font-size:11px;">${filtered.length - dStartIdx - idx}</td>
+                  <td data-col-key="date" style="font-size:11.5px;color:var(--ink-secondary);white-space:nowrap;${dColStyle('date')}">${cleanDate(t.date)}</td>
+                  <td data-col-key="title" style="${dColStyle('title')}">
                     <div style="font-weight:800;font-size:13px;">${escapeHtml(t.title)}</div>
                     ${t.notes ? `<div style="font-size:11px;color:var(--ink-secondary);">${escapeHtml(t.notes)}</div>` : ''}
                   </td>
-                  <td>
-                    ${getPaymentMethodBadge(t.method)}
-                  </td>
-                  <td>
-                    <span class="status-badge st-check" style="font-size:10.5px;">${t.sourceIcon} ${escapeHtml(t.reference)}</span>
-                  </td>
-                  <td>
-                    ${getAccountBadgeHtml(t)}
-                  </td>
-                  <td>
-                    <span style="font-size:11.5px;color:var(--ink-secondary);">${escapeHtml(t.category)}</span>
-                  </td>
-                  <td class="mono font-bold" style="text-align:center;color:var(--green);font-size:13px;">
-                    ${t.in > 0 ? `+${Number(t.in).toLocaleString()} ج.م` : '-'}
-                  </td>
-                  <td class="mono font-bold" style="text-align:center;color:var(--red);font-size:13px;">
-                    ${t.out > 0 ? `-${Number(t.out).toLocaleString()} ج.م` : '-'}
-                  </td>
-                  <td class="mono font-bold" style="text-align:center;font-size:13px;color:var(--primary);">
-                    ${(t.runningBalance||0).toLocaleString()} ج.م
-                  </td>
-                  <td style="font-size:11.5px;">${escapeHtml(t.by)}</td>
+                  <td data-col-key="method" style="${dColStyle('method')}">${getPaymentMethodBadge(t.method)}</td>
+                  <td data-col-key="ref" style="${dColStyle('ref')}"><span class="status-badge st-check" style="font-size:10.5px;">${t.sourceIcon} ${escapeHtml(t.reference)}</span></td>
+                  <td data-col-key="account" style="${dColStyle('account')}">${getAccountBadgeHtml(t)}</td>
+                  <td data-col-key="cat" style="${dColStyle('cat')}"><span style="font-size:11.5px;color:var(--ink-secondary);">${escapeHtml(t.category)}</span></td>
+                  <td data-col-key="in" class="mono font-bold" style="text-align:center;color:var(--green);font-size:13px;${dColStyle('in')}">${t.in > 0 ? `+${Number(t.in).toLocaleString()} ج.م` : '-'}</td>
+                  <td data-col-key="out" class="mono font-bold" style="text-align:center;color:var(--red);font-size:13px;${dColStyle('out')}">${t.out > 0 ? `-${Number(t.out).toLocaleString()} ج.م` : '-'}</td>
+                  <td data-col-key="bal" class="mono font-bold" style="text-align:center;font-size:13px;color:var(--primary);${dColStyle('bal')}">${(t.runningBalance||0).toLocaleString()} ج.م</td>
+                  <td data-col-key="by" style="font-size:11.5px;${dColStyle('by')}">${escapeHtml(t.by)}</td>
                   <td style="text-align:center;">
-                    ${t.canDelete && state.user.role==='admin' ? `
+                    ${t.canDelete && state.user && (state.user.role==='admin' || !!state.user.superuser) ? `
                       ${t.sourceType==='maintenance' ? `
-                        <button class="btn btn-xs btn-red" data-txpaydel="${t.rawPayId}" title="حذف دفعة الصيانة وتصحيح الخزينة والإيصال">${getSvgIcon('trash', 13)}</button>
+                        <button class="btn btn-xs btn-red" data-txpaydel="${escapeHtml(t.rawPayId)}" title="حذف دفعة الصيانة وتصحيح الخزينة والإيصال">${getSvgIcon('trash', 13)}</button>
                       ` : `
-                        <button class="btn btn-xs btn-red" data-txdel="${t.rawExpId}" title="حذف القيد اليدوي">${getSvgIcon('trash', 13)}</button>
+                        <button class="btn btn-xs btn-red" data-txdel="${escapeHtml(t.rawExpId)}" title="حذف القيد اليدوي">${getSvgIcon('trash', 13)}</button>
                       `}
                     ` : ''}
                   </td>
                 </tr>
               `;
-            }).join('')}
+              if(state.dailyGroupBy){
+                const normMethodGroup = (m) => {
+                  if(isMethodMatch(m, 'cash')) return 'نقدي (كاش)';
+                  if(isMethodMatch(m, 'visa')) return 'فيزا / بطاقة';
+                  if(isMethodMatch(m, 'instapay')) return 'إنستاباي InstaPay';
+                  if(isMethodMatch(m, 'wallet')) return 'محفظة إلكترونية';
+                  if(isMethodMatch(m, 'credit')) return 'آجل / على الحساب';
+                  return m || 'نقدي (كاش)';
+                };
+                const gMap = new Map();
+                dPageSlice.forEach(t => {
+                  const gk = state.dailyGroupBy === 'method' ? normMethodGroup(t.method) : (state.dailyGroupBy === 'source' ? (t.category || 'عام') : (cleanDate(t.date) || 'بدون تاريخ'));
+                  if(!gMap.has(gk)) gMap.set(gk, []);
+                  gMap.get(gk).push(t);
+                });
+                let out = '';
+                gMap.forEach((items, gk) => {
+                  const sIn = items.reduce((s, x) => s + Number(x.in || 0), 0);
+                  const sOut = items.reduce((s, x) => s + Number(x.out || 0), 0);
+                  out += `<tr class="odoo-group-row"><td colspan="12"><div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;"><span>${escapeHtml(gk)} <span class="badge mono" style="background:var(--primary-light);color:var(--primary-text);margin-right:6px;">${items.length}</span></span><span class="mono" style="font-size:12px;display:inline-flex;gap:12px;"><span style="color:var(--green);">وارد: +${sIn.toLocaleString()} ج.م</span><span style="color:var(--red);">منصرف: -${sOut.toLocaleString()} ج.م</span></span></div></td></tr>`;
+                  out += items.map((t, i) => renderTxRow(t, i)).join('');
+                });
+                return out;
+              }
+              return dPageSlice.map((t, idx) => renderTxRow(t, idx)).join('');
+            })()}
           </tbody>
         </table>
       </div>`}
@@ -368,9 +454,15 @@ function renderDailyJournalPage(main){
     methodSel.onchange = (e)=>{ state.dailyMethodFilter = e.target.value; renderDailyJournalPage(main); };
   }
 
+  if(typeof bindOdooListControlPanel === 'function') bindOdooListControlPanel(main, dailyFcpCfg);
+
   const searchInp = document.getElementById('dailySearchInp');
+  if(wasDailySearchActive && searchInp){
+    searchInp.focus();
+    try { searchInp.setSelectionRange(selStart, selEnd); } catch(err){ console.warn('[daily] cursor restore:', err); }
+  }
   if(searchInp){
-    searchInp.oninput = (e)=>{ state.dailySearchQ = e.target.value; renderDailyJournalPage(main); };
+    searchInp.oninput = (e)=>{ state.dailySearchQ = e.target.value; dPager.page = 1; renderDailyJournalPage(main); };
   }
 
   const clearBtn = document.getElementById('clearDailyFilters');
@@ -380,15 +472,26 @@ function renderDailyJournalPage(main){
       state.dailyTypeFilter = 'all';
       state.dailyMethodFilter = 'all';
       state.dailySearchQ = '';
+      state.dailyGroupBy = '';
+      dPager.page = 1;
       renderDailyJournalPage(main);
     };
   }
 
-  // Action Buttons
-  document.getElementById('recordManualInBtn').onclick = ()=>openRecordTransactionModal('in');
-  document.getElementById('recordManualOutBtn').onclick = ()=>openRecordTransactionModal('out');
-  document.getElementById('recordExpenseBtn').onclick = ()=>openRecordTransactionModal('expense');
-  document.getElementById('recordPettyBtn').onclick = ()=>openRecordTransactionModal('petty');
+  // Action Buttons (RBAC check on manual treasury adjustments)
+  const canRecordTreasury = state.user && (state.user.role === 'admin' || state.user.role === 'accountant' || state.user.role === 'cashier' || !!state.user.superuser || canUserAccessSection('daily'));
+  const _bindTreasuryBtn = (id, type) => {
+    const el = document.getElementById(id);
+    if(!el) return;
+    el.onclick = () => {
+      if(!canRecordTreasury){ showToast('ليس لديك صلاحية لتسجيل حركات مالية باليومية', 'error'); return; }
+      openRecordTransactionModal(type);
+    };
+  };
+  _bindTreasuryBtn('recordManualInBtn', 'in');
+  _bindTreasuryBtn('recordManualOutBtn', 'out');
+  _bindTreasuryBtn('recordExpenseBtn', 'expense');
+  _bindTreasuryBtn('recordPettyBtn', 'petty');
 
   const goDrw = document.getElementById('goToDrawerBtn');
   if(goDrw) goDrw.onclick = ()=>{ state.currentSection = 'cashdrawer'; render(); };
@@ -419,10 +522,11 @@ function renderDailyJournalPage(main){
         entityTitle: title,
         onApproved: async ()=>{
           try{
-            await deletePaymentRemote(payId);
-            showToast('تم حذف الدفعة وتصحيح رصيد الخزينة والإيصال بنجاح', 'success');
+            const res = await deletePaymentRemote(payId);
+            if(res && (res.queued || res.offline)) showToast('حُفظ طلب حذف الدفعة في طابور المزامنة', 'warning');
+            else showToast('تم حذف الدفعة وتصحيح رصيد الخزينة والإيصال بنجاح', 'success');
             renderDailyJournalPage(main);
-          }catch(e){ showToast('تعذر حذف الدفعة: '+e.message, 'error'); }
+          }catch(e){ showToast('تعذر حذف الدفعة: '+(e.message||e), 'error'); }
         }
       });
     };
@@ -440,10 +544,11 @@ function renderDailyJournalPage(main){
         entityTitle: title,
         onApproved: async ()=>{
           try{
-            await deleteExpenseRemote(btn.dataset.txdel);
-            showToast('تم حذف الحركة بنجاح', 'success');
+            const res = await deleteExpenseRemote(btn.dataset.txdel);
+            if(res && (res.queued || res.offline)) showToast('حُفظ طلب حذف الحركة في طابور المزامنة', 'warning');
+            else showToast('تم حذف الحركة بنجاح', 'success');
             renderDailyJournalPage(main);
-          }catch(e){ showToast('تعذر الحذف: '+e.message, 'error'); }
+          }catch(e){ showToast('تعذر الحذف: '+(e.message||e), 'error'); }
         }
       });
     };
@@ -612,15 +717,15 @@ function renderCashDrawerPage(main){
   if(!state.drawerSearchQ) state.drawerSearchQ = '';
 
   const allTx = getUnifiedDailyTransactions();
-  const todayStr = new Date().toISOString().slice(0,10);
+  const todayStr = (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0,10);
 
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);
-  const yesterdayStr = yesterday.toISOString().slice(0,10);
+  const yesterdayStr = (typeof localDateStr === 'function') ? localDateStr(yesterday) : yesterday.toISOString().slice(0,10);
 
   const weekAgo = new Date();
   weekAgo.setDate(weekAgo.getDate() - 7);
-  const weekAgoStr = weekAgo.toISOString().slice(0,10);
+  const weekAgoStr = (typeof localDateStr === 'function') ? localDateStr(weekAgo) : weekAgo.toISOString().slice(0,10);
 
   const monthStartStr = todayStr.slice(0,7) + '-01';
 
@@ -685,11 +790,11 @@ function renderCashDrawerPage(main){
     );
   }
 
-  // KPIs
+  // KPIs — Cash-only net shift cash (non-cash channels tracked separately)
   const totalIn = filtered.reduce((s,t)=>s+Number(t.in||0), 0);
   const totalOut = filtered.reduce((s,t)=>s+Number(t.out||0), 0);
   const totalPetty = filtered.filter(t=>t.type==='petty'||(t.category||'').includes('نثريات')).reduce((s,t)=>s+Number(t.out||0), 0);
-  const netShiftCash = totalIn - totalOut;
+  const netShiftCash = filtered.filter(t => isMethodMatch(t.method, 'cash')).reduce((s,t)=>s + Number(t.in||0) - Number(t.out||0), 0);
   const currentTotalCashInDrawer = allTx.filter(t => isMethodMatch(t.method, 'cash')).reduce((s,t)=>s + Number(t.in||0) - Number(t.out||0), 0);
   const totalAllLiquidity = allTx.filter(t => !isMethodMatch(t.method, 'credit')).reduce((s,t)=>s + Number(t.in||0) - Number(t.out||0), 0);
   const posCashIn = filtered.filter(t => t.sourceType==='pos' && isMethodMatch(t.method, 'cash')).reduce((s,t)=>s+Number(t.in||0), 0);
@@ -845,7 +950,7 @@ function renderCashDrawerPage(main){
       ${state.drawerDateFilter==='custom' ? `
         <input id="drawerCustomDateInp" type="date" value="${state.drawerCustomDate}" style="width:140px;">
       ` : ''}
-      <input id="drawerSearchInp" placeholder="بحث في حركات الدرج، الإيصالات، العهدة، أو المستلم..." value="${state.drawerSearchQ}" style="flex:1;min-width:220px;">
+      <input id="drawerSearchInp" placeholder="بحث في حركات الدرج، الإيصالات، العهدة، أو المستلم..." value="${escapeHtml(state.drawerSearchQ || '')}" style="flex:1;min-width:220px;">
       ${(state.drawerSearchQ || state.drawerTypeFilter!=='all' || state.drawerDateFilter!=='today') ? `<button class="btn btn-ghost btn-sm" id="clearDrawerFilters">إعادة ضبط</button>` : ''}
     </div>
 
@@ -875,14 +980,14 @@ function renderCashDrawerPage(main){
                   <td class="mono font-bold" style="color:var(--ink-secondary);font-size:11px;">${filtered.length - idx}</td>
                   <td style="font-size:11.5px;color:var(--ink-secondary);white-space:nowrap;">${cleanDate(t.date)}</td>
                   <td>
-                    <div style="font-weight:800;font-size:13px;">${t.title}</div>
-                    ${t.notes ? `<div style="font-size:11px;color:var(--ink-secondary);">${t.notes}</div>` : ''}
+                    <div style="font-weight:800;font-size:13px;">${escapeHtml(t.title)}</div>
+                    ${t.notes ? `<div style="font-size:11px;color:var(--ink-secondary);">${escapeHtml(t.notes)}</div>` : ''}
                   </td>
                   <td>
-                    <span class="status-badge st-check" style="font-size:10.5px;">${t.sourceIcon} ${t.reference}</span>
+                    <span class="status-badge st-check" style="font-size:10.5px;">${t.sourceIcon} ${escapeHtml(t.reference)}</span>
                   </td>
                   <td>
-                    <span style="font-size:11.5px;color:var(--ink-secondary);">${t.category}</span>
+                    <span style="font-size:11.5px;color:var(--ink-secondary);">${escapeHtml(t.category)}</span>
                   </td>
                   <td class="mono font-bold" style="text-align:center;color:var(--green);font-size:13px;">
                     ${t.in > 0 ? `+${Number(t.in).toLocaleString()} ج.م` : '-'}
@@ -893,10 +998,14 @@ function renderCashDrawerPage(main){
                   <td class="mono font-bold" style="text-align:center;font-size:13px;color:var(--primary);">
                     ${(t.runningBalance||0).toLocaleString()} ج.م
                   </td>
-                  <td style="font-size:11.5px;">${t.by}</td>
+                  <td style="font-size:11.5px;">${escapeHtml(t.by)}</td>
                   <td style="text-align:center;">
-                    ${t.canDelete && (state.user && (state.user.role==='admin' || !!state.user.superuser)) ? `
-                      <button class="btn btn-xs btn-red" data-txdel="${t.rawExpId}" title="حذف القيد اليدوي">${getSvgIcon('trash', 13)}</button>
+                    ${t.canDelete && state.user && (state.user.role==='admin' || !!state.user.superuser) ? `
+                      ${t.sourceType==='maintenance' ? `
+                        <button class="btn btn-xs btn-red" data-txpaydel="${escapeHtml(t.rawPayId)}" title="حذف دفعة الصيانة وتصحيح الخزينة والإيصال">${getSvgIcon('trash', 13)}</button>
+                      ` : `
+                        <button class="btn btn-xs btn-red" data-txdel="${escapeHtml(t.rawExpId)}" title="حذف القيد اليدوي">${getSvgIcon('trash', 13)}</button>
+                      `}
                     ` : ''}
                   </td>
                 </tr>
@@ -984,6 +1093,29 @@ function renderCashDrawerPage(main){
   const toDailyBtn = document.getElementById('drawerToDailyBtn');
   if(toDailyBtn) toDailyBtn.onclick = ()=>{ state.currentSection = 'daily'; render(); };
 
+  // Row Delete for maintenance payments in Cash Drawer too
+  main.querySelectorAll('[data-txpaydel]').forEach(btn => {
+    btn.onclick = async ()=>{
+      const payId = btn.dataset.txpaydel;
+      const p = (state.payments || []).find(x => String(x.ID) === String(payId));
+      const title = p ? `تحصيل صيانة بمبلغ ${p.Amount} ج.م (إيصال #${p.ReceiptNumber || p.ReceiptID})` : 'دفعة صيانة';
+      requestAdminAuthorization({
+        action: 'حذف دفعة صيانة وتصحيح رصيد الخزينة',
+        entityType: 'دفعة صيانة',
+        entityId: payId,
+        entityTitle: title,
+        onApproved: async ()=>{
+          try{
+            const res = await deletePaymentRemote(payId);
+            if(res && (res.queued || res.offline)) showToast('حُفظ طلب حذف الدفعة في طابور المزامنة', 'warning');
+            else showToast('تم حذف الدفعة وتصحيح رصيد الخزينة والإيصال بنجاح', 'success');
+            renderCashDrawerPage(main);
+          }catch(e){ showToast('تعذر حذف الدفعة: '+(e.message||e), 'error'); }
+        }
+      });
+    };
+  });
+
   // Row Delete
   main.querySelectorAll('[data-txdel]').forEach(btn => {
     btn.onclick = async ()=>{
@@ -996,10 +1128,11 @@ function renderCashDrawerPage(main){
         entityTitle: title,
         onApproved: async ()=>{
           try{
-            await deleteExpenseRemote(btn.dataset.txdel);
-            showToast('تم حذف الحركة بنجاح', 'success');
+            const res = await deleteExpenseRemote(btn.dataset.txdel);
+            if(res && (res.queued || res.offline)) showToast('حُفظ طلب حذف الحركة في طابور المزامنة', 'warning');
+            else showToast('تم حذف الحركة بنجاح', 'success');
             renderCashDrawerPage(main);
-          }catch(e){ showToast('تعذر الحذف: '+e.message, 'error'); }
+          }catch(e){ showToast('تعذر الحذف: '+(e.message||e), 'error'); }
         }
       });
     };

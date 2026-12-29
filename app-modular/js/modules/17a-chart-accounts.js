@@ -110,34 +110,126 @@ function renderFinanceSectionApp(app){
   else renderBonusPage(main);
 }
 
-function renderFinanceOverview(main){
-  let totalIncomeAllTime = 0;
-  let totalExpAll = 0;
+function _coaEsc(v){
+  return (typeof escapeHtml === 'function') ? escapeHtml(String(v == null ? '' : v)) : String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
 
-  if (typeof getUnifiedDailyTransactions === 'function') {
-    const allTx = getUnifiedDailyTransactions();
-    totalIncomeAllTime = allTx.reduce((s, tx) => s + Number(tx.in || 0), 0);
-    totalExpAll = allTx.reduce((s, tx) => s + Number(tx.out || 0), 0);
+function _coaCsvCell(v){
+  if(typeof csvSafe === 'function') return csvSafe(v);
+  const s = String(v == null ? '' : v);
+  const safe = /^[=+\-@\t\r]/.test(s) ? "'" + s : s;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function _coaParseLines(je){
+  if(!je) return [];
+  if(Array.isArray(je.Lines)) return je.Lines;
+  if(typeof tryParseJsonArray === 'function') return tryParseJsonArray(je.LinesJSON);
+  try {
+    const parsed = JSON.parse(je.LinesJSON || '[]');
+    return Array.isArray(parsed) ? parsed : [];
+  } catch(e){
+    console.warn('[COA] Failed to parse LinesJSON:', je.ID || je.EntryNumber, e);
+    return [];
+  }
+}
+
+function _coaAccountHasJournalLines(code){
+  const target = String(code || '').trim();
+  return (state.journalEntries || []).some(je =>
+    _coaParseLines(je).some(l => String(l.AccountCode || '').trim() === target)
+  );
+}
+
+function renderFinanceOverview(main){
+  // Source KPIs strictly from the General Ledger (Single Source of Truth)
+  let totalRevenue = 0;
+  let totalExpenses = 0;
+  let netProfit = 0;
+  let isBalanced = true;
+
+  if(typeof getIncomeStatementData === 'function'){
+    const isData = getIncomeStatementData('2000-01-01', '2099-12-31');
+    totalRevenue = Number(isData.totalRevenue || 0);
+    totalExpenses = Number((isData.totalCOGS || 0) + (isData.totalOperatingExpenses || 0));
+    netProfit = Number(isData.netOperatingProfit || 0);
+    isBalanced = Boolean(isData.isLedgerBalanced);
   } else {
-    const paySum = (state.payments || []).reduce((s, p) => s + Number(p.Amount || 0), 0);
-    const saleSum = (state.sales || []).reduce((s, x) => s + Number(x.AmountPaid != null ? x.AmountPaid : (x.Total || 0)), 0);
-    totalIncomeAllTime = paySum + saleSum;
-    totalExpAll = (state.expenses || []).reduce((s, x) => s + Number(x.Amount || 0), 0);
+    const revStats = getAccountStats('4');
+    const expStats = getAccountStats('5');
+    totalRevenue = Number(revStats.netBalance || 0);
+    totalExpenses = Number(expStats.netBalance || 0);
+    netProfit = totalRevenue - totalExpenses;
   }
 
-  const netProfit = totalIncomeAllTime - totalExpAll;
+  const cashBal = Number((getAccountStats('1101') || {}).netBalance || 0);
+  const bankBal = Number((getAccountStats('1102') || {}).netBalance || 0);
+  const arBal = Number((getAccountStats('1103') || {}).netBalance || 0);
+  const apBal = Number((getAccountStats('2101') || {}).netBalance || 0);
+  const maintRevBal = Number((getAccountStats('4101') || {}).netBalance || 0);
+  const salesRevBal = Number((getAccountStats('4102') || {}).netBalance || 0);
+  const inputVatBal = Number((getAccountStats('1105') || {}).netBalance || 0);
+  const outputVatBal = Number((getAccountStats('2104') || {}).netBalance || 0);
+  const netVatBal = (typeof round2 === 'function') ? round2(outputVatBal - inputVatBal) : Math.round((outputVatBal - inputVatBal) * 100) / 100;
+
   const maintenanceDue = (state.receipts || []).reduce((s, r) => {
-    const remaining = Number(r.cost || 0) + Number(r.partsCost || 0) - Number(r.deposit || 0) + Number(r.refunded || 0);
-    return s + Math.max(0, remaining);
+    const rem = (typeof getReceiptRemaining === 'function')
+      ? Number(getReceiptRemaining(r) || 0)
+      : Math.max(0, Number(r.cost || 0) + Number(r.partsCost || 0) + Number(r.otherAccountAmount || 0) - Number(r.deposit || 0) + Number(r.refunded || 0));
+    return s + Math.max(0, rem);
   }, 0);
 
   main.innerHTML = `
-    <div class="top-header"><div><h2 class="page-title">${getSvgIcon("chart", 22)} النظرة المالية العامة</h2></div></div>
+    <div class="top-header">
+      <div>
+        <h2 class="page-title">${getSvgIcon("chart", 22)} لوحة المحاسبة والنظرة المالية العامة</h2>
+        <div class="subtitle" style="font-size:12px;color:var(--ink-secondary);">أرصدة مستخرجة مباشرة من دفتر الأستاذ العام (General Ledger)</div>
+      </div>
+      <span class="status-badge ${isBalanced ? 'st-done' : 'st-warning'}">${isBalanced ? 'الدفتر متزن' : 'يحتاج مراجعة اتزان'}</span>
+    </div>
+
     <div class="stat-grid">
-      <div class="stat-card green"><div class="num mono">${totalIncomeAllTime.toLocaleString()} ج.م</div><div class="lbl">إجمالي المقبوضات المسجلة</div></div>
-      <div class="stat-card red"><div class="num mono">${totalExpAll.toLocaleString()} ج.م</div><div class="lbl">إجمالي المصروفات</div></div>
-      <div class="stat-card purple"><div class="num mono">${netProfit.toLocaleString()} ج.م</div><div class="lbl">صافي الأرباح العام</div></div>
+      <div class="stat-card green"><div class="num mono">${totalRevenue.toLocaleString()} ج.م</div><div class="lbl">إجمالي الإيرادات (ح/ 4)</div></div>
+      <div class="stat-card red"><div class="num mono">${totalExpenses.toLocaleString()} ج.م</div><div class="lbl">إجمالي التكاليف والمصروفات (ح/ 5)</div></div>
+      <div class="stat-card purple"><div class="num mono" style="color:${netProfit>=0?'inherit':'var(--red)'};">${netProfit.toLocaleString()} ج.م</div><div class="lbl">صافي الأرباح (من دفتر الأستاذ)</div></div>
       <div class="stat-card amber"><div class="num mono">${maintenanceDue.toLocaleString()} ج.م</div><div class="lbl">مستحقات متبقية على إيصالات الصيانة</div></div>
+    </div>
+
+    <!-- Odoo 20 Journal Cards -->
+    <div class="odoo-journal-cards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;margin-bottom:16px;">
+      <div class="card odoo-journal-card" style="padding:14px;border-top:3px solid #059669;margin:0;">
+        <div style="font-size:12px;font-weight:800;color:#047857;">الخزينة النقدية (1101)</div>
+        <div class="mono font-bold" style="font-size:18px;margin:6px 0;">${cashBal.toLocaleString()} ج.م</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          ${canUserAccessSection('cashdrawer') ? `<button class="btn btn-xs btn-ghost" onclick="state.financeTab='cashdrawer';renderFinanceSectionApp(document.getElementById('app'));">حركة الدرج</button>` : ''}
+          <button class="btn btn-xs btn-primary" onclick="if(typeof openRecordTransactionModal==='function')openRecordTransactionModal('in');">تسجيل حركة</button>
+        </div>
+      </div>
+      <div class="card odoo-journal-card" style="padding:14px;border-top:3px solid #2563eb;margin:0;">
+        <div style="font-size:12px;font-weight:800;color:#1d4ed8;">البنك وإنستاباي (1102)</div>
+        <div class="mono font-bold" style="font-size:18px;margin:6px 0;">${bankBal.toLocaleString()} ج.م</div>
+        <button class="btn btn-xs btn-ghost" onclick="state.financeTab='accounts';state.accountSearchQuery='1102';renderFinanceSectionApp(document.getElementById('app'));">كشف الحساب</button>
+      </div>
+      <div class="card odoo-journal-card" style="padding:14px;border-top:3px solid #7c3aed;margin:0;">
+        <div style="font-size:12px;font-weight:800;color:#6d28d9;">المبيعات والفواتير (4102 / 1103)</div>
+        <div class="mono font-bold" style="font-size:16px;margin:6px 0;">${salesRevBal.toLocaleString()} ج.م <span style="font-size:11px;color:var(--ink-secondary);">(مدينون: ${arBal.toLocaleString()})</span></div>
+        <button class="btn btn-xs btn-ghost" onclick="state.financeTab='invoices';renderFinanceSectionApp(document.getElementById('app'));">إدارة الفواتير</button>
+      </div>
+      <div class="card odoo-journal-card" style="padding:14px;border-top:3px solid #ea580c;margin:0;">
+        <div style="font-size:12px;font-weight:800;color:#c2410c;">المشتريات والموردون (2101)</div>
+        <div class="mono font-bold" style="font-size:18px;margin:6px 0;">${apBal.toLocaleString()} ج.م</div>
+        <button class="btn btn-xs btn-ghost" onclick="state.financeTab='accounts';state.accountSearchQuery='2101';renderFinanceSectionApp(document.getElementById('app'));">ذمم الموردين</button>
+      </div>
+      <div class="card odoo-journal-card" style="padding:14px;border-top:3px solid #0284c7;margin:0;">
+        <div style="font-size:12px;font-weight:800;color:#0369a1;">الصيانة والورش (4101)</div>
+        <div class="mono font-bold" style="font-size:18px;margin:6px 0;">${maintRevBal.toLocaleString()} ج.م</div>
+        <button class="btn btn-xs btn-ghost" onclick="state.financeTab='income';renderFinanceSectionApp(document.getElementById('app'));">قائمة الدخل</button>
+      </div>
+      <div class="card odoo-journal-card" style="padding:14px;border-top:3px solid #0d9488;margin:0;">
+        <div style="font-size:12px;font-weight:800;color:#0f766e;">ضريبة القيمة المضافة (1105 / 2104)</div>
+        <div class="mono font-bold" style="font-size:16px;margin:6px 0;color:${netVatBal>0?'#b91c1c':'#0f766e'};">${netVatBal.toLocaleString()} ج.م</div>
+        <div style="font-size:10.5px;color:var(--ink-secondary);">مخرجات: ${outputVatBal.toLocaleString()} | مدخلات: ${inputVatBal.toLocaleString()}</div>
+      </div>
     </div>
 
     <div class="grid2">
@@ -150,9 +242,9 @@ function renderFinanceOverview(main){
             const stats = getAccountStats(code);
             return `<div style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;background:var(--paper3);border-radius:var(--radius-sm);border:1px solid var(--line);">
               <div style="display:flex;align-items:center;gap:8px;">
-                <span class="account-code mono">${acc.Code}</span>
-                <b>${acc.Name}</b>
-                <span class="nature-pill ${stats.nature==='مدين'?'debit':'credit'}">${stats.nature}</span>
+                <span class="account-code mono">${_coaEsc(acc.Code)}</span>
+                <b>${_coaEsc(acc.Name)}</b>
+                <span class="nature-pill ${stats.nature==='مدين'?'debit':'credit'}">${_coaEsc(stats.nature)}</span>
               </div>
               <span class="mono font-bold" style="font-size:14px;color:var(--primary);">${stats.netBalance.toLocaleString()} ج.م</span>
             </div>`;
@@ -240,23 +332,24 @@ function renderTreeNodes(mount, filterQ){
     const lvl = getLevel(acc.Code);
     const stats = getAccountStats(acc.Code);
     const hasChildren = accounts.some(a=>String(a.ParentCode)===String(acc.Code));
+    const hasLines = !hasChildren && _coaAccountHasJournalLines(acc.Code);
 
     return `
       <div class="tree-node level-${lvl}">
         <div class="tree-node-title">
           <span style="display:inline-flex;color:var(--ink-secondary);">${lvl===1 ? getSvgIcon('folder', 14) : (hasChildren ? getSvgIcon('folder', 14) : getSvgIcon('fileText', 14))}</span>
-          <span class="account-code mono">${acc.Code}</span>
-          <span style="font-weight:${lvl<=2?'800':'600'};font-size:13px;color:var(--ink);">${acc.Name}</span>
-          <span class="nature-pill ${stats.nature==='مدين'?'debit':'credit'}">${stats.nature}</span>
-          ${acc.Description ? `<span style="font-size:11px;color:var(--ink-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:200px;">(${acc.Description})</span>` : ''}
+          <span class="account-code mono">${_coaEsc(acc.Code)}</span>
+          <span style="font-weight:${lvl<=2?'800':'600'};font-size:13px;color:var(--ink);">${_coaEsc(acc.Name)}</span>
+          <span class="nature-pill ${stats.nature==='مدين'?'debit':'credit'}">${_coaEsc(stats.nature)}</span>
+          ${acc.Description ? `<span style="font-size:11px;color:var(--ink-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:200px;">(${_coaEsc(acc.Description)})</span>` : ''}
         </div>
         <div style="display:flex;align-items:center;gap:12px;">
           <span class="mono font-bold" style="font-size:13.5px;color:${stats.netBalance<0?'var(--red)':'var(--ink)'};">${stats.netBalance.toLocaleString()} ج.م</span>
           <div style="display:flex;gap:4px;">
-            <button class="btn btn-xs btn-blue" data-accledger="${acc.Code}" title="كشف الحساب">${getSvgIcon('chart', 12)} كشف</button>
-            <button class="btn btn-xs btn-ghost" data-accsub="${acc.Code}" title="إضافة حساب فرعي">${getSvgIcon('plus', 12)} فرعي</button>
-            <button class="btn btn-xs btn-ghost" data-accedit="${acc.Code}" title="تعديل">${getSvgIcon('edit', 12)}</button>
-            ${(!hasChildren && state.user.role==='admin') ? `<button class="btn btn-xs btn-red" data-accdel="${acc.Code}" title="حذف">${getSvgIcon('trash', 12)}</button>` : ''}
+            <button class="btn btn-xs btn-blue" data-accledger="${_coaEsc(acc.Code)}" title="كشف الحساب">${getSvgIcon('chart', 12)} كشف</button>
+            <button class="btn btn-xs btn-ghost" data-accsub="${_coaEsc(acc.Code)}" title="إضافة حساب فرعي">${getSvgIcon('plus', 12)} فرعي</button>
+            <button class="btn btn-xs btn-ghost" data-accedit="${_coaEsc(acc.Code)}" title="تعديل">${getSvgIcon('edit', 12)}</button>
+            ${(!hasChildren && !hasLines && state.user && state.user.role==='admin') ? `<button class="btn btn-xs btn-red" data-accdel="${_coaEsc(acc.Code)}" title="حذف">${getSvgIcon('trash', 12)}</button>` : ''}
           </div>
         </div>
       </div>
@@ -280,19 +373,28 @@ function renderTreeNodes(mount, filterQ){
   });
   mount.querySelectorAll('[data-accdel]').forEach(btn=>{
     btn.onclick = async ()=>{
+      const code = btn.dataset.accdel;
+      if(_coaAccountHasJournalLines(code)){
+        showToast(`لا يمكن حذف الحساب (${code}) لوجود قيود يومية مرحّلة عليه`, 'error');
+        return;
+      }
       const ok = await openConfirmModal({
         title: 'حذف الحساب المالي',
-        message: `هل تريد بالتأكيد حذف الحساب (${btn.dataset.accdel}) من دليل الحسابات؟`,
+        message: `هل تريد بالتأكيد حذف الحساب (${code}) من دليل الحسابات؟`,
         confirmText: 'حذف الحساب',
         confirmClass: 'btn-danger',
         icon: 'trash'
       });
       if(!ok) return;
       try{
-        await deleteAccountRemote(btn.dataset.accdel);
-        showToast('تم حذف الحساب بنجاح', 'success');
+        const res = await deleteAccountRemote(code);
+        if(res && (res.queued || res.offline)){
+          showToast('أُرسل طلب حذف الحساب لطابور المزامنة', 'warning');
+        } else {
+          showToast('تم حذف الحساب بنجاح', 'success');
+        }
         renderChartOfAccounts(document.getElementById('main'));
-      }catch(e){ showToast('تعذر الحذف: '+e.message, 'error'); }
+      }catch(e){ showToast('تعذر الحذف: '+(e.message||e), 'error'); }
     };
   });
 }
@@ -316,27 +418,27 @@ function openAccountModal(parentCode, editAcc){
   overlay.innerHTML = `
     <div class="modal-content" style="max-width:500px;">
       <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:14px;">
-        <h3 style="margin:0;font-size:16px;">${isEdit ? 'تعديل الحساب: '+editAcc.Name : 'إضافة حساب جديد للدليل'}</h3>
+        <h3 style="margin:0;font-size:16px;">${isEdit ? 'تعديل الحساب: '+_coaEsc(editAcc.Name) : 'إضافة حساب جديد للدليل'}</h3>
         <button class="btn btn-ghost btn-xs" id="closeAccModal" aria-label="إغلاق">&times;</button>
       </div>
 
       <div class="field"><label>الحساب الرئيسي التابع له</label>
         <select id="mAccParent" ${isEdit?'disabled':''}>
           <option value="">-- حساب جذري رئيسي --</option>
-          ${state.accounts.map(a=>`<option value="${a.Code}" ${(parentCode===a.Code || (editAcc && editAcc.ParentCode===a.Code))?'selected':''}>${a.Code} - ${a.Name} (${a.Type})</option>`).join('')}
+          ${state.accounts.map(a=>`<option value="${_coaEsc(a.Code)}" ${(String(parentCode)===String(a.Code) || (editAcc && String(editAcc.ParentCode)===String(a.Code)))?'selected':''}>${_coaEsc(a.Code)} - ${_coaEsc(a.Name)} (${_coaEsc(a.Type)})</option>`).join('')}
         </select>
       </div>
 
       <div class="grid2">
-        <div class="field"><label>كود الحساب *</label><input id="mAccCode" value="${isEdit?editAcc.Code:suggestedCode}" placeholder="مثال: 1105" ${isEdit?'disabled':''}></div>
+        <div class="field"><label>كود الحساب *</label><input id="mAccCode" value="${isEdit?_coaEsc(editAcc.Code):_coaEsc(suggestedCode)}" placeholder="مثال: 1105" ${isEdit?'disabled':''}></div>
         <div class="field"><label>نوع الحساب</label>
           <select id="mAccType">
-            ${types.map(t=>`<option ${(parentAcc && parentAcc.Type===t)||(editAcc && editAcc.Type===t)?'selected':''}>${t}</option>`).join('')}
+            ${types.map(t=>`<option ${(parentAcc && parentAcc.Type===t)||(editAcc && editAcc.Type===t)?'selected':''}>${_coaEsc(t)}</option>`).join('')}
           </select>
         </div>
       </div>
 
-      <div class="field"><label>اسم الحساب *</label><input id="mAccName" value="${isEdit?editAcc.Name:''}" placeholder="مثال: البنك الأهلي المصري"></div>
+      <div class="field"><label>اسم الحساب *</label><input id="mAccName" value="${isEdit?_coaEsc(editAcc.Name):''}" placeholder="مثال: البنك الأهلي المصري"></div>
 
       <div class="grid2">
         <div class="field"><label>طبيعة الحساب</label>
@@ -355,7 +457,7 @@ function openAccountModal(parentCode, editAcc){
         </div>
       </div>
 
-      <div class="field"><label>وصف / ملاحظات</label><input id="mAccDesc" value="${isEdit?(editAcc.Description||''):''}" placeholder="وصف الحساب أو الغرض منه..."></div>
+      <div class="field"><label>وصف / ملاحظات</label><input id="mAccDesc" value="${isEdit?_coaEsc(editAcc.Description||''):''}" placeholder="وصف الحساب أو الغرض منه..."></div>
 
       <div class="actions-row">
         <button class="btn btn-ghost" id="cancelAccModal">إلغاء</button>
@@ -395,11 +497,17 @@ function openAccountModal(parentCode, editAcc){
     const accObj = {Code:code, Name:name, ParentCode:parent, Type:type, Nature:nature, Balance:balance, Description:desc};
 
     try{
-      await saveAccountRemote(accObj);
+      const res = await saveAccountRemote(accObj);
       overlay.remove();
-      showToast('تم حفظ الحساب بنجاح', 'success');
+      if(res && (res.queued || res.offline)){
+        showToast('حُفظ الحساب في طابور المزامنة وسيُرفع عند عودة الاتصال', 'warning');
+      } else {
+        showToast('تم حفظ الحساب بنجاح', 'success');
+      }
       renderChartOfAccounts(document.getElementById('main'));
-    }catch(e){ showToast('تم الحفظ محلياً: '+e.message, 'info'); }
+    }catch(e){
+      showToast('تعذر حفظ الحساب: '+(e.message||e), 'error');
+    }
   };
 }
 
@@ -420,17 +528,18 @@ function openAccountLedgerModal(acc){
   }
   const targetCodes = new Set(getAllSubAccountCodes(acc.Code));
 
-  // Gather all transactions
+  // Gather all transactions (safe JSON parse for LinesJSON fallback)
+  const hasOpeningEntry = (state.journalEntries || []).some(je => je.ReferenceType === 'Opening_Balance');
   const lines = [];
   (state.journalEntries||[]).forEach(je=>{
-    (je.Lines||[]).forEach(l=>{
+    _coaParseLines(je).forEach(l=>{
       if(targetCodes.has(String(l.AccountCode).trim())){
         lines.push({
           date: cleanDate(je.Date),
           entryNum: je.EntryNumber||je.ID,
           accountCode: l.AccountCode,
           accountName: l.AccountName,
-          desc: l.Notes || je.Description,
+          desc: l.Notes || l.Description || je.Description,
           debit: Number(l.Debit||0),
           credit: Number(l.Credit||0)
         });
@@ -438,23 +547,26 @@ function openAccountLedgerModal(acc){
     });
   });
 
-  lines.sort((a,b)=>new Date(a.date) - new Date(b.date));
+  lines.sort((a,b)=>String(a.date).localeCompare(String(b.date)));
 
-  let runningBal = Number(acc.Balance||0);
+  // Only include legacy acc.Balance when no Opening_Balance JE exists (avoids double-count vs getAccountStats)
+  const initialBal = hasOpeningEntry ? 0 : Number(acc.Balance || 0);
+  let runningBal = initialBal;
   const rowsWithBal = lines.map(l=>{
     if(acc.Nature==='مدين') runningBal += (l.debit - l.credit);
     else runningBal += (l.credit - l.debit);
+    runningBal = (typeof round2 === 'function') ? round2(runningBal) : Math.round(runningBal * 100) / 100;
     return {...l, runningBal};
   });
 
   overlay.innerHTML = `
-    <div class="modal-content" style="max-width:750px;">
+    <div class="modal-content" style="max-width:750px;" role="dialog" aria-modal="true">
       <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:14px;">
         <div>
-          <h3 style="margin:0;font-size:16px;display:flex;align-items:center;gap:6px;">${getSvgIcon("chart", 16)} كشف حساب: <span style="color:var(--primary);">${acc.Name}</span> (<span class="mono">${acc.Code}</span>)</h3>
-          <div style="font-size:11.5px;color:var(--ink-secondary);margin-top:2px;">طبيعة الحساب: <b>${acc.Nature}</b> | الرصيد الافتتاحي: <span class="mono font-bold">${acc.Balance||0} ج.م</span></div>
+          <h3 style="margin:0;font-size:16px;display:flex;align-items:center;gap:6px;">${getSvgIcon("chart", 16)} كشف حساب: <span style="color:var(--primary);">${_coaEsc(acc.Name)}</span> (<span class="mono">${_coaEsc(acc.Code)}</span>)</h3>
+          <div style="font-size:11.5px;color:var(--ink-secondary);margin-top:2px;">طبيعة الحساب: <b>${_coaEsc(acc.Nature)}</b> | الرصيد الافتتاحي المعتمد: <span class="mono font-bold">${initialBal.toLocaleString()} ج.م</span></div>
         </div>
-        <button class="btn btn-ghost btn-xs" id="closeLedgerModal">إغلاق</button>
+        <button class="btn btn-ghost btn-xs" id="closeLedgerModal" aria-label="إغلاق">إغلاق</button>
       </div>
 
       <div class="stat-grid" style="grid-template-columns: repeat(3, 1fr);margin-bottom:14px;">
@@ -469,9 +581,9 @@ function openAccountLedgerModal(acc){
           <thead><tr><th>التاريخ</th><th>رقم القيد</th><th>البيان</th><th>مدين</th><th>دائن</th><th>الرصيد التراكمي</th></tr></thead>
           <tbody>
             ${rowsWithBal.map(r=>`<tr>
-              <td>${r.date}</td>
-              <td class="mono font-bold" style="color:var(--primary);">${r.entryNum}</td>
-              <td>${r.desc}</td>
+              <td>${_coaEsc(r.date)}</td>
+              <td class="mono font-bold" style="color:var(--primary);">${_coaEsc(r.entryNum)}</td>
+              <td>${_coaEsc(r.desc)}</td>
               <td class="mono ${r.debit>0?'font-bold':''}" style="color:${r.debit>0?'var(--blue)':'inherit'};">${r.debit||'-'}</td>
               <td class="mono ${r.credit>0?'font-bold':''}" style="color:${r.credit>0?'var(--green)':'inherit'};">${r.credit||'-'}</td>
               <td class="mono font-bold">${r.runningBal.toLocaleString()} ج.م</td>
@@ -492,7 +604,7 @@ function openAccountLedgerModal(acc){
   overlay.querySelector('#doneLedgerBtn').onclick = ()=>overlay.remove();
   overlay.querySelector('#exportLedgerExcelBtn').onclick = ()=>{
     const headers = ['التاريخ','رقم القيد','البيان','مدين','دائن','الرصيد'];
-    const rows = rowsWithBal.map(r=>[r.date, r.entryNum, `"${r.desc}"`, r.debit, r.credit, r.runningBal]);
+    const rows = rowsWithBal.map(r=>[_coaCsvCell(r.date), _coaCsvCell(r.entryNum), _coaCsvCell(r.desc), r.debit, r.credit, r.runningBal]);
     downloadCSV(`Ledger_${acc.Code}_${acc.Name}.csv`, headers, rows);
   };
 }
@@ -501,7 +613,8 @@ function exportAccountsToExcel(){
   const headers = ['كود الحساب','اسم الحساب','النوع','الحساب الرئيسي','الطبيعة','الرصيد الحالي','الوصف'];
   const rows = state.accounts.map(a=>{
     const stats = getAccountStats(a.Code);
-    return [a.Code, `"${a.Name}"`, a.Type, a.ParentCode||'-', a.Nature, stats.netBalance, `"${a.Description||''}"`];
+    return [_coaCsvCell(a.Code), _coaCsvCell(a.Name), _coaCsvCell(a.Type), _coaCsvCell(a.ParentCode||'-'), _coaCsvCell(a.Nature), stats.netBalance, _coaCsvCell(a.Description||'')];
   });
-  downloadCSV(`Chart_Of_Accounts_${new Date().toISOString().slice(0,10)}.csv`, headers, rows);
+  const today = (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0,10);
+  downloadCSV(`Chart_Of_Accounts_${today}.csv`, headers, rows);
 }

@@ -1,3 +1,130 @@
+/* ---------------- Inventory Module Shared Helpers ---------------- */
+function _invIsQueued(res){
+  return !!(res && (res.queued || res.offline));
+}
+function _invToday(){
+  if(typeof localDateStr === 'function') return localDateStr();
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+function _invRound2(n){
+  return typeof round2 === 'function' ? round2(n) : (Math.round((Number(n)||0) * 100) / 100);
+}
+function _invNormalizeSerialStatus(st){
+  const s = String(st || 'In Stock').trim();
+  if(s === 'مركب بمشروع' || s === 'مركب' || s.toLowerCase() === 'installed') return 'Installed';
+  if(s === 'مباع' || s.toLowerCase() === 'sold') return 'Sold';
+  if(s === 'مرتجع' || s.toLowerCase() === 'returned') return 'Returned';
+  if(s === 'تحت الضمان' || s === 'rma' || s.toLowerCase() === 'rma') return 'RMA';
+  return 'In Stock';
+}
+function _invGenerateEan13(){
+  const base12 = '20' + String(Date.now()).slice(-7) + String(Math.floor(Math.random()*900 + 100));
+  let sum = 0;
+  for(let i = 0; i < 12; i++){
+    const d = Number(base12[i]) || 0;
+    sum += (i % 2 === 0) ? d : d * 3;
+  }
+  const check = (10 - (sum % 10)) % 10;
+  return base12 + String(check);
+}
+function _invCheckDuplicateBarcodeSku(barcode, sku, excludeId){
+  const bcLow = String(barcode || '').trim().toLowerCase();
+  const skuLow = String(sku || '').trim().toLowerCase();
+  const exId = String(excludeId || '');
+  for(const x of (state.inventory || [])){
+    if(String(x.ID || '') === exId) continue;
+    if(bcLow && String(x.Barcode || '').trim().toLowerCase() === bcLow){
+      return { field: 'Barcode', existing: x };
+    }
+    if(skuLow && String(x.SKU || '').trim().toLowerCase() === skuLow){
+      return { field: 'SKU', existing: x };
+    }
+  }
+  return null;
+}
+function _invCheckBomCycle(bundleItemId, componentItemId){
+  const target = String(bundleItemId);
+  const visited = new Set();
+  const stack = [String(componentItemId)];
+  while(stack.length > 0){
+    const curr = stack.pop();
+    if(curr === target) return true;
+    if(visited.has(curr)) continue;
+    visited.add(curr);
+    for(const b of (state.bundleItems || [])){
+      if(String(b.BundleItemID) === curr){
+        stack.push(String(b.ComponentItemID));
+      }
+    }
+  }
+  return false;
+}
+function _invParseCsvRfc4180(text){
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+  const s = String(text || '').replace(/^\uFEFF/, '');
+  for(let i = 0; i < s.length; i++){
+    const ch = s[i];
+    if(inQuotes){
+      if(ch === '"'){
+        if(s[i+1] === '"'){ field += '"'; i++; }
+        else inQuotes = false;
+      } else {
+        field += ch;
+      }
+    } else if(ch === '"'){
+      inQuotes = true;
+    } else if(ch === ','){
+      row.push(field);
+      field = '';
+    } else if(ch === '\r'){
+      if(s[i+1] === '\n') i++;
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else if(ch === '\n'){
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else {
+      field += ch;
+    }
+  }
+  if(field.length > 0 || row.length > 0){
+    row.push(field);
+    rows.push(row);
+  }
+  return rows;
+}
+function _invGetReservedQtyForItem(itemId){
+  const idStr = String(itemId || '');
+  if(!idStr) return 0;
+  let reserved = 0;
+  // Draft/pending held POS carts
+  const held = Array.isArray(state.heldCarts) ? state.heldCarts : [];
+  held.forEach(h => {
+    (h.cart || []).forEach(c => {
+      if(String(c.itemId || '') === idStr) reserved += Number(c.qty || 0);
+    });
+  });
+  // Active repair receipts with un-deducted parts
+  (state.receipts || []).forEach(r => {
+    const st = String(r.status || '');
+    if(st === 'تم التسليم' || st === 'ملغي' || st === 'مرفوض') return;
+    (Array.isArray(r.partsList) ? r.partsList : []).forEach(p => {
+      if(String(p.itemId || '') === idStr && !p.isStockDeducted){
+        reserved += Number(p.qty || 1);
+      }
+    });
+  });
+  return _invRound2(reserved);
+}
+
 /* ---------------- Inventory Hub ---------------- */
 function renderInventoryHubApp(app){
   if(!canUserAccessSection('inventory')){
@@ -114,6 +241,13 @@ function renderInventory(main, categoryFilter, titleOverride){
   if(!state.invSearchQ) state.invSearchQ = '';
   if(!state.invStockFilter) state.invStockFilter = 'all';
   if(!state.selectedWarehouseFilter) state.selectedWarehouseFilter = 'all';
+  if(state.invGroupBy === undefined) state.invGroupBy = '';
+  if(!state._invItemPager) state._invItemPager = { page: 1, pageSize: 40 };
+
+  const activeEl = document.activeElement;
+  const wasInvSearchActive = activeEl && activeEl.id === 'invSearchInput';
+  const selStart = wasInvSearchActive ? activeEl.selectionStart : null;
+  const selEnd = wasInvSearchActive ? activeEl.selectionEnd : null;
 
   const rawList = state.inventory || [];
   let list = categoryFilter === 'all' ? rawList : rawList.filter(it=>(it.Category||'صيانة')===categoryFilter);
@@ -134,17 +268,18 @@ function renderInventory(main, categoryFilter, titleOverride){
     list = list.filter(it => Number(it.PurchasePrice||0) <= 0);
   }
 
-  // Text Search
-  const q = state.invSearchQ.trim().toLowerCase();
+  // Text Search (Arabic normalized)
+  const norm = (typeof normalizeSearchText === 'function') ? normalizeSearchText : (s => String(s || '').toLowerCase().trim());
+  const q = norm(state.invSearchQ || '');
   if(q){
-    list = list.filter(it => 
-      (it.Name||'').toLowerCase().includes(q) ||
-      (it.Barcode||'').toLowerCase().includes(q) ||
-      (it.SKU||'').toLowerCase().includes(q) ||
-      (it.ShelfLocation||'').toLowerCase().includes(q) ||
-      (it.Warehouse||'المخزن الرئيسي').toLowerCase().includes(q) ||
-      (it.CompatibleModels||'').toLowerCase().includes(q) ||
-      (it.SubCategory||'').toLowerCase().includes(q)
+    list = list.filter(it =>
+      norm(it.Name).includes(q) ||
+      norm(it.Barcode).includes(q) ||
+      norm(it.SKU).includes(q) ||
+      norm(it.ShelfLocation).includes(q) ||
+      norm(it.Warehouse||'المخزن الرئيسي').includes(q) ||
+      norm(it.CompatibleModels).includes(q) ||
+      norm(it.SubCategory).includes(q)
     );
   }
 
@@ -154,22 +289,191 @@ function renderInventory(main, categoryFilter, titleOverride){
   const totalRetailValue = rawList.reduce((s,it)=>s + (Number(it.Quantity||0) * Number(it.SellPrice||it.PurchasePrice||0)), 0);
   const lowStockCount = rawList.filter(it=>Number(it.Quantity||0) <= Number(it.MinStock||2)).length;
   const zeroCostCount = rawList.filter(it=>Number(it.PurchasePrice||0) <= 0).length;
-  const whNames = (state.warehouses || ['المخزن الرئيسي', 'مخزن المعرض / المحل', 'مخزن قطع الغيار']).map(w => typeof w === 'string' ? w : w.name);
+  const whNames = (state.warehouses || ['المخزن الرئيسي', 'المعرض', 'ورشة الصيانة', 'عهدة الفني الميداني']).map(w => typeof w === 'string' ? w : w.name);
+
+  const pager = state._invItemPager;
+  const totalPages = Math.max(1, Math.ceil(list.length / pager.pageSize));
+  if(pager.page > totalPages) pager.page = totalPages;
+  if(pager.page < 1) pager.page = 1;
+  const startIdx = (pager.page - 1) * pager.pageSize;
+  const endIdx = Math.min(list.length, startIdx + pager.pageSize);
+  const pageSlice = list.slice(startIdx, endIdx);
+
+  const INV_ITEM_COLS = [
+    { key: 'name', label: 'الصنف والموديل' },
+    { key: 'warehouse', label: 'المخزن / الفرع' },
+    ...(categoryFilter === 'all' ? [{ key: 'category', label: 'القسم' }] : []),
+    { key: 'shelf', label: 'مكان الرف', defaultVisible: false },
+    { key: 'barcode', label: 'الباركود', defaultVisible: false },
+    { key: 'qty', label: 'الكمية المتاحة' },
+    { key: 'buy', label: 'سعر الشراء' },
+    { key: 'sell', label: 'سعر البيع' },
+    { key: 'wholesale', label: 'سعر الجملة', defaultVisible: false },
+    { key: 'margin', label: 'هامش الربح' }
+  ];
+  const visCols = (typeof getOdooVisibleColumns === 'function') ? getOdooVisibleColumns('inventory_items', INV_ITEM_COLS) : {};
+  const colStyle = (k) => (visCols[k] === false ? 'display:none;' : '');
+
+  const stockLabels = { all: 'الكل', available: 'متوفر', low: 'نواقص وحد الأمان', out: 'رصيد صفري', zero_cost: 'تكلفة صفرية' };
+  const gbLabels = { '': 'بدون تجميع', category: 'حسب القسم', warehouse: 'حسب المخزن' };
+  const activeFacets = [];
+  if(state.invStockFilter !== 'all') activeFacets.push({ key: 'stock', label: stockLabels[state.invStockFilter] || state.invStockFilter });
+  if(state.selectedWarehouseFilter !== 'all') activeFacets.push({ key: 'wh', label: 'المخزن: ' + state.selectedWarehouseFilter });
+  if(state.invGroupBy) activeFacets.push({ key: 'gb', label: 'تجميع: ' + (gbLabels[state.invGroupBy] || state.invGroupBy), isGroup: true });
+
+  const renderItemRow = (it) => {
+    const qty = Number(it.Quantity||0);
+    const minStock = Number(it.MinStock||2);
+    const buy = Number(it.PurchasePrice||0);
+    const sell = Number(it.SellPrice||0);
+    const wholesale = Number(it.WholesalePrice||0);
+    const profitAmt = sell - buy;
+    const profitMarginPct = sell > 0 ? Math.round((profitAmt / sell) * 100) : 0;
+    const isLowStock = qty <= minStock;
+    const whName = it.Warehouse || 'المخزن الرئيسي';
+    const isSelected = String(it.ID) === String(state.selectedInventoryItemId);
+
+    return `
+      <tr class="selectable-row ${isSelected ? 'selected-row' : ''}" data-inv-id="${it.ID}" onclick="handleInventoryRowClick('${it.ID}', event)" ondblclick="openInventoryItemModalDirect('${it.ID}', false)" style="cursor:pointer;${isLowStock ? 'background:rgba(239,68,68,0.05);' : ''}" title="انقر لتحديد الصنف • نقر مزدوج للتعديل">
+        <td data-col-key="name" style="${colStyle('name')}">
+          <div style="display:flex;align-items:center;gap:6px;">
+            <div style="font-weight:800;font-size:13px;color:var(--ink);">${escapeHtml(it.Name)}</div>
+            ${isSelected ? '<span class="badge badge-primary selected-badge-indicator" style="font-size:9.5px;padding:1px 5px;">محدد</span>' : ''}
+            <button type="button" class="btn btn-ghost btn-xs inv-split-btn" data-invitem-split="${escapeHtml(it.ID)}" data-inv-split="${escapeHtml(it.ID)}" onclick="event.stopPropagation();" title="معاينة جانبية (Split-View)" style="padding:1px 4px;margin-right:auto;color:var(--ink-secondary);">${getSvgIcon('eye', 11)}</button>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;font-size:11px;color:var(--ink-secondary);margin-top:2px;">
+            ${it.SKU ? `<span class="mono" style="color:var(--primary);font-weight:700;">#${escapeHtml(it.SKU)}</span>` : ''}
+            ${it.SubCategory ? `<span>• ${escapeHtml(it.SubCategory)}</span>` : ''}
+            ${it.WarrantyMonths ? `<span>• ضمان ${it.WarrantyMonths} شهر</span>` : ''}
+          </div>
+          ${it.CompatibleModels ? `<div style="font-size:10.5px;color:var(--slate-500);margin-top:1px;">متوافق: ${escapeHtml(it.CompatibleModels)}</div>` : ''}
+        </td>
+        <td data-col-key="warehouse" style="${colStyle('warehouse')}">
+          <span style="background:rgba(0,122,255,0.08);color:var(--primary);padding:3px 8px;border-radius:6px;font-size:11px;font-weight:800;white-space:nowrap;">${escapeHtml(whName)}</span>
+        </td>
+        ${categoryFilter==='all'?`<td data-col-key="category" style="text-align:center;${colStyle('category')}"><span class="status-badge st-check" style="font-size:10px;">${escapeHtml(it.Category||'صيانة')}</span></td>`:''}
+        <td data-col-key="shelf" style="${colStyle('shelf')}">
+          ${it.ShelfLocation ? `<span style="background:var(--paper3);border:1px solid var(--line-strong);padding:2px 7px;border-radius:4px;font-size:11px;font-weight:700;color:var(--ink);">${escapeHtml(it.ShelfLocation)}</span>` : '<span style="color:var(--slate-400);font-size:11px;">-</span>'}
+        </td>
+        <td data-col-key="barcode" style="${colStyle('barcode')}">
+          ${it.Barcode ? `
+            <div style="display:flex;align-items:center;gap:4px;">
+              <span class="mono" style="font-size:11px;font-weight:700;color:var(--ink-secondary);">${escapeHtml(it.Barcode)}</span>
+              <button class="btn btn-xs btn-amber" onclick="printInventoryStickerDirect('${it.ID}'); event.stopPropagation();" title="طباعة ملصق الباركود الحراري" style="padding:2px 5px;line-height:1;">${getSvgIcon('tag', 12)}</button>
+            </div>
+          ` : '<span style="color:var(--slate-400);font-size:11px;">بدون</span>'}
+        </td>
+        <td data-col-key="qty" style="text-align:center;${colStyle('qty')}">
+          <div style="display:flex;align-items:center;justify-content:center;gap:4px;">
+            <span class="mono" style="font-weight:900;font-size:13.5px;color:${isLowStock?'var(--red)':'var(--ink)'};">${qty}</span>
+            <span style="font-size:11px;color:var(--ink-secondary);">${escapeHtml(it.Unit||'قطعة')}</span>
+            ${isLowStock ? `<span title="الكمية وصلت لحد الأمان أو نفدت" style="color:var(--amber);display:inline-flex;">${getSvgIcon('alert', 12)}</span>` : ''}
+          </div>
+        </td>
+        <td data-col-key="buy" class="mono font-bold" style="text-align:center;${colStyle('buy')}">
+          ${buy > 0 ? `${buy.toLocaleString()} ج.م` : `<span class="badge" style="background:rgba(239,68,68,0.12);color:var(--red);font-size:10px;font-weight:800;padding:2px 6px;">بدون تكلفة (0)</span>`}
+        </td>
+        <td data-col-key="sell" class="mono font-bold" style="color:var(--green);text-align:center;${colStyle('sell')}">${sell.toLocaleString()} ج.م</td>
+        <td data-col-key="wholesale" class="mono" style="text-align:center;${colStyle('wholesale')}">${wholesale ? wholesale.toLocaleString() + ' ج.م' : '<span style="color:var(--slate-400);">-</span>'}</td>
+        <td data-col-key="margin" style="text-align:center;${colStyle('margin')}">
+          <span class="mono font-bold" style="color:${profitAmt>=0?'var(--green-text)':'var(--red)'};font-size:11.5px;">
+            ${profitAmt >= 0 ? '+' : ''}${profitAmt.toLocaleString()} ج.م (${profitMarginPct}%)
+          </span>
+        </td>
+      </tr>
+    `;
+  };
+
+  let tbodyHtml = '';
+  const totalCols = categoryFilter === 'all' ? 10 : 9;
+  if(state.invGroupBy){
+    const map = new Map();
+    pageSlice.forEach(it => {
+      const gk = state.invGroupBy === 'warehouse' ? (it.Warehouse || 'المخزن الرئيسي') : (it.Category || 'صيانة');
+      if(!map.has(gk)) map.set(gk, []);
+      map.get(gk).push(it);
+    });
+    map.forEach((items, gk) => {
+      const sumQty = items.reduce((s, x) => s + Number(x.Quantity || 0), 0);
+      tbodyHtml += `<tr class="odoo-group-row"><td colspan="${totalCols}">${escapeHtml(gk)} <span class="badge mono" style="background:var(--primary-light);color:var(--primary-text);margin-right:6px;">${items.length} صنف • إجمالي الكمية: ${sumQty}</span></td></tr>`;
+      tbodyHtml += items.map(renderItemRow).join('');
+    });
+  } else {
+    tbodyHtml = pageSlice.map(renderItemRow).join('');
+  }
+
+  const fcpConfig = {
+    idPrefix: 'invItemFcp',
+    viewKey: 'inventory_items',
+    icon: 'inventory',
+    title: titleOverride || 'إدارة المخازن والأصناف',
+    countText: `${list.length} / ${totalItemsCount} صنف`,
+    breadcrumb: [
+      { label: 'المركز الرئيسي', onClick: () => { state.currentSection = null; render(); } },
+      { label: 'المخازن والأصناف' }
+    ],
+    primaryAction: { id: 'addNewItemMasterBtn', label: 'صنف جديد', icon: 'plus' },
+    menuActions: [
+      { id: 'btnManageWarehouses', key: 'wh', icon: 'store', label: `إدارة المخازن (${whNames.length})`, onClick: () => openWarehouseManagerModal() },
+      { id: 'btnTransferWarehouses', key: 'transfer', icon: 'refresh', label: 'تحويل بين المخازن', onClick: () => openWarehouseTransferModal() },
+      { id: 'exportInvExcelBtn', key: 'export', icon: 'download', label: 'تصدير CSV (Excel)', onClick: () => exportInventoryToExcel(list) },
+      { id: 'importInvExcelBtn', key: 'import', icon: 'upload', label: 'استيراد من Excel', onClick: () => openInventoryImportModal() }
+    ],
+    searchInputId: 'invSearchInput',
+    searchValue: state.invSearchQ,
+    searchPlaceholder: 'بحث بالاسم، الباركود، SKU، المخزن، الرف، أو التوافق...',
+    clearBtnId: 'clearInvFiltersBtn',
+    activeFacets: activeFacets,
+    filterOptions: [
+      { key: 'all', label: 'كل مستويات المخزون', active: state.invStockFilter === 'all' },
+      { key: 'available', label: 'متوفر بالمخزن', active: state.invStockFilter === 'available' },
+      { key: 'low', label: `قارب على النفاد (${lowStockCount})`, active: state.invStockFilter === 'low' },
+      { key: 'out', label: 'رصيد صفري (منتهي)', active: state.invStockFilter === 'out' },
+      { key: 'zero_cost', label: `تكلفة صفرية (${zeroCostCount})`, active: state.invStockFilter === 'zero_cost' }
+    ],
+    popoverExtraHtml: `
+      <div style="border-top:1px solid var(--line);margin-top:8px;padding-top:8px;">
+        <label style="font-size:11px;margin-bottom:4px;color:var(--ink-secondary);">المخزن / الفرع:</label>
+        <select id="invWarehouseFilterSelect" style="padding:5px 8px;font-size:12px;">
+          <option value="all" ${state.selectedWarehouseFilter==='all'?'selected':''}>كل المخازن والفروع</option>
+          ${whNames.map(w=>`<option value="${escapeHtml(w)}" ${state.selectedWarehouseFilter===w?'selected':''}>${escapeHtml(w)}</option>`).join('')}
+        </select>
+      </div>
+    `,
+    groupByOptions: [
+      { key: '', label: 'بدون تجميع' },
+      { key: 'category', label: 'تجميع حسب القسم' },
+      { key: 'warehouse', label: 'تجميع حسب المخزن' }
+    ],
+    activeGroupBy: state.invGroupBy,
+    columns: INV_ITEM_COLS,
+    pager: { page: pager.page, totalPages, start: startIdx, end: endIdx, total: list.length },
+    onFilterSelect: (k) => { state.invStockFilter = k; pager.page = 1; renderInventory(main, categoryFilter, titleOverride); },
+    onGroupBySelect: (k) => { state.invGroupBy = k; renderInventory(main, categoryFilter, titleOverride); },
+    onRemoveFacet: (k) => {
+      if(k === 'stock') state.invStockFilter = 'all';
+      if(k === 'wh') state.selectedWarehouseFilter = 'all';
+      if(k === 'gb') state.invGroupBy = '';
+      pager.page = 1;
+      renderInventory(main, categoryFilter, titleOverride);
+    },
+    onPageChange: (p) => { pager.page = p; renderInventory(main, categoryFilter, titleOverride); },
+    getFavoriteSnapshot: () => ({ stock: state.invStockFilter, wh: state.selectedWarehouseFilter, q: state.invSearchQ, gb: state.invGroupBy }),
+    onApplyFavorite: (fav) => {
+      if(fav && fav.filter){
+        state.invStockFilter = fav.filter.stock || 'all';
+        state.selectedWarehouseFilter = fav.filter.wh || 'all';
+        state.invSearchQ = fav.filter.q || '';
+        state.invGroupBy = fav.filter.gb || '';
+      }
+      pager.page = 1;
+      renderInventory(main, categoryFilter, titleOverride);
+    },
+    onRerender: () => renderInventory(main, categoryFilter, titleOverride)
+  };
 
   main.innerHTML = `
-    <div class="top-header">
-      <div>
-        <h2 class="page-title">${titleOverride || 'إدارة المخازن والأصناف'}</h2>
-        <div class="subtitle mono" style="font-size:12px;color:var(--ink-secondary);">${list.length} صنف معروض من إجمالي ${totalItemsCount}</div>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn btn-ghost btn-sm" id="btnManageWarehouses" style="border-color:var(--line-strong);">${getSvgIcon('store', 14)} إدارة المخازن (${whNames.length})</button>
-        <button class="btn btn-ghost btn-sm" id="btnTransferWarehouses" style="color:var(--primary);border-color:var(--primary);">${getSvgIcon('refresh', 14)} تحويل بين المخازن</button>
-        <button class="btn btn-ghost btn-sm" id="exportInvExcelBtn">${getSvgIcon('download', 14)} تصدير CSV (Excel)</button>
-        <button class="btn btn-ghost btn-sm" id="importInvExcelBtn">${getSvgIcon('upload', 14)} استيراد من Excel</button>
-        <button class="btn btn-primary btn-sm" id="addNewItemMasterBtn">${getSvgIcon('plus', 14)} إضافة صنف جديد</button>
-      </div>
-    </div>
+    ${typeof renderOdooListControlPanel === 'function' ? renderOdooListControlPanel(fcpConfig) : ''}
 
     <!-- Inventory KPIs -->
     <div class="stat-grid">
@@ -197,198 +501,73 @@ function renderInventory(main, categoryFilter, titleOverride){
       ` : ''}
     </div>
 
-    <!-- Filters & Quick Actions Bar -->
-    <div class="filters-bar" style="margin-bottom:14px;display:flex;gap:10px;flex-wrap:wrap;">
-      <input id="invSearchInput" placeholder="بحث بالاسم، الباركود، رقم الموديل SKU، المخزن، الرف..." value="${state.invSearchQ}" style="flex:1;min-width:220px;">
-      
-      <!-- Multi-Warehouse Selector -->
-      <select id="invWarehouseFilterSelect" style="min-width:160px;font-weight:700;">
-        <option value="all" ${state.selectedWarehouseFilter==='all'?'selected':''}>كل المخازن والفروع</option>
-        ${whNames.map(w=>`<option value="${w}" ${state.selectedWarehouseFilter===w?'selected':''}>${w}</option>`).join('')}
-      </select>
-
-      <select id="invStockFilterSelect" style="min-width:140px;">
-        <option value="all" ${state.invStockFilter==='all'?'selected':''}>كل مستويات المخزون</option>
-        <option value="available" ${state.invStockFilter==='available'?'selected':''}>متوفر بالمخزن</option>
-        <option value="low" ${state.invStockFilter==='low'?'selected':''}>قارب على النفاد (حد الأمان)</option>
-        <option value="out" ${state.invStockFilter==='out'?'selected':''}>رصيد صفري (منتهي)</option>
-        <option value="zero_cost" ${state.invStockFilter==='zero_cost'?'selected':''}>⚠️ تكلفة صفرية (${zeroCostCount})</option>
-      </select>
-      ${(state.invSearchQ || state.invStockFilter!=='all' || state.selectedWarehouseFilter!=='all') ? `<button class="btn btn-ghost btn-sm" id="clearInvFiltersBtn">مسح الفلاتر</button>` : ''}
-    </div>
-
     <div id="unifiedSelectionTopSlot"></div>
 
     <div class="card">
-      ${list.length===0 ? '<div class="empty">لا توجد أصناف مطابقة للبحث أو الفلتر المختار.</div>' : `
+      ${pageSlice.length===0 ? '<div class="empty">لا توجد أصناف مطابقة للبحث أو الفلتر المختار.</div>' : `
       <div class="table-wrap">
         <table>
           <thead>
             <tr>
-              <th style="min-width:200px;">الصنف والموديل</th>
-              <th style="width:130px;">المخزن / الفرع</th>
-              ${categoryFilter==='all'?'<th style="width:90px;text-align:center;">القسم</th>':''}
-              <th style="width:100px;">مكان الرف</th>
-              <th style="width:125px;">الباركود</th>
-              <th style="width:95px;text-align:center;">الكمية المتاحة</th>
-              <th style="width:105px;text-align:center;">سعر الشراء</th>
-              <th style="width:110px;text-align:center;">سعر البيع (قطاعي)</th>
-              <th style="width:105px;text-align:center;">سعر الجملة</th>
-              <th style="width:115px;text-align:center;">هامش الربح</th>
+              <th data-col-key="name" style="min-width:200px;${colStyle('name')}">الصنف والموديل</th>
+              <th data-col-key="warehouse" style="width:130px;${colStyle('warehouse')}">المخزن / الفرع</th>
+              ${categoryFilter==='all'?`<th data-col-key="category" style="width:90px;text-align:center;${colStyle('category')}">القسم</th>`:''}
+              <th data-col-key="shelf" style="width:100px;${colStyle('shelf')}">مكان الرف</th>
+              <th data-col-key="barcode" style="width:125px;${colStyle('barcode')}">الباركود</th>
+              <th data-col-key="qty" style="width:95px;text-align:center;${colStyle('qty')}">الكمية المتاحة</th>
+              <th data-col-key="buy" style="width:105px;text-align:center;${colStyle('buy')}">سعر الشراء</th>
+              <th data-col-key="sell" style="width:110px;text-align:center;${colStyle('sell')}">سعر البيع (قطاعي)</th>
+              <th data-col-key="wholesale" style="width:105px;text-align:center;${colStyle('wholesale')}">سعر الجملة</th>
+              <th data-col-key="margin" style="width:115px;text-align:center;${colStyle('margin')}">هامش الربح</th>
             </tr>
           </thead>
-          <tbody>
-            ${list.map(it=>{
-              const qty = Number(it.Quantity||0);
-              const minStock = Number(it.MinStock||2);
-              const buy = Number(it.PurchasePrice||0);
-              const sell = Number(it.SellPrice||0);
-              const wholesale = Number(it.WholesalePrice||0);
-              const profitAmt = sell - buy;
-              const profitMarginPct = sell > 0 ? Math.round((profitAmt / sell) * 100) : 0;
-              const isLowStock = qty <= minStock;
-              const whName = it.Warehouse || 'المخزن الرئيسي';
-              const isSelected = String(it.ID) === String(state.selectedInventoryItemId);
-
-              return `
-                <tr class="selectable-row ${isSelected ? 'selected-row' : ''}" data-inv-id="${it.ID}" onclick="handleInventoryRowClick('${it.ID}', event)" ondblclick="openInventoryItemModalDirect('${it.ID}', false)" style="cursor:pointer;${isLowStock ? 'background:rgba(239,68,68,0.05);' : ''}" title="انقر لتحديد الصنف واستخدام الشريط العلوي، أو نقر مزدوج للتعديل">
-                  <td>
-                    <div style="display:flex;align-items:center;gap:6px;">
-                      <div style="font-weight:800;font-size:13px;color:var(--ink);">${escapeHtml(it.Name)}</div>
-                      ${isSelected ? '<span class="badge badge-primary selected-badge-indicator" style="font-size:9.5px;padding:1px 5px;">محدد</span>' : ''}
-                    </div>
-                    <div style="display:flex;gap:6px;align-items:center;font-size:11px;color:var(--ink-secondary);margin-top:2px;">
-                      ${it.SKU ? `<span class="mono" style="color:var(--primary);font-weight:700;">#${escapeHtml(it.SKU)}</span>` : ''}
-                      ${it.SubCategory ? `<span>• ${escapeHtml(it.SubCategory)}</span>` : ''}
-                      ${it.WarrantyMonths ? `<span>• ضمان ${it.WarrantyMonths} شهر</span>` : ''}
-                    </div>
-                    ${it.CompatibleModels ? `<div style="font-size:10.5px;color:var(--slate-500);margin-top:1px;">متوافق: ${escapeHtml(it.CompatibleModels)}</div>` : ''}
-                  </td>
-                  <td>
-                    <span style="background:rgba(0,122,255,0.08);color:var(--primary);padding:3px 8px;border-radius:6px;font-size:11px;font-weight:800;white-space:nowrap;">
-                      ${escapeHtml(whName)}
-                    </span>
-                  </td>
-                  ${categoryFilter==='all'?`<td style="text-align:center;"><span class="status-badge st-check" style="font-size:10px;">${escapeHtml(it.Category||'صيانة')}</span></td>`:''}
-                  <td>
-                    ${it.ShelfLocation ? `<span style="background:var(--paper3);border:1px solid var(--line-strong);padding:2px 7px;border-radius:4px;font-size:11px;font-weight:700;color:var(--ink);">${escapeHtml(it.ShelfLocation)}</span>` : '<span style="color:var(--slate-400);font-size:11px;">-</span>'}
-                  </td>
-                  <td>
-                    ${it.Barcode ? `
-                      <div style="display:flex;align-items:center;gap:4px;">
-                        <span class="mono" style="font-size:11px;font-weight:700;color:var(--ink-secondary);">${escapeHtml(it.Barcode)}</span>
-                        <button class="btn btn-xs btn-amber" onclick="printInventoryStickerDirect('${it.ID}'); event.stopPropagation();" title="طباعة ملصق الباركود الحراري" style="padding:2px 5px;line-height:1;">${getSvgIcon('tag', 12)}</button>
-                      </div>
-                    ` : '<span style="color:var(--slate-400);font-size:11px;">بدون</span>'}
-                  </td>
-                  <td style="text-align:center;">
-                    <div style="display:flex;align-items:center;justify-content:center;gap:4px;">
-                      <span class="mono" style="font-weight:900;font-size:13.5px;color:${isLowStock?'var(--red)':'var(--ink)'};">${qty}</span>
-                      <span style="font-size:11px;color:var(--ink-secondary);">${escapeHtml(it.Unit||'قطعة')}</span>
-                      ${isLowStock ? `<span title="الكمية وصلت لحد الأمان أو نفدت" style="color:var(--amber);display:inline-flex;">${getSvgIcon('alert', 12)}</span>` : ''}
-                    </div>
-                  </td>
-                  <td class="mono font-bold" style="text-align:center;">
-                    ${buy > 0 ? `${buy.toLocaleString()} ج.م` : `<span class="badge" style="background:rgba(239,68,68,0.12);color:var(--red);font-size:10px;font-weight:800;padding:2px 6px;">بدون تكلفة (0)</span>`}
-                  </td>
-                  <td class="mono font-bold" style="color:var(--green);text-align:center;">${sell.toLocaleString()} ج.م</td>
-                  <td class="mono" style="text-align:center;">${wholesale ? wholesale.toLocaleString() + ' ج.م' : '<span style="color:var(--slate-400);">-</span>'}</td>
-                  <td style="text-align:center;">
-                    <span class="mono font-bold" style="color:${profitAmt>=0?'var(--green-text)':'var(--red)'};font-size:11.5px;">
-                      ${profitAmt >= 0 ? '+' : ''}${profitAmt.toLocaleString()} ج.م (${profitMarginPct}%)
-                    </span>
-                  </td>
-                </tr>
-              `;
-            }).join('')}
-          </tbody>
+          <tbody>${tbodyHtml}</tbody>
         </table>
       </div>`}
     </div>
   `;
 
+  if(typeof bindOdooListControlPanel === 'function') bindOdooListControlPanel(main, fcpConfig);
   if(typeof window.renderUnifiedSelectionBar === 'function'){
     window.renderUnifiedSelectionBar();
   }
 
-  // Attach search & filter handlers
   const searchInput = document.getElementById('invSearchInput');
-  if(searchInput) searchInput.oninput = (e)=>{ state.invSearchQ = e.target.value; renderInventory(main, categoryFilter, titleOverride); };
-  
-  const whFilterSelect = document.getElementById('invWarehouseFilterSelect');
-  if(whFilterSelect) whFilterSelect.onchange = (e)=>{ state.selectedWarehouseFilter = e.target.value; renderInventory(main, categoryFilter, titleOverride); };
+  if(wasInvSearchActive && searchInput){
+    searchInput.focus();
+    try { searchInput.setSelectionRange(selStart, selEnd); } catch(err){ console.warn('[inventory] cursor restore:', err); }
+  }
+  if(searchInput) searchInput.oninput = (e)=>{ state.invSearchQ = e.target.value; pager.page = 1; renderInventory(main, categoryFilter, titleOverride); };
 
-  const filterSelect = document.getElementById('invStockFilterSelect');
-  if(filterSelect) filterSelect.onchange = (e)=>{ state.invStockFilter = e.target.value; renderInventory(main, categoryFilter, titleOverride); };
+  const whFilterSelect = document.getElementById('invWarehouseFilterSelect');
+  if(whFilterSelect) whFilterSelect.onchange = (e)=>{ state.selectedWarehouseFilter = e.target.value; pager.page = 1; renderInventory(main, categoryFilter, titleOverride); };
 
   const kpiZeroBtn = document.getElementById('kpiZeroCostBtn');
   if(kpiZeroBtn){
     kpiZeroBtn.onclick = () => {
       state.invStockFilter = 'zero_cost';
+      pager.page = 1;
       renderInventory(main, categoryFilter, titleOverride);
     };
   }
 
   const clearBtn = document.getElementById('clearInvFiltersBtn');
-  if(clearBtn) clearBtn.onclick = ()=>{ 
-    state.invSearchQ = ''; 
-    state.invStockFilter = 'all'; 
-    state.selectedWarehouseFilter = 'all'; 
-    renderInventory(main, categoryFilter, titleOverride); 
+  if(clearBtn) clearBtn.onclick = ()=>{
+    state.invSearchQ = '';
+    state.invStockFilter = 'all';
+    state.selectedWarehouseFilter = 'all';
+    state.invGroupBy = '';
+    pager.page = 1;
+    renderInventory(main, categoryFilter, titleOverride);
   };
 
-  const btnWh = document.getElementById('btnManageWarehouses');
-  if(btnWh) btnWh.onclick = ()=>openWarehouseManagerModal();
+  const addMasterBtn = document.getElementById('addNewItemMasterBtn');
+  if(addMasterBtn) addMasterBtn.onclick = ()=>openInventoryItemModal(null, false, categoryFilter);
 
-  const btnTrans = document.getElementById('btnTransferWarehouses');
-  if(btnTrans) btnTrans.onclick = ()=>openWarehouseTransferModal();
-
-  document.getElementById('addNewItemMasterBtn').onclick = ()=>openInventoryItemModal(null, false, categoryFilter);
-  document.getElementById('exportInvExcelBtn').onclick = ()=>exportInventoryToExcel(list);
-  document.getElementById('importInvExcelBtn').onclick = ()=>openInventoryImportModal();
-
-  // Attach row actions
-  main.querySelectorAll('[data-edititem]').forEach(btn=>{
-    btn.onclick = ()=>{
-      const item = state.inventory.find(x=>x.ID===btn.dataset.edititem);
-      if(item) openInventoryItemModal(item, false, categoryFilter);
-    };
-  });
-  main.querySelectorAll('[data-transferitem]').forEach(btn=>{
-    btn.onclick = ()=>{
-      const item = state.inventory.find(x=>x.ID===btn.dataset.transferitem);
-      if(item) openWarehouseTransferModal(item);
-    };
-  });
-  main.querySelectorAll('[data-cloneitem]').forEach(btn=>{
-    btn.onclick = ()=>{
-      const item = state.inventory.find(x=>x.ID===btn.dataset.cloneitem);
-      if(item) openInventoryItemModal(item, true, categoryFilter);
-    };
-  });
-  main.querySelectorAll('[data-printsticker]').forEach(btn=>{
-    btn.onclick = ()=>{
-      const item = state.inventory.find(x=>x.ID===btn.dataset.printsticker);
-      if(item) openProductBarcodeSticker(item);
-    };
-  });
-  main.querySelectorAll('[data-delitem]').forEach(btn=>{
-    btn.onclick = async ()=>{
-      const item = state.inventory.find(x=>x.ID===btn.dataset.delitem);
-      if(!item) return;
-      requestAdminAuthorization({
-        action: 'حذف صنف مخزن',
-        entityType: 'صنف من المخزن',
-        entityId: item.ID,
-        entityTitle: `${item.Name} (${item.Category||'صيانة'})`,
-        onApproved: async ()=>{
-          try{
-            await deleteInventoryItemRemote(item.ID);
-            showToast('تم حذف الصنف بنجاح', 'success');
-            renderInventory(main, categoryFilter, titleOverride);
-          }catch(e){ showToast('تعذر الحذف: '+e.message, 'error'); }
-        }
-      });
+  main.querySelectorAll('.inv-split-btn').forEach(btn => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      if(typeof openInventorySplitPreview === 'function') openInventorySplitPreview(btn.dataset.invSplit, list);
     };
   });
 }
@@ -439,7 +618,7 @@ function openInventoryItemModal(editItem, cloneMode=false, defaultCategory='صي
   };
 
   const UNITS = ['قطعة', 'طقم / Set', 'متر', 'رول', 'كرتونة', 'علبة', 'حبة'];
-  const whNames = (state.warehouses || ['المخزن الرئيسي', 'مخزن المعرض / المحل', 'مخزن قطع الغيار']).map(w => typeof w === 'string' ? w : w.name);
+  const whNames = (state.warehouses || ['المخزن الرئيسي', 'المعرض', 'ورشة الصيانة', 'عهدة الفني الميداني']).map(w => typeof w === 'string' ? w : w.name);
   const COMMON_SUBCATS = {
     'صيانة': ['شاشات لابتوب', 'بطاريات لابتوب', 'شواحن وكابلات', 'كيبورد ومفصلات', 'سوكت شحن وباور', 'هاردات SSD/HDD', 'رامات RAM', 'أدوات وصيانة', 'أخرى'],
     'كاميرات': ['كاميرات مراقبة خارجية', 'كاميرات داخلية', 'أجهزة تسجيل DVR/NVR', 'هارد ديسك مراقبة', 'باور سبلاي وسويتشات', 'كابلات وإكسسوار', 'أخرى'],
@@ -448,19 +627,49 @@ function openInventoryItemModal(editItem, cloneMode=false, defaultCategory='صي
   };
 
   function renderModalHTML(){
+    const onHandQty = Number(item.Quantity || 0);
+    const reservedQty = isEdit ? _invGetReservedQtyForItem(item.ID) : 0;
+    const availQty = Math.max(0, _invRound2(onHandQty - reservedQty));
+    const serialsCount = isEdit ? (state.serials || []).filter(s => String(s.ItemID) === String(item.ID)).length : 0;
+    const movesCount = isEdit ? (
+      (state.warehouseTransfers || []).filter(t => String(t.itemId) === String(item.ID)).length +
+      (state.stocktakeLines || []).filter(l => String(l.ItemID || l.itemId) === String(item.ID)).length
+    ) : 0;
+    const smartButtonsConfig = isEdit ? [
+      { id: 'sbOnHand', icon: 'package', label: 'في اليد', value: String(onHandQty), tone: 'blue' },
+      { id: 'sbReserved', icon: 'clock', label: 'محجوز', value: String(reservedQty), tone: reservedQty > 0 ? 'amber' : 'slate' },
+      { id: 'sbAvailable', icon: 'check', label: 'المتاح', value: String(availQty), tone: availQty > 0 ? 'green' : 'red' },
+      { id: 'sbSerials', icon: 'barcode', label: 'السيريالات', value: String(serialsCount), tone: 'purple' },
+      { id: 'sbMoves', icon: 'refresh', label: 'حركات الصنف', value: String(movesCount), tone: 'slate' }
+    ] : [];
+    const smartButtonsHtml = isEdit ? (
+      typeof renderOdooSmartButtons === 'function'
+        ? renderOdooSmartButtons(smartButtonsConfig)
+        : `<div class="odoo-smart-buttons" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px;margin-bottom:14px;">
+            ${smartButtonsConfig.map(sb => `
+              <button type="button" class="btn btn-ghost btn-sm" id="${sb.id}" style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--paper2);gap:6px;">
+                <span style="display:flex;align-items:center;gap:5px;font-size:11px;color:var(--ink-secondary);">${typeof getSvgIcon==='function'?getSvgIcon(sb.icon,13):''}${sb.label}</span>
+                <b class="mono" style="font-size:13px;color:var(--ink);">${sb.value}</b>
+              </button>
+            `).join('')}
+          </div>`
+    ) : '';
+
     overlay.innerHTML = `
       <div class="modal-content" style="max-width:760px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:16px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:12px;">
           <div>
             <h3 style="margin:0;font-size:17px;font-weight:900;">
               ${isEdit ? 'تعديل بيانات الصنف' : (isClone ? 'استنساخ صنف جديد' : 'إضافة صنف جديد للمخزن')}
             </h3>
             <div style="font-size:12px;color:var(--ink-secondary);margin-top:2px;">
-              ${isEdit ? `كود الصنف: <span class="mono font-bold" style="color:var(--primary);">${item.ID}</span>` : 'أدخل المواصفات والأسعار وموقع الرف وحد الأمان'}
+              ${isEdit ? `كود الصنف: <span class="mono font-bold" style="color:var(--primary);">${escapeHtml(item.ID)}</span>` : 'أدخل المواصفات والأسعار وموقع الرف وحد الأمان'}
             </div>
           </div>
-          <button class="btn btn-ghost btn-xs" id="closeItemModal">&times; إغلاق</button>
+          <button class="btn btn-ghost btn-xs" id="closeItemModal" aria-label="إغلاق">&times; إغلاق</button>
         </div>
+
+        ${smartButtonsHtml}
 
         <!-- Section 1: Basic Product Identity -->
         <div class="card" style="padding:14px 16px;background:var(--paper3);border-color:var(--line-strong);margin-bottom:14px;">
@@ -570,7 +779,7 @@ function openInventoryItemModal(editItem, cloneMode=false, defaultCategory='صي
           <div class="grid4">
             <div class="field">
               <label>الكمية الحالية *</label>
-              <input id="mItemQty" type="number" value="${item.Quantity||0}" min="0">
+              <input id="mItemQty" type="number" step="any" value="${item.Quantity||0}" min="0">
             </div>
             <div class="field">
               <label>حد الأمان (تنبيه النواقص)</label>
@@ -616,6 +825,25 @@ function openInventoryItemModal(editItem, cloneMode=false, defaultCategory='صي
     overlay.querySelector('#closeItemModal').onclick = ()=>overlay.remove();
     overlay.querySelector('#cancelItemModalBtn').onclick = ()=>overlay.remove();
 
+    const sbSerialsBtn = overlay.querySelector('#sbSerials');
+    if(sbSerialsBtn){
+      sbSerialsBtn.onclick = () => {
+        overlay.remove();
+        state.invHubTab = 'serials';
+        state.serialsSearchQ = item.Name;
+        refreshInventorySectionOrTab();
+      };
+    }
+    const sbMovesBtn = overlay.querySelector('#sbMoves');
+    if(sbMovesBtn){
+      sbMovesBtn.onclick = () => {
+        const transfers = (state.warehouseTransfers || []).filter(t => String(t.itemId) === String(item.ID));
+        const stLines = (state.stocktakeLines || []).filter(l => String(l.ItemID || l.itemId) === String(item.ID));
+        const totalM = transfers.length + stLines.length;
+        showToast(totalM > 0 ? `سجل الحركات: ${transfers.length} تحويل مخزني، ${stLines.length} تسوية جرد` : 'لا توجد حركات تحويل أو جرد مسجلة لهذا الصنف بعد', 'info');
+      };
+    }
+
     const serBtn = overlay.querySelector('#modalOpenItemSerialsBtn');
     if(serBtn){
       serBtn.onclick = () => {
@@ -637,14 +865,14 @@ function openInventoryItemModal(editItem, cloneMode=false, defaultCategory='صي
     overlay.querySelector('#mItemCategory').onchange = (e)=>{
       const cat = e.target.value;
       const dl = overlay.querySelector('#subCatList');
-      dl.innerHTML = (COMMON_SUBCATS[cat]||[]).map(sc=>`<option value="${sc}">`).join('');
+      dl.innerHTML = (COMMON_SUBCATS[cat]||[]).map(sc=>`<option value="${escapeHtml(sc)}">`).join('');
     };
 
-    // Random barcode generator (EAN13 format prefix 20)
+    // Random barcode generator (valid EAN-13 with check digit, prefix 20)
     overlay.querySelector('#genRandomBarcodeBtn').onclick = ()=>{
-      const rnd = '20' + String(Date.now()).slice(-8) + Math.floor(Math.random()*90+10);
+      const rnd = _invGenerateEan13();
       overlay.querySelector('#mItemBarcode').value = rnd;
-      showToast('تم توليد كود باركود فريد للصنف', 'info');
+      showToast('تم توليد كود باركود EAN-13 فريد للصنف', 'info');
     };
 
     // Live Profit & Margin Calculation
@@ -697,30 +925,64 @@ function openInventoryItemModal(editItem, cloneMode=false, defaultCategory='صي
     async function handleSave(keepOpen){
       collectFormData();
       if(!item.Name){ showToast('اسم الصنف مطلوب', 'error'); return; }
+      if(item.PurchasePrice < 0 || item.SellPrice < 0 || item.WholesalePrice < 0 || item.Quantity < 0){
+        showToast('لا يمكن إدخال قيم سالبة للأسعار أو الكمية', 'error');
+        return;
+      }
       
-      // Auto barcode if left empty
+      // Auto EAN-13 barcode if left empty
       if(!item.Barcode){
-        item.Barcode = '20' + String(Date.now()).slice(-8) + Math.floor(Math.random()*90+10);
+        item.Barcode = _invGenerateEan13();
+      }
+
+      // Barcode & SKU uniqueness check [Odoo 20]
+      const dup = _invCheckDuplicateBarcodeSku(item.Barcode, item.SKU, item.ID);
+      if(dup){
+        const label = dup.field === 'Barcode' ? 'الباركود' : 'كود SKU';
+        showToast(`تعذر الحفظ: ${label} مكرر ومرتبط بالفعل بالصنف "${dup.existing.Name}"`, 'error');
+        return;
+      }
+
+      // Soft zero-cost guard to protect COGS accuracy
+      if(Number(item.PurchasePrice || 0) <= 0 && Number(item.Quantity || 0) > 0){
+        const proceedZero = await openConfirmModal({
+          title: 'تنبيه: سعر التكلفة صفري (0)',
+          message: `الصنف "${escapeHtml(item.Name)}" به كمية (${item.Quantity}) ولكن سعر الشراء / التكلفة = <b>0 ج.م</b>.<br>سيؤدي ذلك لتسجيل تكلفة البضاعة المباعة (COGS) بصفر وتضخيم الربح الظاهري.<br><br>هل تريد الحفظ مؤقتاً بدون تكلفة؟`,
+          confirmText: 'حفظ بدون تكلفة',
+          cancelText: 'العودة لإدخال التكلفة',
+          confirmClass: 'btn-warning'
+        });
+        if(!proceedZero) return;
       }
 
       const saveBtn = overlay.querySelector('#saveItemMasterBtn');
-      saveBtn.disabled = true; saveBtn.textContent = 'جارٍ الحفظ...';
+      const saveNewBtn = overlay.querySelector('#saveAndNewItemBtn');
+      const prevBtnHtml = saveBtn ? saveBtn.innerHTML : '';
+      if(saveBtn){ saveBtn.disabled = true; saveBtn.textContent = 'جارٍ الحفظ...'; }
+      if(saveNewBtn) saveNewBtn.disabled = true;
 
       try{
-        await saveInventoryItemRemote(item);
-        showToast(`تم حفظ الصنف "${item.Name}" بنجاح`, 'success');
+        const res = await saveInventoryItemRemote(item);
+        if(res && res.ok === false && !_invIsQueued(res)){
+          throw new Error(res.error || 'رفض الخادم حفظ الصنف');
+        }
+        if(_invIsQueued(res)){
+          showToast(`حُفظ الصنف "${item.Name}" في طابور المزامنة (سيتم رفعه عند عودة الاتصال)`, 'warning');
+        } else {
+          showToast(`تم حفظ الصنف "${item.Name}" بنجاح`, 'success');
+        }
         refreshInventorySectionOrTab();
 
         if(keepOpen){
-          // Reset form for next item
           overlay.remove();
           openInventoryItemModal(null, false, item.Category);
         } else {
           overlay.remove();
         }
       }catch(e){
-        showToast('تم حفظ الصنف محلياً', 'info');
-        if(!keepOpen) overlay.remove();
+        showToast('تعذر حفظ الصنف: ' + (e && e.message ? e.message : e), 'error');
+        if(saveBtn){ saveBtn.disabled = false; saveBtn.innerHTML = prevBtnHtml; }
+        if(saveNewBtn) saveNewBtn.disabled = false;
       }
     }
 
@@ -797,13 +1059,16 @@ function openInventoryImportModal(){
     const reader = new FileReader();
     reader.onload = (evt)=>{
       const text = evt.target.result;
-      const rows = typeof parseCSV === 'function' ? parseCSV(text) : text.split(/\r?\n/).map(l=>l.split(','));
+      const rows = typeof parseCSV === 'function' ? parseCSV(text) : _invParseCsvRfc4180(text);
       if(rows.length <= 1){ showToast('الملف فارغ أو لا يحتوي على بيانات كافية', 'error'); return; }
 
       parsedItems = [];
       const existingBarcodes = new Set((state.inventory || []).map(x => String(x.Barcode || '').trim().toLowerCase()).filter(Boolean));
+      const existingSkus = new Set((state.inventory || []).map(x => String(x.SKU || '').trim().toLowerCase()).filter(Boolean));
       const batchBarcodes = new Set();
+      const batchSkus = new Set();
       let duplicateBarcodeCount = 0;
+      let duplicateSkuCount = 0;
 
       for(let i=1; i<rows.length; i++){
         const cols = (rows[i] || []).map(c => String(c || '').trim());
@@ -819,21 +1084,36 @@ function openInventoryImportModal(){
           }
           batchBarcodes.add(barcode.toLowerCase());
         } else {
-          barcode = '20' + String(Date.now()).slice(-8) + i;
+          barcode = _invGenerateEan13();
+          while(existingBarcodes.has(barcode.toLowerCase()) || batchBarcodes.has(barcode.toLowerCase())){
+            barcode = _invGenerateEan13();
+          }
           batchBarcodes.add(barcode.toLowerCase());
         }
 
+        let sku = cols[9] || '';
+        if(sku){
+          const skuLow = sku.toLowerCase();
+          if(existingSkus.has(skuLow) || batchSkus.has(skuLow)){
+            duplicateSkuCount++;
+            sku = sku + '-' + i;
+          }
+          batchSkus.add(sku.toLowerCase());
+        }
+
         parsedItems.push({
-          ID: 'inv_' + Date.now() + '_' + i,
+          ID: 'inv_' + Date.now() + '_' + i + '_' + Math.floor(Math.random()*100),
           Name: name,
           Category: cols[1] || 'صيانة',
           Barcode: barcode,
+          SKU: sku,
           Quantity: Math.max(0, Number(cols[3]) || 0),
           PurchasePrice: Math.max(0, Number(cols[4]) || 0),
           SellPrice: Math.max(0, Number(cols[5]) || 0),
           WholesalePrice: Math.max(0, Number(cols[6]) || 0),
           ShelfLocation: cols[7] || '',
           CompatibleModels: cols[8] || '',
+          Warehouse: (state.selectedWarehouseFilter && state.selectedWarehouseFilter !== 'all') ? state.selectedWarehouseFilter : 'المخزن الرئيسي',
           MinStock: 2,
           Unit: 'قطعة'
         });
@@ -845,10 +1125,10 @@ function openInventoryImportModal(){
           <span style="display:inline-flex;align-items:center;gap:4px;color:var(--green);">${getSvgIcon('check', 14)} تم قراءة <b>${parsedItems.length}</b> صنف بنجاح وجاهز للاستيراد.</span>
         </div>
       `;
-      if(duplicateBarcodeCount > 0){
+      if(duplicateBarcodeCount > 0 || duplicateSkuCount > 0){
         previewHtml += `
           <div style="background:rgba(245,158,11,0.12);color:#b45309;padding:8px 12px;border-radius:var(--radius-sm);font-size:12px;font-weight:700;margin-bottom:8px;">
-            <span style="display:inline-flex;align-items:center;gap:4px;">${getSvgIcon('alert', 14)} تنبيه: تم رصد <b>${duplicateBarcodeCount}</b> باركود مكرر مسجل مسبقاً أو متكرر بالملف وتمت معالجتها تلقائياً لتفادي التعارض.</span>
+            <span style="display:inline-flex;align-items:center;gap:4px;">${getSvgIcon('alert', 14)} تنبيه: تم رصد <b>${duplicateBarcodeCount}</b> باركود مكرر و<b>${duplicateSkuCount}</b> كود SKU مكرر وتم تعديلها لتفادي التعارض.</span>
           </div>
         `;
       }
@@ -860,13 +1140,48 @@ function openInventoryImportModal(){
 
   overlay.querySelector('#processImportBtn').onclick = async ()=>{
     const btn = overlay.querySelector('#processImportBtn');
+    const cancelBtn = overlay.querySelector('#cancelImportBtn');
     btn.disabled = true; btn.textContent = 'جارٍ الاستيراد...';
+    if(cancelBtn) cancelBtn.disabled = true;
+
+    let succeeded = 0;
+    let queued = 0;
+    const failed = [];
+
     for(const it of parsedItems){
-      try{ await saveInventoryItemRemote(it); }catch(e){}
+      try{
+        const res = await saveInventoryItemRemote(it);
+        if(res && res.ok === false && !_invIsQueued(res)){
+          failed.push(`${it.Name}: ${res.error || 'خطأ غير معروف'}`);
+        } else if(_invIsQueued(res)){
+          queued++;
+        } else {
+          succeeded++;
+        }
+      }catch(e){
+        failed.push(`${it.Name}: ${(e && e.message) || e}`);
+      }
     }
-    showToast(`تم استيراد ${parsedItems.length} صنف بنجاح إلى المخزن`, 'success');
-    overlay.remove();
+
     refreshInventorySectionOrTab();
+    if(failed.length > 0){
+      showToast(`اكتمل الاستيراد جزئياً — نجح: ${succeeded} | بالانتظار: ${queued} | فشل: ${failed.length}`, 'error', 6000);
+      const previewMount = overlay.querySelector('#importPreviewMount');
+      if(previewMount){
+        previewMount.innerHTML += `<div style="background:#fee2e2;color:#991b1b;padding:8px 12px;border-radius:var(--radius-sm);font-size:11.5px;margin-top:6px;max-height:110px;overflow-y:auto;"><b>الأصناف الفاشلة (${failed.length}):</b><br>${failed.slice(0,15).map(x=>escapeHtml(x)).join('<br>')}</div>`;
+      }
+      btn.disabled = false;
+      btn.textContent = 'إعادة المحاولة';
+      if(cancelBtn) cancelBtn.disabled = false;
+      return;
+    }
+
+    if(queued > 0){
+      showToast(`تم حفظ ${succeeded} صنف ووضع ${queued} صنف في طابور المزامنة`, 'warning');
+    } else {
+      showToast(`تم استيراد ${succeeded} صنف بنجاح إلى المخزن`, 'success');
+    }
+    overlay.remove();
   };
 }
 
@@ -924,7 +1239,7 @@ function openWarehouseManagerModal(){
                   </div>
                   <div>
                     <div style="font-weight:800;font-size:13.5px;color:var(--ink);display:flex;align-items:center;gap:6px;">
-                      ${wName}
+                      ${escapeHtml(wName)}
                       ${isMain ? `<span class="status-badge st-check" style="font-size:10px;">الأساسي</span>` : ''}
                     </div>
                     <div style="font-size:11.5px;color:var(--ink-secondary);margin-top:2px;">
@@ -934,9 +1249,9 @@ function openWarehouseManagerModal(){
                   </div>
                 </div>
                 <div style="display:flex;align-items:center;gap:8px;">
-                  <button class="btn btn-xs btn-ghost" data-filterwh="${wName}" title="عرض أصناف هذا المخزن">${getSvgIcon('eye', 12)} استعراض</button>
+                  <button class="btn btn-xs btn-ghost" data-filterwh="${escapeHtml(wName)}" title="عرض أصناف هذا المخزن">${getSvgIcon('eye', 12)} استعراض</button>
                   ${!isMain ? `
-                    <button class="btn btn-xs btn-red" data-delwh="${wName}" title="حذف المخزن">${getSvgIcon('trash', 12)} حذف</button>
+                    <button class="btn btn-xs btn-red" data-delwh="${escapeHtml(wName)}" title="حذف المخزن">${getSvgIcon('trash', 12)} حذف</button>
                   ` : ''}
                 </div>
               </div>
@@ -954,16 +1269,30 @@ function openWarehouseManagerModal(){
     overlay.querySelector('#closeWhModal').onclick = ()=>overlay.remove();
     overlay.querySelector('#closeWhModal2').onclick = ()=>overlay.remove();
 
-    overlay.querySelector('#addNewWhBtn').onclick = ()=>{
+    overlay.querySelector('#addNewWhBtn').onclick = async ()=>{
       const val = (overlay.querySelector('#newWhNameInput').value || '').trim();
       if(!val){ showToast('يرجى إدخال اسم المخزن أولاً', 'error'); return; }
       const current = (state.warehouses || ['المخزن الرئيسي']).map(w => typeof w === 'string' ? w : w.name);
       if(current.includes(val)){ showToast('اسم المخزن موجود بالفعل', 'error'); return; }
+      const prevWhs = current.slice();
       current.push(val);
       state.warehouses = current;
       setCache('warehouses', state.warehouses);
+      let queued = false;
+      try {
+        if(typeof saveSettingRemote === 'function'){
+          const res = await saveSettingRemote('warehouses', JSON.stringify(state.warehouses));
+          if(_invIsQueued(res)) queued = true;
+          else if(res && res.ok === false) throw new Error(res.error || 'تعذر مزامنة المخازن');
+        }
+      } catch(e){
+        state.warehouses = prevWhs;
+        setCache('warehouses', state.warehouses);
+        showToast('تعذر حفظ المخزن: ' + ((e && e.message) || e), 'error');
+        return;
+      }
       recordAuditLog('إنشاء مخزن جديد', 'المخزن', `تم إنشاء مخزن جديد باسم: (${val})`, val);
-      showToast(`تم إضافة المخزن "${val}" بنجاح`, 'success');
+      showToast(queued ? `حُفظ المخزن "${val}" في طابور المزامنة` : `تم إضافة المخزن "${val}" بنجاح`, queued ? 'warning' : 'success');
       renderModal();
       refreshInventorySectionOrTab();
     };
@@ -991,12 +1320,28 @@ function openWarehouseManagerModal(){
             confirmClass: 'btn-danger'
           });
           if(!ok) return;
+          const movedItems = [];
           (state.inventory || []).forEach(it => {
             if((it.Warehouse || 'المخزن الرئيسي') === targetWh){
               it.Warehouse = 'المخزن الرئيسي';
+              movedItems.push(it);
             }
           });
           setCache('inventory', state.inventory);
+          let moveFailed = 0;
+          let moveQueued = 0;
+          for(const mv of movedItems){
+            try {
+              const r = await saveInventoryItemRemote(mv);
+              if(r && r.ok === false && !_invIsQueued(r)) moveFailed++;
+              else if(_invIsQueued(r)) moveQueued++;
+            } catch(e){ moveFailed++; }
+          }
+          if(moveFailed > 0){
+            showToast(`تم نقل الأصناف محلياً ولكن تعذر مزامنة ${moveFailed} صنف مع الخادم`, 'error');
+          } else if(moveQueued > 0){
+            showToast(`تم وضع تحديث ${moveQueued} صنف في طابور المزامنة`, 'warning');
+          }
         } else {
           const ok = await openConfirmModal({
             title: 'حذف مخزن',
@@ -1009,8 +1354,17 @@ function openWarehouseManagerModal(){
         }
         state.warehouses = current.filter(w => w !== targetWh);
         setCache('warehouses', state.warehouses);
+        let whQueued = false;
+        try {
+          if(typeof saveSettingRemote === 'function'){
+            const wr = await saveSettingRemote('warehouses', JSON.stringify(state.warehouses));
+            if(_invIsQueued(wr)) whQueued = true;
+          }
+        } catch(e){
+          showToast('تم حذف المخزن محلياً ولكن تعذر مزامنة قائمة المخازن: ' + ((e && e.message) || e), 'warning');
+        }
         recordAuditLog('حذف مخزن', 'المخزن', `تم حذف المخزن (${targetWh})`, targetWh);
-        showToast(`تم حذف المخزن "${targetWh}" بنجاح`, 'info');
+        showToast(whQueued ? `حُذف المخزن "${targetWh}" (قائمة المخازن بطابور المزامنة)` : `تم حذف المخزن "${targetWh}" بنجاح`, whQueued ? 'warning' : 'info');
         renderModal();
         refreshInventorySectionOrTab();
       };
@@ -1064,8 +1418,8 @@ function openWarehouseTransferModal(preselectedItem=null){
           <label>الصنف المراد تحويله *</label>
           <select id="transItemSelect" style="font-weight:700;font-size:13.5px;">
             ${(state.inventory || []).map(it => `
-              <option value="${it.ID}" ${selItem && selItem.ID===it.ID ? 'selected' : ''}>
-                ${it.Name} (${it.Warehouse || 'المخزن الرئيسي'}) - الرصيد: ${it.Quantity} ${it.Unit||'قطعة'}
+              <option value="${escapeHtml(it.ID)}" ${selItem && selItem.ID===it.ID ? 'selected' : ''}>
+                ${escapeHtml(it.Name)} (${escapeHtml(it.Warehouse || 'المخزن الرئيسي')}) - الرصيد: ${it.Quantity} ${escapeHtml(it.Unit||'قطعة')}
               </option>
             `).join('')}
           </select>
@@ -1074,15 +1428,15 @@ function openWarehouseTransferModal(preselectedItem=null){
         ${selItem ? `
           <div style="background:var(--paper3);border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;">
             <div>
-              <div style="font-weight:800;font-size:13px;color:var(--ink);">${selItem.Name}</div>
+              <div style="font-weight:800;font-size:13px;color:var(--ink);">${escapeHtml(selItem.Name)}</div>
               <div style="font-size:11.5px;color:var(--ink-secondary);margin-top:2px;">
-                ${selItem.Barcode ? `باركود: <span class="mono">${selItem.Barcode}</span> • ` : ''}
-                القسم: ${selItem.Category||'صيانة'}
+                ${selItem.Barcode ? `باركود: <span class="mono">${escapeHtml(selItem.Barcode)}</span> • ` : ''}
+                القسم: ${escapeHtml(selItem.Category||'صيانة')}
               </div>
             </div>
             <div style="text-align:left;">
               <div style="font-size:11px;color:var(--ink-secondary);">الرصيد المتاح بالمخزن المصدر</div>
-              <div class="mono font-bold" style="font-size:16px;color:${availQty>0?'var(--green-text)':'var(--red)'};">${availQty} <span style="font-size:11px;">${selItem.Unit||'قطعة'}</span></div>
+              <div class="mono font-bold" style="font-size:16px;color:${availQty>0?'var(--green-text)':'var(--red)'};">${availQty} <span style="font-size:11px;">${escapeHtml(selItem.Unit||'قطعة')}</span></div>
             </div>
           </div>
         ` : ''}
@@ -1092,13 +1446,13 @@ function openWarehouseTransferModal(preselectedItem=null){
           <div class="field">
             <label>من المخزن (المصدر) *</label>
             <select id="transFromWh">
-              ${whs.map(w => `<option value="${w}" ${fromWh===w ? 'selected' : ''}>${w}</option>`).join('')}
+              ${whs.map(w => `<option value="${escapeHtml(w)}" ${fromWh===w ? 'selected' : ''}>${escapeHtml(w)}</option>`).join('')}
             </select>
           </div>
           <div class="field">
             <label>إلى المخزن (الوجهة) *</label>
             <select id="transToWh">
-              ${whs.map(w => `<option value="${w}" ${toWh===w ? 'selected' : ''} ${fromWh===w ? 'disabled' : ''}>${w}</option>`).join('')}
+              ${whs.map(w => `<option value="${escapeHtml(w)}" ${toWh===w ? 'selected' : ''} ${fromWh===w ? 'disabled' : ''}>${escapeHtml(w)}</option>`).join('')}
             </select>
           </div>
         </div>
@@ -1107,7 +1461,7 @@ function openWarehouseTransferModal(preselectedItem=null){
         <div class="grid2" style="margin-bottom:14px;">
           <div class="field">
             <label>الكمية المراد تحويلها *</label>
-            <input type="number" id="transQty" value="1" min="1" max="${availQty}" style="font-weight:900;font-size:15px;color:var(--primary);">
+            <input type="number" id="transQty" value="1" min="0.01" step="any" max="${availQty}" style="font-weight:900;font-size:15px;color:var(--primary);">
           </div>
           <div class="field">
             <label>السبب / بيان التحويل (اختياري)</label>
@@ -1163,40 +1517,69 @@ function openWarehouseTransferModal(preselectedItem=null){
         if(qty > availQty){ showToast(`الكمية المطلوبة (${qty}) تتجاوز الرصيد المتاح (${availQty})`, 'error'); return; }
 
         const notes = (overlay.querySelector('#transNotes').value || '').trim();
-
+        const prevBtnHtml = confirmBtn.innerHTML;
         confirmBtn.disabled = true; confirmBtn.textContent = 'جارٍ التنفيذ...';
 
-        // 1. Deduct from source item
-        selItem.Quantity = Math.max(0, Number(selItem.Quantity || 0) - qty);
-        selItem.Warehouse = fromWh; // ensure set
+        // Server-first atomic warehouse transfer with rollback on failure
+        const clientRef = 'wht_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+        let res = null;
+        try {
+          res = await apiPost('transferWarehouseStock', {
+            clientRef,
+            sourceId: selItem.ID,
+            fromWarehouse: fromWh,
+            toWarehouse: toWh,
+            qty: qty,
+            notes: notes,
+            user: state.user ? state.user.name : ''
+          });
+          if(res && res.ok === false && !_invIsQueued(res)){
+            throw new Error(res.error || 'فشل تنفيذ التحويل المخزني على الخادم');
+          }
+        } catch(e) {
+          showToast('تعذر تنفيذ التحويل المخزني: ' + ((e && e.message) || e), 'error');
+          confirmBtn.disabled = false;
+          confirmBtn.innerHTML = prevBtnHtml;
+          return;
+        }
 
-        // 2. Add to destination warehouse:
-        // Find if target warehouse already has an item with matching Barcode or Name
-        let destItem = (state.inventory || []).find(x => 
+        // Apply local state only after server accepted or queued cleanly
+        selItem.Quantity = Math.max(0, _invRound2(Number(selItem.Quantity || 0) - qty));
+        selItem.Warehouse = fromWh;
+
+        // Match destination warehouse item by Barcode, SKU, or Name
+        let destItem = (state.inventory || []).find(x =>
           (x.Warehouse || 'المخزن الرئيسي') === toWh &&
-          ((selItem.Barcode && x.Barcode === selItem.Barcode) || (x.Name === selItem.Name))
+          (
+            (selItem.Barcode && String(x.Barcode || '').trim() === String(selItem.Barcode).trim()) ||
+            (selItem.SKU && String(x.SKU || '').trim() === String(selItem.SKU).trim()) ||
+            (String(x.Name || '').trim() === String(selItem.Name || '').trim())
+          )
         );
 
         if(destItem){
-          destItem.Quantity = Number(destItem.Quantity || 0) + qty;
+          destItem.Quantity = _invRound2(Number(destItem.Quantity || 0) + qty);
         } else {
-          // Clone item into destination warehouse
           destItem = {
             ...selItem,
-            ID: 'inv_' + Date.now() + '_' + Math.floor(Math.random()*1000),
+            ID: (res && res.destId) ? res.destId : ('inv_' + Date.now() + '_' + Math.floor(Math.random()*1000)),
             Warehouse: toWh,
             Quantity: qty
           };
           state.inventory.push(destItem);
         }
+        if(res && res.destId && destItem.ID !== res.destId){
+          destItem.ID = res.destId;
+        }
 
-        // 3. Record transfer history
         const transferRecord = {
-          id: 'wht_' + Date.now(),
+          id: clientRef,
           date: new Date().toISOString(),
           itemId: selItem.ID,
+          destItemId: destItem.ID,
           itemName: selItem.Name,
           barcode: selItem.Barcode || '',
+          unitCost: Number(selItem.PurchasePrice || 0),
           fromWarehouse: fromWh,
           toWarehouse: toWh,
           qty: qty,
@@ -1209,30 +1592,13 @@ function openWarehouseTransferModal(preselectedItem=null){
         setCache('warehouse_transfers', state.warehouseTransfers);
         setCache('inventory', state.inventory);
 
-        recordAuditLog('تحويل مخزني', 'المخزن', `تم تحويل ${qty} قطعة من (${selItem.Name}) من [${fromWh}] إلى [${toWh}] - السبب: ${notes||'تحويل بضاعة'}`, transferRecord.id);
+        recordAuditLog('تحويل مخزني', 'المخزن', `تم تحويل ${qty} من (${selItem.Name}) من [${fromWh}] إلى [${toWh}] - السبب: ${notes||'تحويل بضاعة'}`, transferRecord.id);
 
-        try {
-          const res = await apiPost('transferWarehouseStock', {
-            sourceId: selItem.ID,
-            fromWarehouse: fromWh,
-            toWarehouse: toWh,
-            qty: qty,
-            notes: notes,
-            user: state.user ? state.user.name : ''
-          });
-          if(res && res.destId && destItem && destItem.ID !== res.destId && destItem.ID.startsWith('inv_')){
-            destItem.ID = res.destId;
-            setCache('inventory', state.inventory);
-          }
-        } catch(e) {
-          console.warn('[openWarehouseTransferModal] transferWarehouseStock error, falling back to per-item save:', e);
-          try {
-            await saveInventoryItemRemote(selItem);
-            await saveInventoryItemRemote(destItem);
-          } catch(err2){}
+        if(_invIsQueued(res)){
+          showToast(`تم وضع تحويل ${qty} من "${selItem.Name}" إلى ${toWh} في طابور المزامنة`, 'warning');
+        } else {
+          showToast(`تم تحويل ${qty} من "${selItem.Name}" إلى ${toWh} بنجاح`, 'success');
         }
-
-        showToast(`تم تحويل ${qty} قطعة من "${selItem.Name}" إلى ${toWh} بنجاح`, 'success');
         playNotificationChime();
         overlay.remove();
         refreshInventorySectionOrTab();
@@ -1253,16 +1619,21 @@ function renderSerialsView(main){
 
   const rawList = state.serials || [];
   const totalCount = rawList.length;
-  const inStockCount = rawList.filter(s => (s.Status || 'In Stock') === 'In Stock').length;
-  const soldCount = rawList.filter(s => s.Status === 'Sold').length;
-  const installedCount = rawList.filter(s => s.Status === 'Installed').length;
+  const inStockCount = rawList.filter(s => _invNormalizeSerialStatus(s.Status) === 'In Stock').length;
+  const soldCount = rawList.filter(s => _invNormalizeSerialStatus(s.Status) === 'Sold').length;
+  const installedCount = rawList.filter(s => _invNormalizeSerialStatus(s.Status) === 'Installed').length;
+  const returnedCount = rawList.filter(s => _invNormalizeSerialStatus(s.Status) === 'Returned').length;
+  const rmaCount = rawList.filter(s => _invNormalizeSerialStatus(s.Status) === 'RMA').length;
   const activeWarrantyCount = rawList.filter(s => typeof isSerialUnderWarranty === 'function' && isSerialUnderWarranty(s)).length;
 
   const q = (state.serialsSearchQ || '').trim().toLowerCase();
   let list = rawList.filter(s => {
-    if(state.serialsStatusFilter === 'In Stock') return (s.Status || 'In Stock') === 'In Stock';
-    if(state.serialsStatusFilter === 'Sold') return s.Status === 'Sold';
-    if(state.serialsStatusFilter === 'Installed') return s.Status === 'Installed';
+    const normSt = _invNormalizeSerialStatus(s.Status);
+    if(state.serialsStatusFilter === 'In Stock') return normSt === 'In Stock';
+    if(state.serialsStatusFilter === 'Sold') return normSt === 'Sold';
+    if(state.serialsStatusFilter === 'Installed') return normSt === 'Installed';
+    if(state.serialsStatusFilter === 'Returned') return normSt === 'Returned';
+    if(state.serialsStatusFilter === 'RMA') return normSt === 'RMA';
     if(state.serialsStatusFilter === 'active_warranty') return typeof isSerialUnderWarranty === 'function' && isSerialUnderWarranty(s);
     if(state.serialsStatusFilter === 'expired_warranty') return typeof isSerialUnderWarranty === 'function' && !isSerialUnderWarranty(s);
     return true;
@@ -1323,6 +1694,8 @@ function renderSerialsView(main){
             { id: 'In Stock', label: 'في المخزن' },
             { id: 'Sold', label: 'مباع' },
             { id: 'Installed', label: 'مركب بمشروع' },
+            { id: 'Returned', label: `مرتجع (${returnedCount})` },
+            { id: 'RMA', label: `ضمان/RMA (${rmaCount})` },
             { id: 'active_warranty', label: 'ضمان ساري 🛡️' },
             { id: 'expired_warranty', label: 'منتهي الضمان' }
           ].map(f => `
@@ -1357,11 +1730,16 @@ function renderSerialsView(main){
             <tbody>
               ${list.map(s => {
                 const isUnderWar = typeof isSerialUnderWarranty === 'function' ? isSerialUnderWarranty(s) : false;
-                const statusBadge = s.Status === 'Sold' 
+                const normSt = _invNormalizeSerialStatus(s.Status);
+                const statusBadge = normSt === 'Sold' 
                   ? '<span class="badge" style="background:#ecfdf5;color:#047857;font-weight:700;">مباع</span>'
-                  : (s.Status === 'Installed'
+                  : (normSt === 'Installed'
                     ? '<span class="badge" style="background:#f3e8ff;color:#7e22ce;font-weight:700;">مركب</span>'
-                    : '<span class="badge" style="background:#eff6ff;color:#1d4ed8;font-weight:700;">في المخزن</span>');
+                    : (normSt === 'Returned'
+                      ? '<span class="badge" style="background:#fef3c7;color:#92400e;font-weight:700;">مرتجع</span>'
+                      : (normSt === 'RMA'
+                        ? '<span class="badge" style="background:#fee2e2;color:#991b1b;font-weight:700;">تحت الضمان / RMA</span>'
+                        : '<span class="badge" style="background:#eff6ff;color:#1d4ed8;font-weight:700;">في المخزن</span>')));
                 
                 return `
                   <tr>
@@ -1482,9 +1860,16 @@ function openAddSerialModal(editSerial = null){
         <div class="field">
           <label>حالة السيريال</label>
           <select id="modalSerialStatus">
-            <option value="In Stock" ${!editSerial || editSerial.Status === 'In Stock' ? 'selected' : ''}>في المخزن (In Stock)</option>
-            <option value="Sold" ${editSerial && editSerial.Status === 'Sold' ? 'selected' : ''}>مباع (Sold)</option>
-            <option value="Installed" ${editSerial && editSerial.Status === 'Installed' ? 'selected' : ''}>مركب بمشروع (Installed)</option>
+            ${(function(){
+              const norm = editSerial ? _invNormalizeSerialStatus(editSerial.Status) : 'In Stock';
+              return `
+                <option value="In Stock" ${norm === 'In Stock' ? 'selected' : ''}>في المخزن (In Stock)</option>
+                <option value="Sold" ${norm === 'Sold' ? 'selected' : ''}>مباع (Sold)</option>
+                <option value="Installed" ${norm === 'Installed' ? 'selected' : ''}>مركب بمشروع (Installed)</option>
+                <option value="Returned" ${norm === 'Returned' ? 'selected' : ''}>مرتجع (Returned)</option>
+                <option value="RMA" ${norm === 'RMA' ? 'selected' : ''}>تحت الضمان / RMA للمورد (RMA)</option>
+              `;
+            })()}
           </select>
         </div>
         <div class="field">
@@ -1535,6 +1920,16 @@ function openAddSerialModal(editSerial = null){
     if(!itemId){ showToast('يرجى اختيار الصنف المرتبط', 'error'); return; }
     if(!serialVal){ showToast('يرجى إدخال الرقم التسلسلي', 'error'); return; }
 
+    // Enforce unique serial number across registry
+    const dupSerial = (state.serials || []).find(s =>
+      String(s.Serial || '').trim().toLowerCase() === serialVal.toLowerCase() &&
+      (!editSerial || String(s.ID) !== String(editSerial.ID))
+    );
+    if(dupSerial){
+      showToast(`الرقم التسلسلي (${serialVal}) مسجل بالفعل للصنف "${dupSerial.ItemName || dupSerial.ItemID}"`, 'error');
+      return;
+    }
+
     const it = (state.inventory || []).find(x => String(x.ID) === itemId);
     const itemName = it ? it.Name : '';
 
@@ -1548,14 +1943,21 @@ function openAddSerialModal(editSerial = null){
       Serial: serialVal,
       WarrantyMonths: Number(overlay.querySelector('#modalSerialWarrantyMonths').value || 0),
       WarrantyEnd: overlay.querySelector('#modalSerialWarrantyEnd').value || '',
-      Status: overlay.querySelector('#modalSerialStatus').value || 'In Stock',
+      Status: _invNormalizeSerialStatus(overlay.querySelector('#modalSerialStatus').value || 'In Stock'),
       SoldRef: overlay.querySelector('#modalSerialSoldRef').value.trim(),
       Notes: overlay.querySelector('#modalSerialNotes').value.trim()
     };
 
     try {
-      await saveSerialRemote(serialObj);
-      showToast(`تم حفظ السيريال (${serialVal}) بنجاح`, 'success');
+      const res = await saveSerialRemote(serialObj);
+      if(res && res.ok === false && !_invIsQueued(res)){
+        throw new Error(res.error || 'تعذر حفظ الرقم التسلسلي');
+      }
+      if(_invIsQueued(res)){
+        showToast(`حُفظ السيريال (${serialVal}) في طابور المزامنة`, 'warning');
+      } else {
+        showToast(`تم حفظ السيريال (${serialVal}) بنجاح`, 'success');
+      }
       overlay.remove();
       refreshInventorySectionOrTab();
     } catch(err){
@@ -1703,34 +2105,106 @@ function openStartStocktakeModal(){
     return;
   }
 
-  // Initialize counted quantities to current book expected quantities
-  const draftLines = inventoryItems.map(it => ({
-    itemId: it.ID,
-    itemName: it.Name,
-    barcode: it.Barcode || '',
-    category: it.Category || '',
-    expectedQty: Number(it.Quantity || 0),
-    countedQty: Number(it.Quantity || 0),
-    unitCost: Number(it.PurchasePrice || 0)
-  }));
+  const whNames = (state.warehouses || ['المخزن الرئيسي', 'المعرض', 'ورشة الصيانة', 'عهدة الفني الميداني']).map(w => typeof w === 'string' ? w : w.name);
+  let selectedWh = (state.selectedWarehouseFilter && state.selectedWarehouseFilter !== 'all') ? state.selectedWarehouseFilter : 'all';
 
-  function renderModal(){
+  // Build draftLines per warehouse filter
+  function buildLines(wh){
+    const src = wh === 'all' ? inventoryItems : inventoryItems.filter(it => (it.Warehouse || 'المخزن الرئيسي') === wh);
+    return src.map(it => ({
+      itemId: it.ID,
+      itemName: it.Name,
+      warehouse: it.Warehouse || 'المخزن الرئيسي',
+      barcode: it.Barcode || '',
+      category: it.Category || '',
+      expectedQty: Number(it.Quantity || 0),
+      countedQty: Number(it.Quantity || 0),
+      unitCost: Number(it.PurchasePrice || 0)
+    }));
+  }
+
+  let draftLines = buildLines(selectedWh);
+
+  function computeSummary(){
     let totalDeficit = 0;
     let totalSurplus = 0;
-    let itemsCount = draftLines.length;
     let discrepancyItemsCount = 0;
-
+    let zeroCostDiffCount = 0;
     draftLines.forEach(l => {
-      const diff = l.countedQty - l.expectedQty;
-      const diffCost = round2(diff * l.unitCost);
-      if(diffCost < 0) { totalDeficit += Math.abs(diffCost); discrepancyItemsCount++; }
-      else if(diffCost > 0) { totalSurplus += diffCost; discrepancyItemsCount++; }
+      const diff = _invRound2(l.countedQty - l.expectedQty);
+      const diffCost = _invRound2(diff * l.unitCost);
+      if(diff !== 0){
+        discrepancyItemsCount++;
+        if(l.unitCost <= 0) zeroCostDiffCount++;
+      }
+      if(diffCost < 0) totalDeficit += Math.abs(diffCost);
+      else if(diffCost > 0) totalSurplus += diffCost;
     });
+    return {
+      itemsCount: draftLines.length,
+      discrepancyItemsCount,
+      zeroCostDiffCount,
+      totalDeficit: _invRound2(totalDeficit),
+      totalSurplus: _invRound2(totalSurplus),
+      netImpact: _invRound2(totalSurplus - totalDeficit)
+    };
+  }
 
-    const netImpact = round2(totalSurplus - totalDeficit);
+  function updateSummaryAndRowDOM(idx){
+    const s = computeSummary();
+    const dCountEl = overlay.querySelector('#stkDiscCount');
+    const defEl = overlay.querySelector('#stkDeficitVal');
+    const surEl = overlay.querySelector('#stkSurplusVal');
+    const netEl = overlay.querySelector('#stkNetImpactBadge');
+    const zWarnEl = overlay.querySelector('#stkZeroCostWarn');
+    if(dCountEl){
+      dCountEl.textContent = `${s.discrepancyItemsCount} صنف`;
+      dCountEl.style.color = s.discrepancyItemsCount > 0 ? 'var(--amber)' : 'var(--green)';
+    }
+    if(defEl) defEl.textContent = `${s.totalDeficit.toLocaleString()} ج.م`;
+    if(surEl) surEl.textContent = `${s.totalSurplus.toLocaleString()} ج.م`;
+    if(netEl){
+      netEl.textContent = s.netImpact > 0 ? `+${s.netImpact.toLocaleString()} ج.م (فائض)` : (s.netImpact < 0 ? `${s.netImpact.toLocaleString()} ج.م (عجز)` : '0 ج.م');
+      netEl.style.background = s.netImpact < 0 ? '#fee2e2' : (s.netImpact > 0 ? '#ecfdf5' : '#f3f4f6');
+      netEl.style.color = s.netImpact < 0 ? '#991b1b' : (s.netImpact > 0 ? '#047857' : '#374151');
+    }
+    if(zWarnEl){
+      if(s.zeroCostDiffCount > 0){
+        zWarnEl.style.display = 'block';
+        zWarnEl.innerHTML = `⚠️ تنبيه: يوجد <b>${s.zeroCostDiffCount}</b> صنف بتكلفة صفرية (0 ج.م) به فرق كمية — لن يُرحّل له أثر مالي حتى تحديث سعر التكلفة!`;
+      } else {
+        zWarnEl.style.display = 'none';
+      }
+    }
+    if(idx != null && draftLines[idx]){
+      const l = draftLines[idx];
+      const diff = _invRound2(l.countedQty - l.expectedQty);
+      const diffCost = _invRound2(diff * l.unitCost);
+      const tr = overlay.querySelector(`tr[data-stk-row="${idx}"]`);
+      if(tr){
+        tr.style.background = diff !== 0 ? 'rgba(245,158,11,0.05)' : '';
+        const diffCell = tr.querySelector('.stk-diff-cell');
+        if(diffCell){
+          diffCell.innerHTML = diff === 0
+            ? '<span style="color:var(--ink-secondary);font-weight:bold;">0</span>'
+            : (diff < 0
+              ? `<span class="badge" style="background:#fee2e2;color:#991b1b;font-weight:800;">${diff} (عجز)</span>`
+              : `<span class="badge" style="background:#ecfdf5;color:#047857;font-weight:800;">+${diff} (زيادة)</span>`);
+        }
+        const costCell = tr.querySelector('.stk-cost-cell');
+        if(costCell){
+          costCell.textContent = diffCost !== 0 ? (diffCost > 0 ? `+${diffCost.toLocaleString()}` : diffCost.toLocaleString()) + ' ج.م' : '-';
+          costCell.style.color = diffCost < 0 ? 'var(--red)' : (diffCost > 0 ? 'var(--green)' : 'inherit');
+        }
+      }
+    }
+  }
+
+  function renderModal(){
+    const s = computeSummary();
 
     overlay.innerHTML = `
-      <div class="modal-content" style="max-width:920px;max-height:92vh;display:flex;flex-direction:column;">
+      <div class="modal-content" style="max-width:940px;max-height:92vh;display:flex;flex-direction:column;">
         <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:12px;">
           <div>
             <h3 style="margin:0;font-size:16px;font-weight:900;">
@@ -1740,17 +2214,24 @@ function openStartStocktakeModal(){
               أدخل الكميات الفعلية المحصورة لكل صنف. سيتم تعديل كميات المخزن فورياً وترحيل قيد تسوية العجز أو الزيادة آلياً.
             </div>
           </div>
-          <button class="btn btn-ghost btn-xs" id="closeStkModal">&times; إلغاء</button>
+          <button class="btn btn-ghost btn-xs" id="closeStkModal" aria-label="إغلاق">&times; إلغاء</button>
         </div>
 
-        <div class="grid3" style="gap:10px;margin-bottom:10px;">
+        <div style="display:grid;grid-template-columns:1.5fr 1fr 1fr 1.2fr;gap:10px;margin-bottom:10px;">
           <div class="field">
             <label>عنوان الجلسة *</label>
             <input type="text" id="stkSessionTitle" value="جرد مخزني دوري - ${new Date().toLocaleDateString('ar-EG')}" style="font-weight:700;">
           </div>
           <div class="field">
+            <label>المخزن المستهدف</label>
+            <select id="stkWarehouseFilter" style="font-weight:700;">
+              <option value="all" ${selectedWh==='all'?'selected':''}>كل المخازن</option>
+              ${whNames.map(w => `<option value="${escapeHtml(w)}" ${selectedWh===w?'selected':''}>${escapeHtml(w)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field">
             <label>تاريخ الجلسة</label>
-            <input type="date" id="stkSessionDate" value="${new Date().toISOString().slice(0, 10)}">
+            <input type="date" id="stkSessionDate" value="${_invToday()}">
           </div>
           <div class="field">
             <label>ملاحظات الجلسة</label>
@@ -1758,30 +2239,32 @@ function openStartStocktakeModal(){
           </div>
         </div>
 
+        <div id="stkZeroCostWarn" style="display:${s.zeroCostDiffCount>0?'block':'none'};background:#fef2f2;border:1px solid #fecaca;color:#991b1b;padding:7px 12px;border-radius:6px;font-size:11.5px;font-weight:700;margin-bottom:8px;"></div>
+
         <!-- Discrepancy KPI Summary Banner -->
         <div style="display:flex;gap:12px;padding:10px 14px;background:var(--paper3);border:1px solid var(--line);border-radius:6px;margin-bottom:12px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
-          <div style="display:flex;gap:14px;align-items:center;">
+          <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;">
             <div>
               <span style="font-size:11px;color:var(--ink-secondary);">إجمالي البنود:</span>
-              <b style="margin-right:4px;">${itemsCount} صنف</b>
+              <b style="margin-right:4px;">${s.itemsCount} صنف</b>
             </div>
             <div>
               <span style="font-size:11px;color:var(--ink-secondary);">الأصناف ذات الفروق:</span>
-              <b style="margin-right:4px;color:${discrepancyItemsCount>0?'var(--amber)':'var(--green)'};">${discrepancyItemsCount} صنف</b>
+              <b id="stkDiscCount" style="margin-right:4px;color:${s.discrepancyItemsCount>0?'var(--amber)':'var(--green)'};">${s.discrepancyItemsCount} صنف</b>
             </div>
             <div>
               <span style="font-size:11px;color:var(--ink-secondary);">إجمالي العجز (مدين 5209):</span>
-              <b style="margin-right:4px;color:var(--red);">${totalDeficit.toLocaleString()} ج.م</b>
+              <b id="stkDeficitVal" style="margin-right:4px;color:var(--red);">${s.totalDeficit.toLocaleString()} ج.م</b>
             </div>
             <div>
               <span style="font-size:11px;color:var(--ink-secondary);">إجمالي الفائض (دائن 4201):</span>
-              <b style="margin-right:4px;color:var(--green);">${totalSurplus.toLocaleString()} ج.م</b>
+              <b id="stkSurplusVal" style="margin-right:4px;color:var(--green);">${s.totalSurplus.toLocaleString()} ج.م</b>
             </div>
           </div>
           <div>
             <span style="font-size:11px;color:var(--ink-secondary);">صافي الأثر المالي:</span>
-            <span class="badge" style="font-size:12px;font-weight:800;padding:2px 8px;${netImpact < 0 ? 'background:#fee2e2;color:#991b1b;' : (netImpact > 0 ? 'background:#ecfdf5;color:#047857;' : 'background:#f3f4f6;color:#374151;')}">
-              ${netImpact > 0 ? `+${netImpact.toLocaleString()} ج.م (فائض)` : (netImpact < 0 ? `${netImpact.toLocaleString()} ج.م (عجز)` : '0 ج.م')}
+            <span id="stkNetImpactBadge" class="badge" style="font-size:12px;font-weight:800;padding:2px 8px;${s.netImpact < 0 ? 'background:#fee2e2;color:#991b1b;' : (s.netImpact > 0 ? 'background:#ecfdf5;color:#047857;' : 'background:#f3f4f6;color:#374151;')}">
+              ${s.netImpact > 0 ? `+${s.netImpact.toLocaleString()} ج.م (فائض)` : (s.netImpact < 0 ? `${s.netImpact.toLocaleString()} ج.م (عجز)` : '0 ج.م')}
             </span>
           </div>
         </div>
@@ -1800,9 +2283,9 @@ function openStartStocktakeModal(){
               </tr>
             </thead>
             <tbody>
-              ${draftLines.map((l, idx) => {
-                const diff = l.countedQty - l.expectedQty;
-                const diffCost = round2(diff * l.unitCost);
+              ${draftLines.length === 0 ? '<tr><td colspan="6" style="text-align:center;padding:24px;color:var(--ink-secondary);">لا توجد أصناف في هذا المخزن.</td></tr>' : draftLines.map((l, idx) => {
+                const diff = _invRound2(l.countedQty - l.expectedQty);
+                const diffCost = _invRound2(diff * l.unitCost);
                 const diffBadge = diff === 0
                   ? '<span style="color:var(--ink-secondary);font-weight:bold;">0</span>'
                   : (diff < 0 
@@ -1810,22 +2293,24 @@ function openStartStocktakeModal(){
                     : `<span class="badge" style="background:#ecfdf5;color:#047857;font-weight:800;">+${diff} (زيادة)</span>`);
                 
                 return `
-                  <tr style="border-bottom:1px solid var(--line);${diff!==0?'background:rgba(245,158,11,0.04);':''}">
+                  <tr data-stk-row="${idx}" style="border-bottom:1px solid var(--line);${diff!==0?'background:rgba(245,158,11,0.04);':''}">
                     <td style="padding:8px 10px;">
                       <b>${escapeHtml(l.itemName)}</b>
-                      ${l.barcode ? `<span class="mono" style="font-size:10.5px;color:var(--ink-secondary);margin-right:6px;">[${escapeHtml(l.barcode)}]</span>` : ''}
+                      <div style="font-size:10.5px;color:var(--ink-secondary);">
+                        ${escapeHtml(l.warehouse)} ${l.barcode ? `• <span class="mono">[${escapeHtml(l.barcode)}]</span>` : ''}
+                      </div>
                     </td>
                     <td style="padding:8px 10px;text-align:center;" class="mono font-bold">${l.expectedQty}</td>
                     <td style="padding:6px 10px;text-align:center;">
                       <div style="display:flex;align-items:center;justify-content:center;gap:4px;">
                         <button type="button" class="btn btn-ghost btn-xs stk-dec-btn" data-idx="${idx}" style="padding:1px 6px;">-</button>
-                        <input type="number" class="stk-count-inp mono font-bold" data-idx="${idx}" value="${l.countedQty}" style="width:64px;text-align:center;padding:4px;border:1px solid var(--line);border-radius:4px;">
+                        <input type="number" step="any" min="0" class="stk-count-inp mono font-bold" data-idx="${idx}" value="${l.countedQty}" style="width:68px;text-align:center;padding:4px;border:1px solid var(--line);border-radius:4px;">
                         <button type="button" class="btn btn-ghost btn-xs stk-inc-btn" data-idx="${idx}" style="padding:1px 6px;">+</button>
                       </div>
                     </td>
-                    <td style="padding:8px 10px;text-align:center;">${diffBadge}</td>
-                    <td style="padding:8px 10px;text-align:center;" class="mono">${l.unitCost.toLocaleString()} ج.م</td>
-                    <td style="padding:8px 10px;text-align:center;" class="mono font-bold" style="color:${diffCost<0?'var(--red)':(diffCost>0?'var(--green)':'inherit')};">
+                    <td class="stk-diff-cell" style="padding:8px 10px;text-align:center;">${diffBadge}</td>
+                    <td style="padding:8px 10px;text-align:center;" class="mono">${l.unitCost > 0 ? `${l.unitCost.toLocaleString()} ج.م` : '<span style="color:var(--red);font-weight:800;">0</span>'}</td>
+                    <td class="stk-cost-cell mono font-bold" style="padding:8px 10px;text-align:center;color:${diffCost<0?'var(--red)':(diffCost>0?'var(--green)':'inherit')};">
                       ${diffCost !== 0 ? (diffCost > 0 ? `+${diffCost.toLocaleString()}` : diffCost.toLocaleString()) + ' ج.م' : '-'}
                     </td>
                   </tr>
@@ -1842,7 +2327,7 @@ function openStartStocktakeModal(){
           </div>
           <div style="display:flex;gap:8px;">
             <button class="btn btn-ghost" id="cancelStkModalBtn">إلغاء</button>
-            <button class="btn btn-primary" id="commitStkModalBtn">
+            <button class="btn btn-primary" id="commitStkModalBtn" ${draftLines.length===0?'disabled':''}>
               ${getSvgIcon('check', 14)} اعتماد وترحيل الجلسة محاسبياً ومخزنياً
             </button>
           </div>
@@ -1853,42 +2338,59 @@ function openStartStocktakeModal(){
     overlay.querySelector('#closeStkModal').onclick = () => overlay.remove();
     overlay.querySelector('#cancelStkModalBtn').onclick = () => overlay.remove();
 
-    overlay.querySelectorAll('.stk-count-inp').forEach(inp => {
-      inp.onchange = () => {
-        const idx = Number(inp.dataset.idx);
-        draftLines[idx].countedQty = Math.max(0, Number(inp.value || 0));
+    const whSel = overlay.querySelector('#stkWarehouseFilter');
+    if(whSel){
+      whSel.onchange = (e) => {
+        selectedWh = e.target.value;
+        draftLines = buildLines(selectedWh);
         renderModal();
+      };
+    }
+
+    // In-place DOM updates preserve input focus!
+    overlay.querySelectorAll('.stk-count-inp').forEach(inp => {
+      inp.oninput = () => {
+        const idx = Number(inp.dataset.idx);
+        const val = parseFloat(inp.value);
+        draftLines[idx].countedQty = Number.isFinite(val) && val >= 0 ? val : 0;
+        updateSummaryAndRowDOM(idx);
       };
     });
 
     overlay.querySelectorAll('.stk-dec-btn').forEach(btn => {
       btn.onclick = () => {
         const idx = Number(btn.dataset.idx);
-        draftLines[idx].countedQty = Math.max(0, draftLines[idx].countedQty - 1);
-        renderModal();
+        draftLines[idx].countedQty = Math.max(0, _invRound2(draftLines[idx].countedQty - 1));
+        const inp = overlay.querySelector(`.stk-count-inp[data-idx="${idx}"]`);
+        if(inp) inp.value = draftLines[idx].countedQty;
+        updateSummaryAndRowDOM(idx);
       };
     });
 
     overlay.querySelectorAll('.stk-inc-btn').forEach(btn => {
       btn.onclick = () => {
         const idx = Number(btn.dataset.idx);
-        draftLines[idx].countedQty = draftLines[idx].countedQty + 1;
-        renderModal();
+        draftLines[idx].countedQty = _invRound2(draftLines[idx].countedQty + 1);
+        const inp = overlay.querySelector(`.stk-count-inp[data-idx="${idx}"]`);
+        if(inp) inp.value = draftLines[idx].countedQty;
+        updateSummaryAndRowDOM(idx);
       };
     });
 
     const commitBtn = overlay.querySelector('#commitStkModalBtn');
     commitBtn.onclick = async () => {
       const title = overlay.querySelector('#stkSessionTitle').value.trim();
-      const date = overlay.querySelector('#stkSessionDate').value;
+      const date = overlay.querySelector('#stkSessionDate').value || _invToday();
       const notes = overlay.querySelector('#stkSessionNotes').value.trim();
+      const curSummary = computeSummary();
 
       if(!title){ showToast('يرجى إدخال عنوان جلسة الجرد', 'error'); return; }
 
-      const confirmMsg = `هل أنت متأكد من رغبتك في اعتماد وترحيل جلسة الجرد؟<br><br>` +
+      const confirmMsg = `هل أنت متأكد من رغبتك في اعتماد وترحيل جلسة الجرد (${escapeHtml(selectedWh === 'all' ? 'كل المخازن' : selectedWh)})؟<br><br>` +
         `• سيتم تعديل كميات الأصناف بالمخزن إلى الرصيد الفعلي فورياً.<br>` +
         `• سيتم إنشاء قيد تسوية فروق الجرد (مدين 5209 / دائن 4201).<br>` +
-        `• صافي الأثر المالي: <strong>${netImpact} ج.م</strong>`;
+        `• صافي الأثر المالي: <strong>${curSummary.netImpact.toLocaleString()} ج.م</strong>` +
+        (curSummary.zeroCostDiffCount > 0 ? `<br><br><span style="color:#dc2626;font-weight:bold;">⚠️ تحذير: ${curSummary.zeroCostDiffCount} صنف بتكلفة صفرية (0) لن ينتج عنه أثر مالي!</span>` : '');
 
       const ok = await openConfirmModal({
         title: 'اعتماد وترحيل جلسة الجرد',
@@ -1902,29 +2404,47 @@ function openStartStocktakeModal(){
       commitBtn.disabled = true;
       commitBtn.textContent = 'جارٍ الاعتماد والترحيل...';
 
+      // Snapshot for rollback on hard server error
+      const invBackup = JSON.parse(JSON.stringify(state.inventory || []));
+      const sessBackup = JSON.parse(JSON.stringify(state.stocktakeSessions || []));
+      const linesBackup = JSON.parse(JSON.stringify(state.stocktakeLines || []));
+      const jeBackup = JSON.parse(JSON.stringify(state.journalEntries || []));
+
       const sessionData = {
         title,
         date,
+        warehouse: selectedWh,
         notes,
         lines: draftLines.map(l => ({
           itemId: l.itemId,
           itemName: l.itemName,
           expectedQty: l.expectedQty,
           countedQty: l.countedQty,
-          differenceQty: l.countedQty - l.expectedQty,
+          differenceQty: _invRound2(l.countedQty - l.expectedQty),
           unitCost: l.unitCost,
-          totalDifferenceCost: round2((l.countedQty - l.expectedQty) * l.unitCost)
+          totalDifferenceCost: _invRound2((l.countedQty - l.expectedQty) * l.unitCost)
         }))
       };
 
       try {
-        await commitStocktakeSessionRemote(sessionData);
-        showToast('تم اعتماد جلسة الجرد وتسوية المخزون والقيد المحاسبي بنجاح', 'success');
+        const res = await commitStocktakeSessionRemote(sessionData);
+        if(res && res.ok === false && !_invIsQueued(res)){
+          throw new Error(res.error || 'فشل اعتماد جلسة الجرد على الخادم');
+        }
+        if(_invIsQueued(res)){
+          showToast('تم اعتماد جلسة الجرد ووضعها في طابور المزامنة', 'warning');
+        } else {
+          showToast('تم اعتماد جلسة الجرد وتسوية المخزون والقيد المحاسبي بنجاح', 'success');
+        }
         playNotificationChime();
         overlay.remove();
         refreshInventorySectionOrTab();
       } catch(err){
-        showToast('خطأ أثناء اعتماد جلسة الجرد: ' + err.message, 'error');
+        state.inventory = invBackup; setCache('inventory', state.inventory);
+        state.stocktakeSessions = sessBackup; setCache('stocktake_sessions', state.stocktakeSessions);
+        state.stocktakeLines = linesBackup; setCache('stocktake_lines', state.stocktakeLines);
+        state.journalEntries = jeBackup; setCache('journal', state.journalEntries);
+        showToast('خطأ أثناء اعتماد جلسة الجرد (تم التراجع عن التغييرات المحلية): ' + ((err && err.message) || err), 'error');
         commitBtn.disabled = false;
         commitBtn.textContent = 'اعتماد وترحيل الجلسة محاسبياً ومخزنياً';
       }
@@ -2074,13 +2594,21 @@ function renderBundlesView(main){
             const sellPrice = parentItem ? Number(parentItem.SellPrice || 0) : 0;
             const margin = sellPrice > 0 ? round2(sellPrice - bomCost) : 0;
             const marginPct = sellPrice > 0 ? Math.round((margin / sellPrice) * 100) : 0;
+            const maxBuildableQty = components.length > 0 ? Math.min(...components.map(comp => {
+              const ci = (state.inventory || []).find(x => String(x.ID) === String(comp.ComponentItemID));
+              const req = Number(comp.Quantity || 1);
+              return req > 0 ? Math.floor((Number(ci ? ci.Quantity : 0)) / req) : 0;
+            })) : 0;
 
             return `
               <div class="card" style="border:1.5px solid var(--line);background:var(--paper2);padding:14px 16px;display:flex;flex-direction:column;justify-content:space-between;">
                 <div>
                   <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px;">
                     <div>
-                      <span class="badge badge-primary" style="font-size:10.5px;padding:1px 6px;">طقم مجمع (BOM)</span>
+                      <div style="display:flex;gap:5px;align-items:center;flex-wrap:wrap;">
+                        <span class="badge badge-primary" style="font-size:10.5px;padding:1px 6px;">طقم مجمع (BOM)</span>
+                        <span class="badge" style="font-size:10px;padding:1px 6px;background:${maxBuildableQty>0?'#ecfdf5':'#fee2e2'};color:${maxBuildableQty>0?'#047857':'#991b1b'};font-weight:800;">قابل للتجميع: ${maxBuildableQty}</span>
+                      </div>
                       <h4 style="margin:4px 0 0;font-size:15px;font-weight:800;">${escapeHtml(parentItem ? parentItem.Name : bId)}</h4>
                       <div style="font-size:11px;color:var(--ink-secondary);">كود الصنف: <span class="mono">${bId}</span></div>
                     </div>
@@ -2270,7 +2798,7 @@ function openBundleComponentsModal(parentItem){
             </div>
             <div class="field">
               <label>الكمية للطقم *</label>
-              <input type="number" id="newCompQty" min="1" value="1" class="mono font-bold">
+              <input type="number" id="newCompQty" min="0.01" step="any" value="1" class="mono font-bold">
             </div>
             <div class="field">
               <label>ملاحظات (اختياري)</label>
@@ -2328,11 +2856,15 @@ function openBundleComponentsModal(parentItem){
 
     overlay.querySelector('#addNewCompBtn').onclick = async () => {
       const cItemId = overlay.querySelector('#newCompItemId').value;
-      const cQty = Number(overlay.querySelector('#newCompQty').value || 1);
+      const cQty = Number(overlay.querySelector('#newCompQty').value || 0);
       const cNotes = overlay.querySelector('#newCompNotes').value.trim();
 
       if(!cItemId){ showToast('يرجى اختيار الصنف المكون', 'error'); return; }
       if(cQty <= 0){ showToast('الكمية يجب أن تكون أكبر من صفر', 'error'); return; }
+      if(_invCheckBomCycle(parentItem.ID, cItemId)){
+        showToast('لا يمكن إضافة هذا المكون لأنه ينشئ حلقة دائرية في شجرة الـ BOM', 'error');
+        return;
+      }
 
       const cInv = (state.inventory || []).find(x => String(x.ID) === cItemId);
       const compObj = {
@@ -2344,8 +2876,11 @@ function openBundleComponentsModal(parentItem){
       };
 
       try {
-        await saveBundleItemRemote(compObj);
-        showToast(`تمت إضافة (${compObj.ComponentName}) إلى الطقم`, 'success');
+        const res = await saveBundleItemRemote(compObj);
+        if(res && res.ok === false && !_invIsQueued(res)){
+          throw new Error(res.error || 'تعذر حفظ المكون');
+        }
+        showToast(_invIsQueued(res) ? `حُفظ (${compObj.ComponentName}) في طابور المزامنة` : `تمت إضافة (${compObj.ComponentName}) إلى الطقم`, _invIsQueued(res) ? 'warning' : 'success');
         renderInner();
       } catch(err){
         showToast('خطأ أثناء إضافة المكون: ' + err.message, 'error');
@@ -2484,32 +3019,64 @@ function openPurchaseReturnModal(optionalPurchase = null){
   const overlay = document.createElement('div');
   overlay.className = 'modal-overlay';
 
-  const suppliersOptions = (state.suppliers || []).map(s => `
-    <option value="${escapeHtml(s.Name)}" data-sup-id="${escapeHtml(s.ID||'')}" ${optionalPurchase && optionalPurchase.Supplier === s.Name ? 'selected' : ''}>
-      ${escapeHtml(s.Name)} ${(s.Phone ? `(${s.Phone})` : '')}
-    </option>
-  `).join('');
+  function _getPurchaseItems(pur){
+    if(!pur) return [];
+    let raw = pur.Items || [];
+    if(!raw.length && pur.ItemsJSON){
+      raw = (typeof window !== 'undefined' && typeof window.tryParseJsonArray === 'function')
+        ? window.tryParseJsonArray(pur.ItemsJSON)
+        : (function(){ try { const x = JSON.parse(pur.ItemsJSON); return Array.isArray(x)?x:[]; } catch(e){ console.warn('[openPurchaseReturnModal] parse error:', e); return []; } })();
+    }
+    return raw.map(it => {
+      const id = it.itemId || it.ItemID || '';
+      const inv = (state.inventory || []).find(x => String(x.ID) === String(id));
+      const origQty = Number(it.qty || it.Qty || 0);
+      // Subtract previously returned qty against this purchase
+      const prevRet = (state.purchaseReturns || []).filter(r => String(r.PurchaseID) === String(pur.ID)).reduce((s, r) => {
+        let rItems = [];
+        try { rItems = typeof r.ItemsJSON === 'string' ? JSON.parse(r.ItemsJSON || '[]') : (r.Items || []); } catch(e){ console.warn('[openPurchaseReturnModal] invalid ItemsJSON:', e); }
+        return s + (Array.isArray(rItems) ? rItems.filter(ri => String(ri.itemId) === String(id)).reduce((a, ri) => a + Number(ri.qty || 0), 0) : 0);
+      }, 0);
+      const maxRet = Math.max(0, _invRound2(origQty - prevRet));
+      return {
+        itemId: id,
+        itemName: it.name || it.Name || (inv ? inv.Name : ''),
+        qty: maxRet > 0 ? Math.min(maxRet, Number(inv ? inv.Quantity : maxRet)) : 0,
+        maxPoQty: maxRet,
+        price: Number(it.purchasePrice != null ? it.purchasePrice : (it.price != null ? it.price : (inv ? inv.PurchasePrice : 0)))
+      };
+    }).filter(x => x.itemId && x.maxPoQty > 0);
+  }
 
-  const purchasesOptions = (state.purchases || []).map(p => `
-    <option value="${p.ID}" data-sup="${escapeHtml(p.Supplier||'')}" ${optionalPurchase && String(optionalPurchase.ID) === String(p.ID) ? 'selected' : ''}>
-      ${p.ID} - ${cleanDate(p.Date)} - ${escapeHtml(p.Supplier||'')} (${Number(p.Total||0).toLocaleString()} ج.م)
-    </option>
-  `).join('');
+  let selectedPurchaseId = optionalPurchase ? String(optionalPurchase.ID) : '';
+  let selectedSupplier = optionalPurchase ? (optionalPurchase.Supplier || '') : '';
+  let selectedDate = _invToday();
+  let selectedMethod = 'نقدي';
+  let enteredNotes = '';
+  let linkedTaxRatio = 0;
 
-  let returnItems = [
-    { itemId: '', itemName: '', qty: 1, price: 0 }
-  ];
+  if(optionalPurchase && Number(optionalPurchase.TaxAmount || 0) > 0 && Number(optionalPurchase.Total || 0) > 0){
+    const sub = Math.max(0.01, Number(optionalPurchase.Total) - Number(optionalPurchase.TaxAmount));
+    linkedTaxRatio = Number(optionalPurchase.TaxAmount) / sub;
+  }
+
+  let returnItems = optionalPurchase ? _getPurchaseItems(optionalPurchase) : [];
+  if(!returnItems.length){
+    returnItems = [{ itemId: '', itemName: '', qty: 1, price: 0, maxPoQty: null }];
+  }
 
   function renderInner(){
-    const subtotal = returnItems.reduce((acc, it) => acc + (Number(it.qty||1) * Number(it.price||0)), 0);
+    const subtotal = _invRound2(returnItems.reduce((acc, it) => acc + (Number(it.qty||0) * Number(it.price||0)), 0));
+    const estTax = linkedTaxRatio > 0 ? _invRound2(subtotal * linkedTaxRatio) : 0;
+    const grandTotal = _invRound2(subtotal + estTax);
 
     overlay.innerHTML = `
-      <div class="modal-content" style="max-width:720px;max-height:90vh;display:flex;flex-direction:column;">
+      <div class="modal-content" style="max-width:740px;max-height:90vh;display:flex;flex-direction:column;">
         <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:12px;">
           <h3 style="margin:0;font-size:16px;font-weight:900;">
             تسجيل مرتجع مشتريات إلى مورد (Return to Supplier)
           </h3>
-          <button class="btn btn-ghost btn-xs" id="closePRModal">&times; إغلاق</button>
+          <button class="btn btn-ghost btn-xs" id="closePRModal" aria-label="إغلاق">&times; إغلاق</button>
         </div>
 
         <div class="grid3" style="gap:10px;margin-bottom:12px;">
@@ -2517,19 +3084,19 @@ function openPurchaseReturnModal(optionalPurchase = null){
             <label>المورد *</label>
             <select id="prSupplierSelect">
               <option value="">-- اختر المورد --</option>
-              ${suppliersOptions}
+              ${(state.suppliers || []).map(s => `<option value="${escapeHtml(s.Name)}" ${selectedSupplier === s.Name ? 'selected' : ''}>${escapeHtml(s.Name)} ${s.Phone ? `(${escapeHtml(s.Phone)})` : ''}</option>`).join('')}
             </select>
           </div>
           <div class="field">
             <label>فاتورة الشراء الأصلية (اختياري)</label>
             <select id="prPurchaseSelect">
               <option value="">-- بدون ربط بفاتورة شراء محددة --</option>
-              ${purchasesOptions}
+              ${(state.purchases || []).map(p => `<option value="${escapeHtml(p.ID)}" ${selectedPurchaseId === String(p.ID) ? 'selected' : ''}>${escapeHtml(p.ID)} - ${cleanDate(p.Date)} - ${escapeHtml(p.Supplier||'')} (${Number(p.Total||0).toLocaleString()} ج.م)</option>`).join('')}
             </select>
           </div>
           <div class="field">
             <label>تاريخ المرتجع</label>
-            <input type="date" id="prDateInput" value="${new Date().toISOString().slice(0, 10)}">
+            <input type="date" id="prDateInput" value="${escapeHtml(selectedDate)}">
           </div>
         </div>
 
@@ -2537,14 +3104,14 @@ function openPurchaseReturnModal(optionalPurchase = null){
           <div class="field">
             <label>طريقة استرداد القيمة *</label>
             <select id="prRefundMethod">
-              <option value="نقدي">نقدي (رد للخزينة الرئيسية 1101)</option>
-              <option value="بنكي">بنكي / محفظة إلكترونية (1102)</option>
-              <option value="آجل">خصم من رصيد المورد / آجل (2101)</option>
+              <option value="نقدي" ${selectedMethod==='نقدي'?'selected':''}>نقدي (رد للخزينة الرئيسية 1101)</option>
+              <option value="بنكي" ${selectedMethod==='بنكي'?'selected':''}>بنكي / محفظة إلكترونية (1102)</option>
+              <option value="آجل" ${selectedMethod==='آجل'?'selected':''}>خصم من رصيد المورد / آجل (2101)</option>
             </select>
           </div>
           <div class="field">
             <label>ملاحظات وسبب الارتجاع</label>
-            <input type="text" id="prNotesInput" placeholder="تلف بالبضاعة، خطأ في المواصفات...">
+            <input type="text" id="prNotesInput" value="${escapeHtml(enteredNotes)}" placeholder="تلف بالبضاعة، خطأ في المواصفات...">
           </div>
         </div>
 
@@ -2561,31 +3128,36 @@ function openPurchaseReturnModal(optionalPurchase = null){
             <thead style="position:sticky;top:0;background:var(--paper2);z-index:2;">
               <tr>
                 <th style="padding:6px 8px;text-align:right;">الصنف</th>
-                <th style="padding:6px 8px;text-align:center;width:90px;">الكمية</th>
+                <th style="padding:6px 8px;text-align:center;width:105px;">الكمية</th>
                 <th style="padding:6px 8px;text-align:center;width:110px;">سعر الوحدة</th>
                 <th style="padding:6px 8px;text-align:center;width:120px;">الإجمالي</th>
                 <th style="padding:6px 8px;text-align:center;width:50px;">حذف</th>
               </tr>
             </thead>
             <tbody>
-              ${returnItems.map((it, idx) => `
+              ${returnItems.map((it, idx) => {
+                const invObj = (state.inventory || []).find(x => String(x.ID) === String(it.itemId));
+                const maxStock = invObj ? Number(invObj.Quantity || 0) : null;
+                const effectiveMax = (it.maxPoQty != null && maxStock != null) ? Math.min(it.maxPoQty, maxStock) : (it.maxPoQty != null ? it.maxPoQty : maxStock);
+                return `
                 <tr style="border-bottom:1px solid var(--line);">
                   <td style="padding:6px 8px;">
                     <select class="pr-item-sel" data-idx="${idx}" style="width:100%;padding:4px;font-size:12px;">
                       <option value="">-- اختر الصنف --</option>
                       ${(state.inventory || []).map(inv => `
-                        <option value="${inv.ID}" ${it.itemId===inv.ID?'selected':''}>${escapeHtml(inv.Name)} (رصيد: ${inv.Quantity||0})</option>
+                        <option value="${escapeHtml(inv.ID)}" ${String(it.itemId)===String(inv.ID)?'selected':''}>${escapeHtml(inv.Name)} (رصيد: ${inv.Quantity||0})</option>
                       `).join('')}
                     </select>
+                    ${effectiveMax != null ? `<div style="font-size:10px;color:var(--ink-secondary);margin-top:2px;">الحد الأقصى المتاح للمرتجع: <b>${effectiveMax}</b></div>` : ''}
                   </td>
                   <td style="padding:6px 8px;text-align:center;">
-                    <input type="number" min="1" class="pr-qty-inp mono font-bold" data-idx="${idx}" value="${it.qty||1}" style="width:65px;text-align:center;padding:3px;">
+                    <input type="number" min="0.01" step="any" ${effectiveMax != null ? `max="${effectiveMax}"` : ''} class="pr-qty-inp mono font-bold" data-idx="${idx}" value="${it.qty}" style="width:72px;text-align:center;padding:3px;">
                   </td>
                   <td style="padding:6px 8px;text-align:center;">
                     <input type="number" min="0" step="any" class="pr-price-inp mono" data-idx="${idx}" value="${it.price||0}" style="width:85px;text-align:center;padding:3px;">
                   </td>
-                  <td style="padding:6px 8px;text-align:center;" class="mono font-bold" style="color:var(--red);">
-                    ${round2((it.qty||1) * (it.price||0)).toLocaleString()} ج.م
+                  <td style="padding:6px 8px;text-align:center;color:var(--red);" class="mono font-bold">
+                    ${_invRound2((it.qty||0) * (it.price||0)).toLocaleString()} ج.م
                   </td>
                   <td style="padding:6px 8px;text-align:center;">
                     ${returnItems.length > 1 ? `
@@ -2593,7 +3165,8 @@ function openPurchaseReturnModal(optionalPurchase = null){
                     ` : ''}
                   </td>
                 </tr>
-              `).join('')}
+              `;
+              }).join('')}
             </tbody>
           </table>
         </div>
@@ -2601,9 +3174,9 @@ function openPurchaseReturnModal(optionalPurchase = null){
         <!-- Total Summary Footer -->
         <div style="display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding-top:12px;">
           <div>
-            <span style="font-size:12px;color:var(--ink-secondary);">إجمالي قيمة المرتجع:</span>
+            <span style="font-size:12px;color:var(--ink-secondary);">إجمالي قيمة المرتجع${estTax > 0 ? ` (شامل ضريبة مدخلات ${estTax.toLocaleString()} ج.م)` : ''}:</span>
             <span class="mono font-bold" style="font-size:17px;color:var(--red);margin-right:6px;">
-              ${round2(subtotal).toLocaleString()} ج.م
+              ${grandTotal.toLocaleString()} ج.م
             </span>
           </div>
           <div style="display:flex;gap:8px;">
@@ -2619,8 +3192,32 @@ function openPurchaseReturnModal(optionalPurchase = null){
     overlay.querySelector('#closePRModal').onclick = () => overlay.remove();
     overlay.querySelector('#cancelPRModalBtn').onclick = () => overlay.remove();
 
+    overlay.querySelector('#prSupplierSelect').onchange = (e) => { selectedSupplier = e.target.value; };
+    overlay.querySelector('#prDateInput').onchange = (e) => { selectedDate = e.target.value; };
+    overlay.querySelector('#prRefundMethod').onchange = (e) => { selectedMethod = e.target.value; };
+    overlay.querySelector('#prNotesInput').oninput = (e) => { enteredNotes = e.target.value; };
+
+    overlay.querySelector('#prPurchaseSelect').onchange = (e) => {
+      selectedPurchaseId = e.target.value;
+      const pur = (state.purchases || []).find(p => String(p.ID) === selectedPurchaseId);
+      if(pur){
+        if(pur.Supplier) selectedSupplier = pur.Supplier;
+        if(Number(pur.TaxAmount || 0) > 0 && Number(pur.Total || 0) > 0){
+          const sub = Math.max(0.01, Number(pur.Total) - Number(pur.TaxAmount));
+          linkedTaxRatio = Number(pur.TaxAmount) / sub;
+        } else {
+          linkedTaxRatio = 0;
+        }
+        const prefilled = _getPurchaseItems(pur);
+        if(prefilled.length > 0) returnItems = prefilled;
+      } else {
+        linkedTaxRatio = 0;
+      }
+      renderInner();
+    };
+
     overlay.querySelector('#addPrItemRowBtn').onclick = () => {
-      returnItems.push({ itemId: '', itemName: '', qty: 1, price: 0 });
+      returnItems.push({ itemId: '', itemName: '', qty: 1, price: 0, maxPoQty: null });
       renderInner();
     };
 
@@ -2632,6 +3229,7 @@ function openPurchaseReturnModal(optionalPurchase = null){
           returnItems[idx].itemId = inv.ID;
           returnItems[idx].itemName = inv.Name;
           returnItems[idx].price = Number(inv.PurchasePrice || 0);
+          returnItems[idx].maxPoQty = null;
         }
         renderInner();
       };
@@ -2640,7 +3238,8 @@ function openPurchaseReturnModal(optionalPurchase = null){
     overlay.querySelectorAll('.pr-qty-inp').forEach(inp => {
       inp.onchange = () => {
         const idx = Number(inp.dataset.idx);
-        returnItems[idx].qty = Math.max(1, Number(inp.value || 1));
+        const val = parseFloat(inp.value);
+        returnItems[idx].qty = Number.isFinite(val) && val > 0 ? val : 0.01;
         renderInner();
       };
     });
@@ -2648,7 +3247,8 @@ function openPurchaseReturnModal(optionalPurchase = null){
     overlay.querySelectorAll('.pr-price-inp').forEach(inp => {
       inp.onchange = () => {
         const idx = Number(inp.dataset.idx);
-        returnItems[idx].price = Math.max(0, Number(inp.value || 0));
+        const val = parseFloat(inp.value);
+        returnItems[idx].price = Number.isFinite(val) && val >= 0 ? val : 0;
         renderInner();
       };
     });
@@ -2662,17 +3262,33 @@ function openPurchaseReturnModal(optionalPurchase = null){
     });
 
     overlay.querySelector('#savePRModalBtn').onclick = async () => {
-      const supName = overlay.querySelector('#prSupplierSelect').value.trim();
+      const supName = (overlay.querySelector('#prSupplierSelect').value || '').trim();
       if(!supName){ showToast('يرجى اختيار المورد', 'error'); return; }
 
-      const validItems = returnItems.filter(it => it.itemId && it.qty > 0);
+      const validItems = returnItems.filter(it => it.itemId && Number(it.qty) > 0);
       if(!validItems.length){ showToast('يرجى اختيار صنف واحد على الأقل للمرتجع', 'error'); return; }
 
+      // Validate stock & linked PO remaining qty
+      for(const it of validItems){
+        const inv = (state.inventory || []).find(x => String(x.ID) === String(it.itemId));
+        const stock = inv ? Number(inv.Quantity || 0) : 0;
+        if(Number(it.qty) > stock + 0.0001){
+          showToast(`الكمية المرتجعة من "${it.itemName}" (${it.qty}) تتجاوز الرصيد المتاح بالمخزن (${stock})`, 'error');
+          return;
+        }
+        if(it.maxPoQty != null && Number(it.qty) > it.maxPoQty + 0.0001){
+          showToast(`الكمية المرتجعة من "${it.itemName}" (${it.qty}) تتجاوز المتبقي من فاتورة الشراء (${it.maxPoQty})`, 'error');
+          return;
+        }
+      }
+
       const supObj = (state.suppliers || []).find(s => s.Name === supName);
-      const totalAmt = round2(validItems.reduce((acc, it) => acc + (it.qty * it.price), 0));
+      const subAmt = _invRound2(validItems.reduce((acc, it) => acc + (Number(it.qty) * Number(it.price)), 0));
+      const taxAmt = linkedTaxRatio > 0 ? _invRound2(subAmt * linkedTaxRatio) : 0;
+      const totalAmt = _invRound2(subAmt + taxAmt);
       const method = overlay.querySelector('#prRefundMethod').value;
       const purId = overlay.querySelector('#prPurchaseSelect').value;
-      const date = overlay.querySelector('#prDateInput').value;
+      const date = overlay.querySelector('#prDateInput').value || _invToday();
       const notes = overlay.querySelector('#prNotesInput').value.trim();
 
       const itemsSummary = validItems.map(it => `${it.itemName} × ${it.qty}`).join('، ');
@@ -2684,7 +3300,7 @@ function openPurchaseReturnModal(optionalPurchase = null){
         Date: date,
         ItemsSummary: itemsSummary,
         Total: totalAmt,
-        TaxAmount: 0,
+        TaxAmount: taxAmt,
         RefundMethod: method,
         Notes: notes
       };
@@ -2693,14 +3309,31 @@ function openPurchaseReturnModal(optionalPurchase = null){
       saveBtn.disabled = true;
       saveBtn.textContent = 'جارٍ الحفظ والترحيل...';
 
+      // Snapshot for rollback on hard server error
+      const invBackup = JSON.parse(JSON.stringify(state.inventory || []));
+      const prBackup = JSON.parse(JSON.stringify(state.purchaseReturns || []));
+      const supBackup = JSON.parse(JSON.stringify(state.suppliers || []));
+      const jeBackup = JSON.parse(JSON.stringify(state.journalEntries || []));
+
       try {
-        await savePurchaseReturnRemote(pret, validItems);
-        showToast('تم تسجيل وترحيل مرتجع المشتريات بنجاح', 'success');
+        const res = await savePurchaseReturnRemote(pret, validItems);
+        if(res && res.ok === false && !_invIsQueued(res)){
+          throw new Error(res.error || 'فشل تسجيل مرتجع المشتريات على الخادم');
+        }
+        if(_invIsQueued(res)){
+          showToast('تم حفظ مرتجع المشتريات في طابور المزامنة', 'warning');
+        } else {
+          showToast('تم تسجيل وترحيل مرتجع المشتريات بنجاح', 'success');
+        }
         playNotificationChime();
         overlay.remove();
         refreshInventorySectionOrTab();
       } catch(err){
-        showToast('خطأ أثناء حفظ المرتجع: ' + err.message, 'error');
+        state.inventory = invBackup; setCache('inventory', state.inventory);
+        state.purchaseReturns = prBackup; setCache('purchase_returns', state.purchaseReturns);
+        state.suppliers = supBackup; setCache('suppliers', state.suppliers);
+        state.journalEntries = jeBackup; setCache('journal', state.journalEntries);
+        showToast('خطأ أثناء حفظ المرتجع (تم التراجع محلياً): ' + ((err && err.message) || err), 'error');
         saveBtn.disabled = false;
         saveBtn.textContent = 'حفظ وترحيل المرتجع';
       }

@@ -449,7 +449,9 @@ function renderBarcodeLivePreview(){
             displayValue: false,
             margin: 0
           });
-        } catch(e){}
+        } catch(e){
+          console.warn('[barcode] sheet JsBarcode render failed:', e);
+        }
       }
     }
   } else {
@@ -588,7 +590,9 @@ function attachBarcodeStudioEvents(main){
       state.settings.printers.barcodePrinter.showDate = bs.showDate;
       setCache('settings', state.settings);
       localStorage.setItem('microerp_printers_settings', JSON.stringify(state.settings.printers));
-    } catch(e){}
+    } catch(e){
+      console.warn('[barcode] failed to persist studio settings:', e);
+    }
   }
 
   // Toggles
@@ -633,7 +637,9 @@ function getInvoicePrintableItems(inv, type = 'purchase'){
       try {
         const parsed = JSON.parse(inv.ItemsJSON);
         if(Array.isArray(parsed)) rawItems = parsed;
-      } catch(e){}
+      } catch(e){
+        console.warn('[barcode] failed to parse purchase ItemsJSON:', e);
+      }
     }
     if(rawItems.length === 0 && inv.ItemsSummary){
       const parts = String(inv.ItemsSummary).split(/[\+\n،,]/).map(s => s.trim()).filter(Boolean);
@@ -651,7 +657,9 @@ function getInvoicePrintableItems(inv, type = 'purchase'){
       try {
         const parsed = JSON.parse(inv.ItemsJSON);
         if(Array.isArray(parsed)) rawItems = parsed;
-      } catch(e){}
+      } catch(e){
+        console.warn('[barcode] failed to parse invoice ItemsJSON:', e);
+      }
     }
     if(rawItems.length === 0 && inv.ItemsSummary){
       const parts = String(inv.ItemsSummary).split(/[\+\n،,]/).map(s => s.trim()).filter(Boolean);
@@ -713,13 +721,17 @@ function executeBatchInvoiceBarcodePrint(itemsToPrint, presetKey = 'thermal_40x2
   if(dim.isSheet){
     let cellsHtml = '';
     const svgIds = [];
+    const useQr = bs.barcodeType === 'QR' && typeof QRCodeGenerator !== 'undefined';
     flattenedList.forEach((it, idx) => {
       const svgId = `batchSheetSvg_${idx}`;
-      svgIds.push({ id: svgId, barcode: it.Barcode });
+      if(!useQr) svgIds.push({ id: svgId, barcode: it.Barcode });
       const name = escapeHtml(it.Name);
       const cat = escapeHtml(it.Category || '');
       const price = Number(it.Price || 0).toLocaleString();
       const barcodeVal = escapeHtml(String(it.Barcode || '1001'));
+      const codeVisual = useQr
+        ? QRCodeGenerator.toSvg(String(it.Barcode || '1001'), Math.round(dim.h * 1.9))
+        : `<svg id="${svgId}" style="max-width:96%;height:auto;max-height:${Math.round(dim.h*0.38)}mm;"></svg>`;
 
       cellsHtml += `
         <div class="barcode-print-cell" style="width:100% !important;height:${dim.h}mm !important;box-sizing:border-box !important;border:0.2px dashed #cbd5e1 !important;padding:1.5mm 2.5mm !important;display:flex !important;flex-direction:column !important;justify-content:space-between !important;text-align:center !important;overflow:hidden !important;font-family:Arial,Tahoma,sans-serif !important;color:#000 !important;background:#fff !important;">
@@ -729,8 +741,8 @@ function executeBatchInvoiceBarcodePrint(itemsToPrint, presetKey = 'thermal_40x2
             ${cat ? `<div style="font-size:7px;color:#444;white-space:nowrap;overflow:hidden;">${cat}</div>` : ''}
           </div>
           <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;">
-            <svg id="${svgId}" style="max-width:96%;height:auto;max-height:${Math.round(dim.h*0.38)}mm;"></svg>
-            ${bs.showBarcodeText !== false ? `<div class="mono" style="font-size:7.5px;font-weight:700;color:#000;">${barcodeVal}</div>` : ''}
+            ${codeVisual}
+            ${!useQr && bs.showBarcodeText !== false ? `<div class="mono" style="font-size:7.5px;font-weight:700;color:#000;">${barcodeVal}</div>` : ''}
           </div>
           <div style="display:flex;justify-content:space-between;align-items:center;font-size:7.5px;font-weight:800;border-top:0.5px solid #ccc;padding-top:1px;">
             ${bs.showPrice !== false && price !== '0' ? `<div class="mono" style="font-size:9.5px;font-weight:900;">${price} ج.م</div>` : '<div></div>'}
@@ -780,17 +792,29 @@ function executeBatchInvoiceBarcodePrint(itemsToPrint, presetKey = 'thermal_40x2
               margin: 0
             });
           }
-        } catch(e){}
+        } catch(e){
+          console.warn('[barcode] batch sheet JsBarcode error:', item.barcode, e);
+        }
       });
     }
 
     setTimeout(() => {
+      let cleaned = false;
+      const cleanup = () => {
+        if(cleaned) return;
+        cleaned = true;
+        if(iframe && iframe.parentNode) iframe.remove();
+      };
       try {
+        iframe.contentWindow.addEventListener('afterprint', cleanup);
         iframe.contentWindow.focus();
         iframe.contentWindow.print();
         showToast(`جاري طباعة ${flattenedList.length} ملصق على ورق مقسم A4...`, 'success');
-      } catch(e) { window.print(); }
-      setTimeout(() => iframe.remove(), 1200);
+      } catch(e) {
+        console.warn('[barcode] iframe A4 print failed:', e);
+        showToast('تعذرت الطباعة من المتصفح: ' + (e.message || ''), 'error');
+      }
+      setTimeout(cleanup, 30000);
     }, 250);
 
   } else {
@@ -799,14 +823,22 @@ function executeBatchInvoiceBarcodePrint(itemsToPrint, presetKey = 'thermal_40x2
     tempContainer.style.cssText = 'position:absolute;left:-9999px;top:-9999px;width:40mm;visibility:hidden;';
     document.body.appendChild(tempContainer);
 
+    const useQrThermal = bs.barcodeType === 'QR' && typeof QRCodeGenerator !== 'undefined';
     const svgElements = [];
-    flattenedList.forEach((it, idx) => {
-      const svgEl = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-      svgEl.id = `batchTmpSvg_${idx}`;
-      tempContainer.appendChild(svgEl);
-      renderStickerBarcodeSVG(`#batchTmpSvg_${idx}`, it.Barcode || '1001', dim);
-      svgElements.push(svgEl.outerHTML);
-    });
+    if(!useQrThermal){
+      flattenedList.forEach((it, idx) => {
+        const svgEl = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+        svgEl.id = `batchTmpSvg_${idx}`;
+        tempContainer.appendChild(svgEl);
+        renderStickerBarcodeSVG(`#batchTmpSvg_${idx}`, it.Barcode || '1001', dim);
+        svgElements.push(svgEl.outerHTML);
+      });
+    } else {
+      const qrSize = Math.round(Math.min(dim.w, dim.h) * 2.1);
+      flattenedList.forEach((it) => {
+        svgElements.push(QRCodeGenerator.toSvg(String(it.Barcode || '1001'), qrSize));
+      });
+    }
     tempContainer.remove();
 
     let pagesHtml = '';
@@ -893,15 +925,22 @@ function executeBatchInvoiceBarcodePrint(itemsToPrint, presetKey = 'thermal_40x2
     });
 
     setTimeout(() => {
+      let cleaned = false;
+      const cleanup = () => {
+        if(cleaned) return;
+        cleaned = true;
+        if(iframe && iframe.parentNode) iframe.remove();
+      };
       try {
+        iframe.contentWindow.addEventListener('afterprint', cleanup);
         iframe.contentWindow.focus();
         iframe.contentWindow.print();
         showToast(`جاري إرسال ${flattenedList.length} ملصق إلى طابعة الباركود...`, 'success');
       } catch(e) {
-        console.warn('iframe batch print failed, falling back', e);
-        window.print();
+        console.warn('[barcode] iframe batch print failed:', e);
+        showToast('تعذر إرسال الملصقات للطابعة: ' + (e.message || ''), 'error');
       }
-      setTimeout(() => iframe.remove(), 1200);
+      setTimeout(cleanup, 30000);
     }, 250);
   }
 }
@@ -1188,10 +1227,15 @@ function createInvoiceBarcodeWorkspace(opts){
     const selInv = container.querySelector('#wksInvoiceSelect');
     if(selInv){
       selInv.onchange = (e) => {
-        const val = e.target.value;
-        const [type, id] = val.split(':');
-        selectedType = type;
-        selectedId = id;
+        const val = String(e.target.value || '');
+        const sepIdx = val.indexOf(':');
+        if(sepIdx !== -1){
+          selectedType = val.slice(0, sepIdx);
+          selectedId = val.slice(sepIdx + 1);
+        } else {
+          selectedType = val;
+          selectedId = '';
+        }
         loadCurrentItems();
         renderView();
       };
@@ -1319,7 +1363,7 @@ function createInvoiceBarcodeWorkspace(opts){
     if(btnNavStudio){
       btnNavStudio.onclick = () => {
         if(opts.onClose) opts.onClose();
-        state.currentSection = 'barcodeStudio';
+        state.currentSection = 'barcode';
         state.barcodeTab = 'invoice';
         render();
       };

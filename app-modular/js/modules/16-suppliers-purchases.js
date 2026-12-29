@@ -81,11 +81,29 @@ function renderSuppliers(main){
     const phone = document.getElementById('newSupPhone').value.trim();
     const notes = document.getElementById('newSupNotes').value.trim();
     if(!name){ showToast('اكتب اسم المورد', 'error'); return; }
+    // Prevent silently overwriting an existing supplier with same name
+    const dupSup = (state.suppliers || []).find(s => String(s.Name || s.name || '').trim().toLowerCase() === name.toLowerCase());
+    if(dupSup){
+      showToast(`المورد "${name}" مسجل بالفعل — يمكنك تعديله بدلاً من تكراره`, 'error');
+      return;
+    }
+    const addBtn = document.getElementById('addSupBtn');
+    if(addBtn) addBtn.disabled = true;
     try{
-      await saveSupplierRemote({ID:'', Title:title, Name:name, Phone:phone, Notes:notes});
-      showToast('تمت إضافة المورد بنجاح', 'success');
+      const res = await saveSupplierRemote({ID:'', Title:title, Name:name, Phone:phone, Notes:notes});
+      if(res && res.ok === false && !(res.queued || res.offline)){
+        throw new Error(res.error || 'تعذر حفظ المورد على الخادم');
+      }
+      if(res && (res.queued || res.offline)){
+        showToast('حُفظ المورد في طابور المزامنة', 'warning');
+      } else {
+        showToast('تمت إضافة المورد بنجاح', 'success');
+      }
       renderSuppliers(main);
-    }catch(e){ showToast('تمت الإضافة محلياً', 'info'); }
+    }catch(e){
+      showToast('تعذر إضافة المورد: ' + ((e && e.message) || e), 'error');
+      if(addBtn) addBtn.disabled = false;
+    }
   };
 
   const openPaySupBtn = document.getElementById('openPaySupBtn');
@@ -96,7 +114,11 @@ function renderSuppliers(main){
       handleSupplierRowClick(tr.dataset.supName || '', e);
     };
     tr.ondblclick = () => {
-      openSupplierStatementModal(tr.dataset.supName || '');
+      if(typeof openSupplierStatementModal === 'function'){
+        openSupplierStatementModal(tr.dataset.supName || '');
+      } else {
+        openSupplierPaymentsHistoryModal(tr.dataset.supName || '');
+      }
     };
   });
   main.querySelectorAll('tr.selectable-row a').forEach(a => {
@@ -117,6 +139,13 @@ function openPaySupplierModal(preselectedName){
 
   const suppliersList = (state.suppliers || []).map(s => (s.Name || s.name || '').trim()).filter(Boolean);
 
+  const _supPayMethods = getActivePaymentMethods().filter(pm => {
+    const idLow = String(pm.id || '').toLowerCase();
+    const nameLow = String(pm.name || '').toLowerCase();
+    return idLow !== 'credit' && idLow !== 'employee_credit' && idLow !== 'split' && !nameLow.includes('آجل') && !nameLow.includes('اجل') && !nameLow.includes('مركب');
+  });
+  const _todayLocal = typeof localDateStr === 'function' ? localDateStr() : new Date().toISOString().slice(0,10);
+
   overlay.innerHTML = `
     <div class="modal-content" style="max-width:480px;">
       <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:14px;">
@@ -133,27 +162,28 @@ function openPaySupplierModal(preselectedName){
           <option value="">-- اختر من قائمة الموردين --</option>
           ${suppliersList.map(name => `<option value="${escapeHtml(name)}" ${preselectedName === name ? 'selected' : ''}>${escapeHtml(name)}</option>`).join('')}
         </select>
+        <div id="paySupBalanceHint" style="font-size:11px;color:var(--ink-secondary);margin-top:4px;"></div>
       </div>
 
       <div class="grid2">
         <div class="field">
           <label>المبلغ المدفوع (ج.م) *</label>
-          <input id="paySupAmount" type="number" class="mono font-bold" placeholder="0" style="font-size:16px;direction:ltr;text-align:right;">
+          <input id="paySupAmount" type="number" step="any" min="0.01" class="mono font-bold" placeholder="0" style="font-size:16px;direction:ltr;text-align:right;">
         </div>
         <div class="field">
           <label>تاريخ السداد *</label>
-          <input id="paySupDate" type="date" value="${new Date().toISOString().slice(0,10)}">
+          <input id="paySupDate" type="date" value="${_todayLocal}">
         </div>
       </div>
 
-      <!-- طرق الدفع المتاحة مطابقة لنقطة البيع POS -->
+      <!-- طرق الدفع المتاحة (نقدي / بنكي / محفظة — يمنع الآجل في سند الصرف) -->
       <div class="pos-pay-section" style="margin-bottom:14px;">
         <label style="font-size:11.5px;font-weight:800;color:var(--ink);display:block;margin-bottom:6px;">
           ${getSvgIcon('creditCard', 14)} طريقة الدفع للمورد:
         </label>
         <div class="pos-pay-grid" id="supPayGrid">
-          ${getActivePaymentMethods().map(pm => `
-            <div class="pos-pay-btn ${pm.id==='cash'?'selected':''}" data-suppaymethod="${escapeHtml(pm.id)}">
+          ${_supPayMethods.map((pm, idx) => `
+            <div class="pos-pay-btn ${idx===0?'selected':''}" data-suppaymethod="${escapeHtml(pm.id)}">
               <span>${getSvgIcon(pm.id==='card'?'creditCard':(pm.id==='instapay'?'refresh':(pm.id==='vodafone'?'phone':'dollar')), 14)}</span>
               <span>${escapeHtml(pm.name)}</span>
             </div>
@@ -183,6 +213,20 @@ function openPaySupplierModal(preselectedName){
   overlay.querySelector('#closePaySupModal').onclick = () => overlay.remove();
   overlay.querySelector('#cancelPaySupModal').onclick = () => overlay.remove();
 
+  if(_supPayMethods.length > 0) curMethod = _supPayMethods[0].id;
+  function updateSupBalanceHint(){
+    const name = (overlay.querySelector('#paySupSelect').value || '').trim();
+    const hint = overlay.querySelector('#paySupBalanceHint');
+    if(!hint) return;
+    if(!name){ hint.textContent = ''; return; }
+    const bal = typeof getSupplierLiveBalance === 'function' ? getSupplierLiveBalance(name) : 0;
+    hint.innerHTML = bal > 0
+      ? `الرصيد المستحق للمورد حالياً: <b class="mono" style="color:var(--red);">${bal.toLocaleString()} ج.م</b>`
+      : (bal < 0 ? `دفعة مسددة بالزيادة: <b class="mono" style="color:var(--green);">${Math.abs(bal).toLocaleString()} ج.م</b>` : `حساب المورد خالص حالياً (<b>0 ج.م</b>)`);
+  }
+  overlay.querySelector('#paySupSelect').onchange = updateSupBalanceHint;
+  updateSupBalanceHint();
+
   overlay.querySelectorAll('#supPayGrid .pos-pay-btn').forEach(btn => {
     btn.onclick = () => {
       overlay.querySelectorAll('#supPayGrid .pos-pay-btn').forEach(b => b.classList.remove('selected'));
@@ -193,8 +237,8 @@ function openPaySupplierModal(preselectedName){
 
   overlay.querySelector('#savePaySupBtn').onclick = async () => {
     const supName = overlay.querySelector('#paySupSelect').value.trim();
-    const amount = Number(overlay.querySelector('#paySupAmount').value);
-    const date = overlay.querySelector('#paySupDate').value;
+    const amount = typeof round2 === 'function' ? round2(Number(overlay.querySelector('#paySupAmount').value)) : Number(overlay.querySelector('#paySupAmount').value);
+    const date = overlay.querySelector('#paySupDate').value || _todayLocal;
     const ref = overlay.querySelector('#paySupRef').value.trim();
     const notes = overlay.querySelector('#paySupNotes').value.trim();
 
@@ -202,13 +246,32 @@ function openPaySupplierModal(preselectedName){
       showToast('يرجى اختيار المورد أولاً', 'error');
       return;
     }
-    if(!amount || amount <= 0){
-      showToast('يرجى إدخال مبلغ صحيح', 'error');
+    if(!Number.isFinite(amount) || amount <= 0){
+      showToast('يرجى إدخال مبلغ صحيح أكبر من صفر', 'error');
       return;
     }
 
-    const pmObj = getActivePaymentMethods().find(x => x.id === curMethod) || { name: 'نقدي (كاش)' };
+    // Block credit/deferred method in supplier payment voucher (would create Dr 2101 / Cr 2101)
+    const pmObj = _supPayMethods.find(x => x.id === curMethod) || _supPayMethods[0] || { id: 'cash', name: 'نقدي (كاش)' };
     const payMethodName = pmObj.name;
+    const pLow = String(payMethodName).toLowerCase();
+    if(pLow.includes('آجل') || pLow.includes('اجل') || pmObj.id === 'credit'){
+      showToast('لا يمكن تسجيل سند صرف لمورد بطريقة دفع آجل — اختر نقدي أو بنك/محفظة', 'error');
+      return;
+    }
+
+    // Warn on overpayment relative to live supplier balance
+    const liveBal = typeof getSupplierLiveBalance === 'function' ? getSupplierLiveBalance(supName) : 0;
+    if(amount > liveBal + 0.005){
+      const okOver = await openConfirmModal({
+        title: 'تنبيه: المبلغ يتجاوز المستحق للمورد',
+        message: `الرصيد المستحق حالياً للمورد (${escapeHtml(supName)}) هو <b>${Math.max(0, liveBal).toLocaleString()} ج.م</b> بينما المبلغ المدخل <b>${amount.toLocaleString()} ج.م</b>.<br><br>هل تريد تسجيل دفعة مقدمة / رصيد دائن بالزيادة؟`,
+        confirmText: 'متابعة السداد',
+        cancelText: 'تعديل المبلغ',
+        confirmClass: 'btn-warning'
+      });
+      if(!okOver) return;
+    }
 
     const saveBtn = overlay.querySelector('#savePaySupBtn');
     saveBtn.disabled = true;
@@ -216,8 +279,8 @@ function openPaySupplierModal(preselectedName){
 
     const fullTitle = `سداد مورد: ${supName}${ref ? ' (' + ref + ')' : ''}`;
     const expObj = {
-      ID: 'exp_sup_' + Date.now(),
-      Date: date || new Date().toISOString().slice(0,10),
+      ID: 'exp_sup_' + Date.now() + '_' + Math.floor(Math.random()*100),
+      Date: date,
       Title: fullTitle,
       Amount: amount,
       Type: 'out',
@@ -229,30 +292,69 @@ function openPaySupplierModal(preselectedName){
       By: state.user ? state.user.name : 'نظام'
     };
 
+    const expBackup = JSON.parse(JSON.stringify(state.expenses || []));
+    const purBackup = JSON.parse(JSON.stringify(state.purchases || []));
+
     try {
-      await saveExpenseRemote(expObj);
+      const expRes = await saveExpenseRemote(expObj);
+      if(expRes && expRes.ok === false && !(expRes.queued || expRes.offline)){
+        throw new Error(expRes.error || 'تعذر حفظ سند الصرف على الخادم');
+      }
+      const isQueued = !!(expRes && (expRes.queued || expRes.offline));
 
       // Auto Journal Entry for Supplier Payment:
       // Dr. 2101 (الموردون والدائنون) / Cr. 1101 (الخزينة) or 1102 (البنك والمحافظ)
-      const pLow = String(payMethodName).toLowerCase();
       const isBank = pLow.includes('فيزا') || pLow.includes('card') || pLow.includes('انستاباي') || pLow.includes('إنستاباي') || pLow.includes('instapay') || pLow.includes('محفظ') || pLow.includes('فودافون');
-      const isCredit = pLow.includes('آجل') || pLow.includes('اجل');
-      const creditAccCode = isCredit ? '2101' : (isBank ? '1102' : '1101');
-      const creditAccName = isCredit ? 'الموردون والدائنون (شيك/كمبيالة)' : (isBank ? 'البنك والحسابات الإلكترونية والمحافظ' : 'الخزينة الرئيسية (النقدية)');
+      const creditAccCode = isBank ? '1102' : '1101';
+      const creditAccName = isBank ? 'البنك والحسابات الإلكترونية والمحافظ' : 'الخزينة الرئيسية (النقدية)';
 
-      recordAutoJournalEntry(
-        `سند صرف وسداد مورد (${supName}) - [${payMethodName}]`,
-        'SupplierPayment',
-        expObj.ID,
-        [
-          { AccountCode: '2101', AccountName: 'الموردون والدائنون', Debit: amount, Credit: 0, Notes: `سداد للمورد: ${supName}` },
-          { AccountCode: creditAccCode, AccountName: creditAccName, Debit: 0, Credit: amount, Notes: `صرف عبر ${payMethodName}` }
-        ]
-      ).catch(e=>{});
+      let jeWarning = '';
+      try {
+        const jeRes = await recordAutoJournalEntry(
+          `سند صرف وسداد مورد (${supName}) - [${payMethodName}]`,
+          'SupplierPayment',
+          expObj.ID,
+          [
+            { AccountCode: '2101', AccountName: 'الموردون والدائنون', Debit: amount, Credit: 0, Notes: `سداد للمورد: ${supName}` },
+            { AccountCode: creditAccCode, AccountName: creditAccName, Debit: 0, Credit: amount, Notes: `صرف عبر ${payMethodName}` }
+          ]
+        );
+        if(jeRes && jeRes.ok === false && !(jeRes.queued || jeRes.offline)){
+          jeWarning = jeRes.error || 'تعذر ترحيل قيد اليومية';
+        }
+      } catch(jeErr){
+        jeWarning = (jeErr && jeErr.message) || String(jeErr);
+      }
+
+      // FIFO allocation against open purchases for this supplier so invoice remaining balances stay accurate
+      let remainingToAllocate = amount;
+      const openPurchases = (state.purchases || []).filter(p =>
+        String(p.Supplier || '').trim().toLowerCase() === supName.toLowerCase() &&
+        Number(p.Total || 0) > Number(p.AmountPaid != null ? p.AmountPaid : p.Total) + 0.005
+      ).sort((a, b) => String(a.Date || '').localeCompare(String(b.Date || '')));
+      for(const op of openPurchases){
+        if(remainingToAllocate <= 0.005) break;
+        const tot = Number(op.Total || 0);
+        const curPaid = Number(op.AmountPaid != null ? op.AmountPaid : 0);
+        const owed = Math.max(0, tot - curPaid);
+        const applied = Math.min(owed, remainingToAllocate);
+        op.AmountPaid = typeof round2 === 'function' ? round2(curPaid + applied) : (curPaid + applied);
+        if(op.AmountPaid >= tot - 0.005) op.Status = 'Billed/Paid';
+        remainingToAllocate -= applied;
+      }
+      if(openPurchases.length > 0){
+        setCache('purchases', state.purchases);
+      }
 
       recordAuditLog('سند صرف مورد', 'الموردين', `تم تسجيل سند صرف لمورد: ${supName} بقيمة ${amount} ج.م بطريقة [${payMethodName}]`, expObj.ID);
 
-      showToast(`تم تسجيل سداد ${amount.toLocaleString()} ج.م للمورد (${supName}) بنجاح`, 'success');
+      if(jeWarning){
+        showToast(`تم تسجيل سند الصرف لكن تعذر ترحيل القيد المحاسبي: ${jeWarning}`, 'warning', 6000);
+      } else if(isQueued){
+        showToast(`حُفظ سند سداد ${amount.toLocaleString()} ج.م للمورد (${supName}) في طابور المزامنة`, 'warning');
+      } else {
+        showToast(`تم تسجيل سداد ${amount.toLocaleString()} ج.م للمورد (${supName}) بنجاح`, 'success');
+      }
       overlay.remove();
       const main = document.getElementById('main');
       if(state.invHubTab === 'suppliers') renderSuppliers(main);
@@ -270,6 +372,8 @@ function openPaySupplierModal(preselectedName){
         }
       }, 100);
     } catch(err) {
+      state.expenses = expBackup; setCache('expenses', state.expenses);
+      state.purchases = purBackup; setCache('purchases', state.purchases);
       showToast('حدث خطأ أثناء حفظ السند: ' + (err.message || err), 'error');
       saveBtn.disabled = false;
       saveBtn.textContent = 'تسجيل سند الصرف بالخزينة';
@@ -504,19 +608,31 @@ function renderPurchases(main){
           <thead>
             <tr>
               <th style="width:120px;">التاريخ</th>
-              <th style="width:180px;">المورد</th>
-              <th style="min-width:240px;">الأصناف والمحتوى</th>
-              <th style="width:130px;">الإجمالي</th>
-              <th style="width:130px;">المدفوع</th>
-              <th style="width:130px;">المتبقي (آجل)</th>
+              <th style="width:170px;">المورد</th>
+              <th style="min-width:220px;">الأصناف والمحتوى</th>
+              <th style="width:110px;text-align:center;">الحالة</th>
+              <th style="width:120px;">الإجمالي</th>
+              <th style="width:120px;">المدفوع</th>
+              <th style="width:120px;">المتبقي (آجل)</th>
             </tr>
           </thead>
           <tbody>
             ${state.purchases.slice().reverse().map(p=>{
               const tot = Number(p.Total||0);
+              const tax = Number(p.TaxAmount||0);
               const paid = Number(p.AmountPaid!=null?p.AmountPaid:tot);
               const rem = Math.max(0, tot - paid);
               const isSelected = String(state.selectedPurchaseId) === String(p.ID);
+              const st = String(p.Status || 'Billed');
+              const stBadge = st === 'PO'
+                ? '<span class="badge" style="background:#fef3c7;color:#92400e;font-size:10.5px;">طلب شراء PO</span>'
+                : (st === 'GRN'
+                  ? '<span class="badge" style="background:#dbeafe;color:#1e40af;font-size:10.5px;">استلام GRN</span>'
+                  : (st === 'Cancelled' || st === 'ملغاة'
+                    ? '<span class="badge" style="background:#fee2e2;color:#991b1b;font-size:10.5px;">ملغاة</span>'
+                    : (st === 'Billed/Paid' || rem <= 0.005
+                      ? '<span class="badge" style="background:#dcfce7;color:#166534;font-size:10.5px;">مفوترة وخالصة</span>'
+                      : '<span class="badge" style="background:#eff6ff;color:#1d4ed8;font-size:10.5px;">فاتورة مورد</span>')));
               return `
                 <tr class="selectable-row ${isSelected ? 'selected-row' : ''}" data-purchase-id="${escapeHtml(String(p.ID || ''))}" style="cursor:pointer;">
                   <td>
@@ -527,7 +643,8 @@ function renderPurchases(main){
                   </td>
                   <td><b>${escapeHtml(p.Supplier||'')}</b></td>
                   <td style="font-size:12px;color:var(--ink-secondary);">${escapeHtml(p.ItemsSummary||'')}</td>
-                  <td class="mono font-bold">${tot.toLocaleString()} ج.م</td>
+                  <td style="text-align:center;">${stBadge}</td>
+                  <td class="mono font-bold">${tot.toLocaleString()} ج.م${tax > 0 ? `<div style="font-size:10px;color:var(--ink-secondary);font-weight:normal;">ضريبة: ${tax.toLocaleString()}</div>` : ''}</td>
                   <td class="mono" style="color:var(--green);">${paid.toLocaleString()} ج.م</td>
                   <td class="mono font-bold" style="color:${rem>0?'var(--red)':'var(--ink-secondary)'};">${rem>0 ? rem.toLocaleString() + ' ج.م' : 'خالص'}</td>
                 </tr>
@@ -573,31 +690,75 @@ function openNewPurchaseModal(){
 
   const suppliersList = state.suppliers || [];
   const inventoryList = state.inventory || [];
+  const whNames = (state.warehouses || ['المخزن الرئيسي', 'المعرض', 'ورشة الصيانة', 'عهدة الفني الميداني']).map(w => typeof w === 'string' ? w : w.name);
+  const invCats = (typeof INVENTORY_CATEGORIES !== 'undefined' && Array.isArray(INVENTORY_CATEGORIES)) ? INVENTORY_CATEGORIES : ['صيانة', 'كاميرات', 'كمبيوتر', 'إكسسوار'];
+  const _todayPur = typeof localDateStr === 'function' ? localDateStr() : new Date().toISOString().slice(0,10);
+  const _r2 = (n) => typeof round2 === 'function' ? round2(n) : (Math.round((Number(n)||0)*100)/100);
+  let _purStage = 'Billed'; // Odoo 20 3-way match stage: PO -> GRN -> Billed
+  let _purBusy = false;
 
   let items = [
-    { itemId: '', name: '', qty: 1, purchasePrice: 0 }
+    { itemId: '', name: '', category: invCats[0] || 'صيانة', barcode: '', sku: '', qty: 1, purchasePrice: 0, serials: '' }
   ];
+
+  function renderStageBar(){
+    const steps = [
+      { id: 'PO', label: '1. طلب شراء (PO)' },
+      { id: 'GRN', label: '2. إذن استلام مخزني (GRN)' },
+      { id: 'Billed', label: '3. فاتورة مورد وتوريد (Bill)' }
+    ];
+    const html = typeof renderOdooStatusbar === 'function'
+      ? renderOdooStatusbar(steps, _purStage)
+      : `<div class="odoo-statusbar" style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap;">
+          ${steps.map(st => {
+            const active = st.id === _purStage;
+            return `<button type="button" class="btn btn-xs pur-stage-btn" data-stage="${st.id}" style="font-weight:800;border-radius:999px;padding:4px 12px;border:1px solid ${active?'var(--primary)':'#cbd5e1'};background:${active?'var(--primary)':'#fff'};color:${active?'#fff':'#475569'};">${st.label}</button>`;
+          }).join('')}
+        </div>`;
+    const slot = overlay.querySelector('#purStageBarSlot');
+    if(slot){
+      slot.innerHTML = html;
+      slot.querySelectorAll('.pur-stage-btn').forEach(btn => {
+        btn.onclick = () => {
+          _purStage = btn.dataset.stage;
+          renderStageBar();
+          const saveBtn = overlay.querySelector('#savePurBtn');
+          if(saveBtn){
+            saveBtn.textContent = _purStage === 'PO' ? 'حفظ كطلب شراء (مسودة PO)' : (_purStage === 'GRN' ? 'تأكيد إذن الاستلام المخزني (GRN)' : 'حفظ الفاتورة وتوريد المخزن');
+          }
+        };
+      });
+    }
+  }
 
   function renderRows(){
     const tbody = overlay.querySelector('#purItemsTableBody');
     if(!tbody) return;
     tbody.innerHTML = items.map((it, idx) => `
-      <tr style="border-bottom:1px solid #f1f5f9;">
+      <tr data-pur-row="${idx}" style="border-bottom:1px solid #f1f5f9;">
         <td style="padding:6px;">
           <select class="pur-row-item-select" data-idx="${idx}" style="width:100%;font-size:12px;padding:6px;border:1px solid #cbd5e1;border-radius:4px;">
             <option value="">-- اختر صنف من المخزن أو اكتب يدوياً --</option>
             ${inventoryList.map(inv => `<option value="${escapeHtml(inv.ID)}" ${it.itemId===inv.ID?'selected':''}>${escapeHtml(inv.Name)} (رصيد: ${inv.Quantity||0})</option>`).join('')}
           </select>
-          <input type="text" class="pur-row-item-name" data-idx="${idx}" placeholder="اسم الصنف (إذا كان جديداً)..." value="${escapeHtml(it.name||'')}" style="width:100%;font-size:11.5px;padding:4px 6px;margin-top:4px;border:1px solid #e2e8f0;border-radius:4px;display:${it.itemId?'none':'block'};">
+          <div style="display:${it.itemId?'none':'grid'};grid-template-columns:1.5fr 1fr 1fr 1fr;gap:4px;margin-top:4px;">
+            <input type="text" class="pur-row-item-name" data-idx="${idx}" placeholder="اسم الصنف الجديد..." value="${escapeHtml(it.name||'')}" style="font-size:11px;padding:4px 6px;border:1px solid #e2e8f0;border-radius:4px;">
+            <select class="pur-row-item-cat" data-idx="${idx}" style="font-size:11px;padding:4px;border:1px solid #e2e8f0;border-radius:4px;">
+              ${invCats.map(c => `<option value="${escapeHtml(c)}" ${(it.category||'صيانة')===c?'selected':''}>${escapeHtml(c)}</option>`).join('')}
+            </select>
+            <input type="text" class="pur-row-item-sku" data-idx="${idx}" placeholder="SKU" value="${escapeHtml(it.sku||'')}" style="font-size:11px;padding:4px 6px;border:1px solid #e2e8f0;border-radius:4px;">
+            <input type="text" class="pur-row-item-bc" data-idx="${idx}" placeholder="باركود" value="${escapeHtml(it.barcode||'')}" style="font-size:11px;padding:4px 6px;border:1px solid #e2e8f0;border-radius:4px;">
+          </div>
+          <input type="text" class="pur-row-serials" data-idx="${idx}" placeholder="سيريالات (اختياري، افصل بفاصلة)..." value="${escapeHtml(it.serials||'')}" style="width:100%;font-size:10.5px;padding:3px 6px;margin-top:3px;border:1px dashed #cbd5e1;border-radius:4px;">
         </td>
         <td style="padding:6px;width:90px;">
-          <input type="number" min="1" step="1" class="pur-row-qty mono" data-idx="${idx}" value="${it.qty}" style="width:100%;text-align:center;font-weight:bold;font-size:13px;padding:6px;border:1px solid #cbd5e1;border-radius:4px;">
+          <input type="number" min="0.01" step="any" class="pur-row-qty mono" data-idx="${idx}" value="${it.qty}" style="width:100%;text-align:center;font-weight:bold;font-size:13px;padding:6px;border:1px solid #cbd5e1;border-radius:4px;">
         </td>
         <td style="padding:6px;width:110px;">
           <input type="number" min="0" step="any" class="pur-row-price mono" data-idx="${idx}" value="${it.purchasePrice||''}" placeholder="سعر الشراء" style="width:100%;text-align:center;font-weight:bold;font-size:13px;padding:6px;border:1px solid #cbd5e1;border-radius:4px;">
         </td>
         <td style="padding:6px;width:110px;text-align:center;font-weight:800;" class="mono pur-row-total">
-          ${(Number(it.qty||0) * Number(it.purchasePrice||0)).toLocaleString()} ج.م
+          ${_r2(Number(it.qty||0) * Number(it.purchasePrice||0)).toLocaleString()} ج.م
         </td>
         <td style="padding:6px;width:40px;text-align:center;">
           ${items.length > 1 ? `<button type="button" class="btn btn-xs btn-red pur-row-del" data-idx="${idx}" title="حذف السطر" style="font-size:16px;line-height:1;">&times;</button>` : ''}
@@ -624,16 +785,26 @@ function openNewPurchaseModal(){
     });
 
     tbody.querySelectorAll('.pur-row-item-name').forEach(inp => {
-      inp.oninput = (e) => {
-        const i = Number(e.target.dataset.idx);
-        items[i].name = e.target.value;
-      };
+      inp.oninput = (e) => { items[Number(e.target.dataset.idx)].name = e.target.value; };
+    });
+    tbody.querySelectorAll('.pur-row-item-cat').forEach(sel => {
+      sel.onchange = (e) => { items[Number(e.target.dataset.idx)].category = e.target.value; };
+    });
+    tbody.querySelectorAll('.pur-row-item-sku').forEach(inp => {
+      inp.oninput = (e) => { items[Number(e.target.dataset.idx)].sku = e.target.value; };
+    });
+    tbody.querySelectorAll('.pur-row-item-bc').forEach(inp => {
+      inp.oninput = (e) => { items[Number(e.target.dataset.idx)].barcode = e.target.value; };
+    });
+    tbody.querySelectorAll('.pur-row-serials').forEach(inp => {
+      inp.oninput = (e) => { items[Number(e.target.dataset.idx)].serials = e.target.value; };
     });
 
     tbody.querySelectorAll('.pur-row-qty').forEach(inp => {
       inp.oninput = (e) => {
         const i = Number(e.target.dataset.idx);
-        items[i].qty = Math.max(1, parseFloat(toEngDigits(e.target.value)) || 1);
+        const val = parseFloat(toEngDigits(e.target.value));
+        items[i].qty = Number.isFinite(val) && val > 0 ? val : 0;
         recalcTotals();
       };
     });
@@ -641,7 +812,8 @@ function openNewPurchaseModal(){
     tbody.querySelectorAll('.pur-row-price').forEach(inp => {
       inp.oninput = (e) => {
         const i = Number(e.target.dataset.idx);
-        items[i].purchasePrice = Math.max(0, parseFloat(toEngDigits(e.target.value)) || 0);
+        const val = parseFloat(toEngDigits(e.target.value));
+        items[i].purchasePrice = Number.isFinite(val) && val >= 0 ? val : 0;
         recalcTotals();
       };
     });
@@ -657,12 +829,32 @@ function openNewPurchaseModal(){
   }
 
   function recalcTotals(){
-    const grandTotal = items.reduce((s, it) => s + (Number(it.qty||0) * Number(it.purchasePrice||0)), 0);
+    let subtotal = 0;
+    items.forEach((it, idx) => {
+      const rowTot = _r2(Number(it.qty||0) * Number(it.purchasePrice||0));
+      subtotal += rowTot;
+      const cell = overlay.querySelector(`tr[data-pur-row="${idx}"] .pur-row-total`);
+      if(cell) cell.textContent = rowTot.toLocaleString() + ' ج.م';
+    });
+    subtotal = _r2(subtotal);
+
+    const vatPctInp = overlay.querySelector('#purVatPercent');
+    const vatPct = vatPctInp ? Math.max(0, Math.min(100, parseFloat(toEngDigits(vatPctInp.value)) || 0)) : 0;
+    const taxAmt = _r2(subtotal * vatPct / 100);
+    const grandTotal = _r2(subtotal + taxAmt);
+
+    const subEl = overlay.querySelector('#purSubtotalVal');
+    if(subEl) subEl.textContent = subtotal.toLocaleString() + ' ج.م';
+    const taxEl = overlay.querySelector('#purTaxVal');
+    if(taxEl) taxEl.textContent = taxAmt.toLocaleString() + ' ج.م';
     const totalEl = overlay.querySelector('#purGrandTotal');
     if(totalEl) totalEl.textContent = grandTotal.toLocaleString() + ' ج.م';
 
     const payMode = overlay.querySelector('#purPayMode').value;
     const paidInp = overlay.querySelector('#purAmountPaid');
+    const partialWrap = overlay.querySelector('#purPartialMethodWrap');
+    if(partialWrap) partialWrap.style.display = (payMode === 'partial') ? 'flex' : 'none';
+
     if(payMode === 'cash_full' || payMode === 'bank_full'){
       paidInp.value = grandTotal;
       paidInp.disabled = true;
@@ -673,8 +865,9 @@ function openNewPurchaseModal(){
       paidInp.disabled = false;
     }
 
-    const paidVal = parseFloat(toEngDigits(paidInp.value)) || 0;
-    const remaining = Math.max(0, grandTotal - paidVal);
+    const rawPaid = parseFloat(toEngDigits(paidInp.value)) || 0;
+    const paidVal = Math.min(grandTotal, Math.max(0, rawPaid));
+    const remaining = Math.max(0, _r2(grandTotal - paidVal));
     const remEl = overlay.querySelector('#purRemaining');
     if(remEl) remEl.textContent = remaining.toLocaleString() + ' ج.م';
   }
@@ -690,8 +883,11 @@ function openNewPurchaseModal(){
       </div>
 
       <div style="padding:16px 20px;overflow-y:auto;flex:1;">
+        <!-- Odoo 20 3-Way Match Statusbar (PO -> GRN -> Vendor Bill) -->
+        <div id="purStageBarSlot" style="margin-bottom:10px;"></div>
+
         <!-- Top Metadata Row -->
-        <div style="display:grid;grid-template-columns:1.5fr 1fr 1fr;gap:12px;margin-bottom:14px;">
+        <div style="display:grid;grid-template-columns:1.5fr 1fr 0.8fr 0.7fr;gap:10px;margin-bottom:14px;">
           <div>
             <label style="font-size:11.5px;font-weight:800;color:#334155;display:block;margin-bottom:4px;">المورد / جهة الشراء *</label>
             <div style="display:flex;gap:6px;">
@@ -699,16 +895,22 @@ function openNewPurchaseModal(){
                 <option value="">-- اختر مورد مسجل --</option>
                 ${suppliersList.map(s => `<option value="${escapeHtml(s.Name)}">${escapeHtml(s.Name)}</option>`).join('')}
               </select>
-              <input type="text" id="purNewSupplierInput" placeholder="أو اكتب اسم مورد جديد..." style="flex:1;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
+              <input type="text" id="purNewSupplierInput" placeholder="أو مورد جديد..." style="flex:1;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;">
             </div>
           </div>
           <div>
-            <label style="font-size:11.5px;font-weight:800;color:#334155;display:block;margin-bottom:4px;">تاريخ الفاتورة *</label>
-            <input type="date" id="purDateInput" value="${new Date().toISOString().slice(0,10)}" style="width:100%;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:12.5px;">
+            <label style="font-size:11.5px;font-weight:800;color:#334155;display:block;margin-bottom:4px;">المخزن المستلم *</label>
+            <select id="purWarehouseSelect" style="width:100%;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:12.5px;font-weight:700;">
+              ${whNames.map(w => `<option value="${escapeHtml(w)}">${escapeHtml(w)}</option>`).join('')}
+            </select>
           </div>
           <div>
-            <label style="font-size:11.5px;font-weight:800;color:#334155;display:block;margin-bottom:4px;">فترة الضمان (شهور)</label>
-            <input type="number" min="0" id="purWarrantyInput" placeholder="مثلاً: 12" style="width:100%;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:12.5px;">
+            <label style="font-size:11.5px;font-weight:800;color:#334155;display:block;margin-bottom:4px;">تاريخ الفاتورة *</label>
+            <input type="date" id="purDateInput" value="${_todayPur}" style="width:100%;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:12.5px;">
+          </div>
+          <div>
+            <label style="font-size:11.5px;font-weight:800;color:#334155;display:block;margin-bottom:4px;">الضمان (شهر)</label>
+            <input type="number" min="0" id="purWarrantyInput" placeholder="12" style="width:100%;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:12.5px;">
           </div>
         </div>
 
@@ -734,7 +936,7 @@ function openNewPurchaseModal(){
         </div>
 
         <!-- Payment and Summary Box -->
-        <div style="background:#f8fafc;border:1.5px solid #e2e8f0;border-radius:8px;padding:14px;display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+        <div style="background:#f8fafc;border:1.5px solid #e2e8f0;border-radius:8px;padding:14px;display:grid;grid-template-columns:1.1fr 0.9fr;gap:16px;">
           <div>
             <label style="font-size:11.5px;font-weight:800;color:#334155;display:block;margin-bottom:4px;">حالة وطريقة السداد *</label>
             <select id="purPayMode" style="width:100%;padding:7px 10px;border:1px solid #cbd5e1;border-radius:6px;font-size:12px;font-weight:700;margin-bottom:8px;">
@@ -743,14 +945,34 @@ function openNewPurchaseModal(){
               <option value="credit_full">شراء آجل بالكامل (على حساب المورد 2101)</option>
               <option value="partial">سداد دفعة مقدمة والباقي آجل</option>
             </select>
-            <div style="display:flex;align-items:center;gap:8px;">
-              <label style="font-size:11.5px;font-weight:700;color:#475569;">المبلغ المسدد الآن:</label>
+            <div id="purPartialMethodWrap" style="display:none;align-items:center;gap:8px;margin-bottom:8px;">
+              <label style="font-size:11px;font-weight:700;color:#475569;white-space:nowrap;">قناة الدفعة:</label>
+              <select id="purPartialMethod" style="flex:1;padding:5px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:11.5px;font-weight:700;">
+                <option value="نقدي">نقدي (الخزينة 1101)</option>
+                <option value="بنك / محفظة إلكترونية">بنكي / إنستاباي / محفظة (1102)</option>
+              </select>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
+              <label style="font-size:11.5px;font-weight:700;color:#475569;white-space:nowrap;">المبلغ المسدد الآن:</label>
               <input type="number" min="0" step="any" id="purAmountPaid" style="flex:1;padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-weight:bold;text-align:center;" class="mono font-bold">
             </div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <label style="font-size:11.5px;font-weight:700;color:#475569;white-space:nowrap;">ضريبة المدخلات % (1105):</label>
+              <input type="number" min="0" max="100" step="any" id="purVatPercent" value="0" style="width:80px;padding:4px 8px;border:1px solid #cbd5e1;border-radius:6px;font-weight:bold;text-align:center;" class="mono">
+              <span style="font-size:10.5px;color:#64748b;">(0% = بدون ضريبة)</span>
+            </div>
           </div>
-          <div style="text-align:left;display:flex;flex-direction:column;justify-content:center;border-right:2px dashed #cbd5e1;padding-right:16px;">
-            <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:6px;">
-              <span style="color:#64748b;font-weight:700;">إجمالي الفاتورة:</span>
+          <div style="text-align:left;display:flex;flex-direction:column;justify-content:center;border-right:2px dashed #cbd5e1;padding-right:16px;gap:5px;">
+            <div style="display:flex;justify-content:space-between;font-size:12px;">
+              <span style="color:#64748b;font-weight:700;">المجموع الفرعي:</span>
+              <span class="mono font-bold" id="purSubtotalVal">0 ج.م</span>
+            </div>
+            <div style="display:flex;justify-content:space-between;font-size:12px;">
+              <span style="color:#64748b;font-weight:700;">ضريبة مدخلات (1105):</span>
+              <span class="mono font-bold" id="purTaxVal">0 ج.م</span>
+            </div>
+            <div style="display:flex;justify-content:space-between;font-size:13px;border-top:1px dashed #cbd5e1;padding-top:4px;">
+              <span style="color:#334155;font-weight:800;">إجمالي الفاتورة:</span>
               <span class="mono font-bold" id="purGrandTotal" style="font-size:16px;color:#0f172a;">0 ج.م</span>
             </div>
             <div style="display:flex;justify-content:space-between;font-size:13px;">
@@ -773,6 +995,7 @@ function openNewPurchaseModal(){
 
   document.body.appendChild(overlay);
 
+  renderStageBar();
   renderRows();
   recalcTotals();
 
@@ -780,13 +1003,15 @@ function openNewPurchaseModal(){
   overlay.querySelector('#cancelPurBtn').onclick = () => overlay.remove();
 
   overlay.querySelector('#purAddItemRowBtn').onclick = () => {
-    items.push({ itemId: '', name: '', qty: 1, purchasePrice: 0 });
+    items.push({ itemId: '', name: '', category: invCats[0] || 'صيانة', barcode: '', sku: '', qty: 1, purchasePrice: 0, serials: '' });
     renderRows();
     recalcTotals();
   };
 
   overlay.querySelector('#purPayMode').onchange = recalcTotals;
   overlay.querySelector('#purAmountPaid').oninput = recalcTotals;
+  const vatInp = overlay.querySelector('#purVatPercent');
+  if(vatInp) vatInp.oninput = recalcTotals;
 
   overlay.querySelector('#purSupplierSelect').onchange = (e) => {
     const customInp = overlay.querySelector('#purNewSupplierInput');
@@ -797,6 +1022,7 @@ function openNewPurchaseModal(){
   };
 
   overlay.querySelector('#savePurBtn').onclick = async () => {
+    if(_purBusy) return;
     const selSup = overlay.querySelector('#purSupplierSelect').value;
     const newSup = overlay.querySelector('#purNewSupplierInput').value.trim();
     const supName = newSup || selSup;
@@ -805,8 +1031,10 @@ function openNewPurchaseModal(){
       return;
     }
 
-    const dateVal = overlay.querySelector('#purDateInput').value || new Date().toISOString().slice(0,10);
+    const targetWarehouse = overlay.querySelector('#purWarehouseSelect')?.value || 'المخزن الرئيسي';
+    const dateVal = overlay.querySelector('#purDateInput').value || _todayPur;
     const warrantyVal = Number(overlay.querySelector('#purWarrantyInput').value || 0);
+    const vatPct = Math.max(0, Math.min(100, parseFloat(toEngDigits(overlay.querySelector('#purVatPercent')?.value || '0')) || 0));
 
     const validItems = items.filter(it => (it.itemId || (it.name && it.name.trim())) && Number(it.qty) > 0 && Number(it.purchasePrice) >= 0);
     if(!validItems.length){
@@ -814,78 +1042,162 @@ function openNewPurchaseModal(){
       return;
     }
 
-    // Auto-create new inventory items if custom item was typed (batched to reduce API calls)
-    const newItemsToSave = [];
-    for(const it of validItems){
-      if(!it.itemId && it.name){
-        const existingInv = (state.inventory||[]).find(x => x.Name.trim().toLowerCase() === it.name.trim().toLowerCase());
-        if(existingInv){
-          it.itemId = existingInv.ID;
-        } else {
-          const newInvItem = {
-            ID: 'inv_' + Date.now() + '_' + Math.floor(Math.random()*1000),
-            Name: it.name.trim(),
-            Category: 'بضائع عامة',
-            Quantity: 0,
-            PurchasePrice: Number(it.purchasePrice||0),
-            SellPrice: Math.round(Number(it.purchasePrice||0) * 1.25)
-          };
-          state.inventory.push(newInvItem);
-          newItemsToSave.push(newInvItem);
-          it.itemId = newInvItem.ID;
-        }
-      }
-    }
-    // Batch save all new items concurrently (instead of N sequential calls)
-    if(newItemsToSave.length > 0){
-      setCache('inventory', state.inventory);
-      Promise.all(newItemsToSave.map(item => apiPost('saveInventoryItem', { data: item }).catch(()=>{}))).catch(()=>{});
-    }
-
-    const grandTotal = validItems.reduce((s, it) => s + (Number(it.qty) * Number(it.purchasePrice)), 0);
+    const subtotal = _r2(validItems.reduce((s, it) => s + (Number(it.qty) * Number(it.purchasePrice)), 0));
+    const taxAmount = _r2(subtotal * vatPct / 100);
+    const grandTotal = _r2(subtotal + taxAmount);
     const rawPaid = parseFloat(toEngDigits(overlay.querySelector('#purAmountPaid').value)) || 0;
-    const paidVal = Math.min(grandTotal, Math.max(0, rawPaid));
+    const paidVal = _purStage === 'PO' ? 0 : Math.min(grandTotal, Math.max(0, rawPaid));
     const payMode = overlay.querySelector('#purPayMode').value;
-    const payMethodName = payMode === 'bank_full' ? 'بنك / محفظة إلكترونية' : (payMode === 'credit_full' ? 'آجل' : 'نقدي');
-
-    const itemsSummary = validItems.map(it => `${it.name} × ${it.qty} (${(it.qty * it.purchasePrice).toLocaleString()} ج.م)`).join('، ');
+    const partialMethod = overlay.querySelector('#purPartialMethod')?.value || 'نقدي';
+    const payMethodName = payMode === 'bank_full'
+      ? 'بنك / محفظة إلكترونية'
+      : (payMode === 'credit_full'
+        ? 'آجل'
+        : (payMode === 'partial' ? partialMethod : 'نقدي'));
 
     const saveBtn = overlay.querySelector('#savePurBtn');
+    _purBusy = true;
     saveBtn.disabled = true;
     saveBtn.textContent = 'جارٍ الحفظ...';
 
-    const purObj = {
-      ID: 'pur_' + Date.now(),
-      Date: dateVal,
-      Supplier: supName,
-      SupplierID: '',
-      ItemsSummary: itemsSummary,
-      Total: grandTotal,
-      AmountPaid: paidVal,
-      PaymentMethod: payMethodName,
-      WarrantyMonths: warrantyVal
-    };
+    // Snapshot state for full rollback on hard server error
+    const invBackup = JSON.parse(JSON.stringify(state.inventory || []));
+    const purBackup = JSON.parse(JSON.stringify(state.purchases || []));
+    const jeBackup = JSON.parse(JSON.stringify(state.journalEntries || []));
+    const serBackup = JSON.parse(JSON.stringify(state.serials || []));
+
+    const purClientRef = 'pur_ref_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+    const purObjId = 'pur_' + Date.now();
+    const newItemsToSave = [];
 
     try {
-      await savePurchaseRemote(purObj, validItems);
-      showToast('تم حفظ فاتورة الشراء وتوريد المخزن بنجاح', 'success');
+      // Auto-create new inventory items only when not a pure PO draft
+      for(const it of validItems){
+        if(!it.itemId && it.name){
+          const existingInv = (state.inventory||[]).find(x => String(x.Name || '').trim().toLowerCase() === it.name.trim().toLowerCase() && (x.Warehouse || 'المخزن الرئيسي') === targetWarehouse);
+          if(existingInv){
+            it.itemId = existingInv.ID;
+          } else {
+            const newInvItem = {
+              ID: 'inv_' + Date.now() + '_' + Math.floor(Math.random()*10000),
+              Name: it.name.trim(),
+              Category: it.category || invCats[0] || 'صيانة',
+              Warehouse: targetWarehouse,
+              Barcode: (it.barcode || '').trim(),
+              SKU: (it.sku || '').trim(),
+              Quantity: 0,
+              MinStock: 2,
+              Unit: 'قطعة',
+              WarrantyMonths: warrantyVal,
+              PurchasePrice: Number(it.purchasePrice||0),
+              SellPrice: Math.round(Number(it.purchasePrice||0) * 1.25)
+            };
+            state.inventory.push(newInvItem);
+            newItemsToSave.push(newInvItem);
+            it.itemId = newInvItem.ID;
+          }
+        }
+      }
+
+      if(newItemsToSave.length > 0 && _purStage !== 'PO'){
+        setCache('inventory', state.inventory);
+        const failedNew = [];
+        const itemResList = await Promise.allSettled(newItemsToSave.map(item => apiPost('saveInventoryItem', { data: item })));
+        itemResList.forEach((r, idx) => {
+          if(r.status === 'rejected' || (r.value && r.value.ok === false && !(r.value.queued || r.value.offline))){
+            failedNew.push(newItemsToSave[idx].Name);
+          }
+        });
+        if(failedNew.length > 0){
+          throw new Error(`تعذر إنشاء الأصناف الجديدة بالمخزن: ${failedNew.join('، ')}`);
+        }
+      }
+
+      const itemsSummary = validItems.map(it => `${it.name} × ${it.qty} (${_r2(it.qty * it.purchasePrice).toLocaleString()} ج.م)`).join('، ');
+      const structuredItems = validItems.map(it => ({
+        itemId: it.itemId,
+        name: it.name,
+        qty: Number(it.qty),
+        purchasePrice: Number(it.purchasePrice),
+        warehouse: targetWarehouse,
+        serials: (it.serials || '').split(/[,،\n]/).map(s => s.trim()).filter(Boolean)
+      }));
+
+      const purObj = {
+        ID: purObjId,
+        clientRef: purClientRef,
+        Date: dateVal,
+        Supplier: supName,
+        SupplierID: '',
+        Warehouse: targetWarehouse,
+        Status: _purStage,
+        ItemsSummary: itemsSummary,
+        ItemsJSON: JSON.stringify(structuredItems),
+        Subtotal: subtotal,
+        TaxPercent: vatPct,
+        TaxAmount: taxAmount,
+        Total: grandTotal,
+        AmountPaid: paidVal,
+        PaymentMethod: payMethodName,
+        WarrantyMonths: warrantyVal
+      };
+
+      const res = await savePurchaseRemote(purObj, structuredItems);
+      if(res && res.ok === false && !(res.queued || res.offline)){
+        throw new Error(res.error || 'فشل حفظ فاتورة الشراء على الخادم');
+      }
+      const isQueued = !!(res && (res.queued || res.offline));
+
+      // Save captured serial numbers for received items
+      if(_purStage !== 'PO' && typeof saveSerialRemote === 'function'){
+        for(const sit of structuredItems){
+          for(const sn of (sit.serials || [])){
+            try {
+              await saveSerialRemote({
+                ItemID: sit.itemId,
+                ItemName: sit.name,
+                Serial: sn,
+                PurchaseID: purObj.ID,
+                WarrantyMonths: warrantyVal,
+                Status: 'In Stock'
+              });
+            } catch(serErr){
+              console.warn('Serial save error on purchase:', serErr);
+            }
+          }
+        }
+      }
+
+      if(isQueued){
+        showToast('تم حفظ فاتورة الشراء في طابور المزامنة (سيتم رفعها عند عودة الاتصال)', 'warning');
+      } else {
+        showToast(_purStage === 'PO' ? 'تم حفظ طلب الشراء (PO) بنجاح' : 'تم حفظ فاتورة الشراء وتوريد المخزن بنجاح', 'success');
+      }
       overlay.remove();
       const main = document.getElementById('main');
       if(main) renderPurchases(main);
 
-      setTimeout(async () => {
-        const ok = await openConfirmModal({
-          title: 'طباعة ملصقات الباركود',
-          message: 'تم توريد أصناف الفاتورة بنجاح.<br><br>هل ترغب في فتح نافذة طباعة ملصقات الباركود لهذه الأصناف المشتراة؟',
-          confirmText: 'فتح نافذة الطباعة',
-          cancelText: 'لاحقاً'
-        });
-        if(ok){
-          openInvoiceBarcodePrintModal('purchase', purObj.ID);
-        }
-      }, 200);
+      if(_purStage !== 'PO'){
+        setTimeout(async () => {
+          const ok = await openConfirmModal({
+            title: 'طباعة ملصقات الباركود',
+            message: 'تم توريد أصناف الفاتورة بنجاح.<br><br>هل ترغب في فتح نافذة طباعة ملصقات الباركود لهذه الأصناف المشتراة؟',
+            confirmText: 'فتح نافذة الطباعة',
+            cancelText: 'لاحقاً'
+          });
+          if(ok){
+            openInvoiceBarcodePrintModal('purchase', purObj.ID);
+          }
+        }, 200);
+      }
     } catch(err) {
-      showToast('حدث خطأ أثناء حفظ الفاتورة: ' + (err.message || err), 'error');
+      // Full rollback on failure — prevents duplicate stock/AP/GL on retry!
+      state.inventory = invBackup; setCache('inventory', state.inventory);
+      state.purchases = purBackup; setCache('purchases', state.purchases);
+      state.journalEntries = jeBackup; setCache('journal', state.journalEntries);
+      state.serials = serBackup; setCache('serials', state.serials);
+      showToast('حدث خطأ أثناء حفظ الفاتورة (تم التراجع محلياً لمنع التكرار): ' + (err.message || err), 'error');
+      _purBusy = false;
       saveBtn.disabled = false;
       saveBtn.textContent = 'حفظ الفاتورة وتوريد المخزن';
     }

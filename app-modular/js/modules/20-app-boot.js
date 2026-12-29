@@ -105,7 +105,156 @@
   }
 })();
 
-Promise.resolve().then(() => init()).catch(err => {
+/* ---------------- Sync v3 IndexedDB Hydration (Zero White-Screen Boot) ---------------- */
+let _idbBootHydrationPromise = null;
+
+function _mergeIdbSettingsIntoState(rawSettings) {
+  if (!rawSettings || typeof state === 'undefined' || !state) return false;
+  const preservedGeminiKey = (state.settings && state.settings.gemini && state.settings.gemini.apiKey)
+    || (typeof sessionStorage !== 'undefined' ? sessionStorage.getItem('microtech_gemini_api_key') || '' : '');
+
+  let nextObj = null;
+  if (Array.isArray(rawSettings)) {
+    if (!rawSettings.length) return false;
+    nextObj = {};
+    for (const row of rawSettings) {
+      if (!row || typeof row !== 'object') continue;
+      if (row.Key !== undefined) {
+        let v = row.Value;
+        if (typeof v === 'string' && (v.startsWith('{') || v.startsWith('['))) {
+          try { v = JSON.parse(v); } catch (parseErr) { console.warn('[boot:idb] settings parse skipped for', row.Key, parseErr); }
+        }
+        nextObj[row.Key] = v;
+      } else if (row._id === 'settings' || row.shopName !== undefined) {
+        Object.assign(nextObj, row);
+      }
+    }
+  } else if (typeof rawSettings === 'object') {
+    nextObj = Object.assign({}, rawSettings);
+  }
+
+  if (!nextObj || Object.keys(nextObj).length === 0) return false;
+  delete nextObj._id;
+  delete nextObj._pk;
+  delete nextObj.geminiApiKey;
+  state.settings = Object.assign({}, state.settings || {}, nextObj);
+  if (preservedGeminiKey) {
+    state.settings.gemini = Object.assign({}, state.settings.gemini || {}, { apiKey: preservedGeminiKey });
+  }
+  return true;
+}
+
+function hydrateStateFromIdb() {
+  if (_idbBootHydrationPromise) return _idbBootHydrationPromise;
+  if (typeof IDBStore === 'undefined' || !IDBStore || typeof IDBStore.initIdbStore !== 'function') {
+    return Promise.resolve({ ok: false, backend: 'legacy', hydratedCount: 0 });
+  }
+
+  _idbBootHydrationPromise = (async () => {
+    try {
+      const initRes = await IDBStore.initIdbStore();
+      if (typeof IDBStore.getAllCollections !== 'function') {
+        return { ok: Boolean(initRes && initRes.ok), backend: (initRes && initRes.backend) || 'indexeddb', hydratedCount: 0 };
+      }
+
+      const collections = await IDBStore.getAllCollections();
+      if (!collections || typeof collections !== 'object') {
+        return { ok: Boolean(initRes && initRes.ok), backend: (initRes && initRes.backend) || 'indexeddb', hydratedCount: 0 };
+      }
+
+      const nonEmptyRequiredKeys = new Set(['users', 'accounts']);
+      const arrayKeys = [
+        'receipts', 'customers', 'technicians', 'payments', 'inventory', 'sales',
+        'returns', 'quotations', 'services', 'purchases', 'purchaseReturns',
+        'suppliers', 'serials', 'bundleItems', 'stocktakeSessions', 'stocktakeLines',
+        'warehouseTransfers', 'supplierPayments', 'expenses', 'accounts',
+        'journalEntries', 'invoices', 'users', 'cctvSites', 'cctvProjects',
+        'cctvDevices', 'cctvVisits', 'cctvContracts', 'cctvMilestones',
+        'employeeAdvances', 'employeeAdvanceRepayments', 'payrollRuns',
+        'shifts', 'authRequests'
+      ];
+
+      let hydratedCount = 0;
+      for (const key of arrayKeys) {
+        const val = collections[key];
+        if (!Array.isArray(val)) continue;
+        if (val.length > 0) {
+          state[key] = val;
+          hydratedCount++;
+        } else if (!nonEmptyRequiredKeys.has(key) && (!Array.isArray(state[key]) || state[key].length === 0)) {
+          state[key] = [];
+        }
+      }
+
+      if (collections.settings && _mergeIdbSettingsIntoState(collections.settings)) {
+        hydratedCount++;
+      }
+
+      if (hydratedCount > 0) {
+        if (typeof recoverAndSyncAllCustomerPhones === 'function') {
+          try { recoverAndSyncAllCustomerPhones(false, true); } catch (recErr) { console.warn('[boot:idb] phone reconcile:', recErr); }
+        }
+        if (typeof updateNotificationBellBadge === 'function') {
+          try { updateNotificationBellBadge(); } catch (bellErr) { console.warn('[boot:idb] bell badge:', bellErr); }
+        }
+        if (typeof applyThemeAndAppearance === 'function') {
+          try { applyThemeAndAppearance(); } catch (thErr) { console.warn('[boot:idb] theme apply:', thErr); }
+        }
+      }
+
+      return {
+        ok: true,
+        backend: (initRes && initRes.backend) || 'indexeddb',
+        migrated: Boolean(initRes && initRes.migrated),
+        hydratedCount
+      };
+    } catch (err) {
+      console.warn('[boot:idb] IDBStore init/hydration failed, continuing with localStorage fallback:', err);
+      return { ok: false, backend: 'memory', hydratedCount: 0, error: err && err.message ? err.message : String(err) };
+    }
+  })();
+
+  return _idbBootHydrationPromise;
+}
+window.hydrateStateFromIdb = hydrateStateFromIdb;
+
+async function bootMicroErp() {
+  let idbTask = null;
+  let idbFinishedBeforeInit = false;
+
+  if (typeof IDBStore !== 'undefined' && IDBStore && typeof IDBStore.initIdbStore === 'function') {
+    idbTask = hydrateStateFromIdb().then((res) => {
+      return res;
+    });
+    // Bounded wait (250ms) so fast IDB hydration populates state before first paint
+    // without EVER blocking UI render or causing a white screen.
+    const raceToken = await Promise.race([
+      idbTask.then(() => 'ready'),
+      new Promise(resolve => setTimeout(() => resolve('timeout'), 250))
+    ]);
+    idbFinishedBeforeInit = (raceToken === 'ready');
+  }
+
+  await init();
+
+  if (idbTask && !idbFinishedBeforeInit) {
+    idbTask.then((res) => {
+      if (res && res.hydratedCount > 0) {
+        const ae = typeof document !== 'undefined' ? document.activeElement : null;
+        const isTyping = ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT');
+        const modalOpen = typeof document !== 'undefined' && !!document.querySelector('.modal-overlay, .modal-backdrop, .odoo-bm-overlay');
+        if (!isTyping && !modalOpen && !state.draft && typeof render === 'function') {
+          render();
+        }
+      }
+      if (typeof updateSyncStatusPill === 'function') updateSyncStatusPill();
+    }).catch(err => {
+      console.warn('[boot:idb] late hydration settlement warning:', err);
+    });
+  }
+}
+
+Promise.resolve().then(() => bootMicroErp()).catch(err => {
   console.error('[boot] Fatal init() error:', err);
   try {
     if(typeof showToast === 'function'){

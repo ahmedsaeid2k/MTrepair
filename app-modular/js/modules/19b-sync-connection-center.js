@@ -16,8 +16,408 @@
     saveJournalEntry: 'قيد محاسبي',
     savePurchase: 'فاتورة مشتريات',
     saveProject: 'مشروع كاميرات',
-    saveServiceVisit: 'زيارة صيانة كاميرات'
+    saveServiceVisit: 'زيارة صيانة كاميرات',
+    saveShift: 'وردية كاشير',
+    saveAuthRequest: 'طلب تصريح حذف',
+    resolveAuthRequest: 'اعتماد تصريح حذف'
   };
+
+  const COLLECTION_LABELS_AR = {
+    receipts: 'إيصالات الصيانة',
+    customers: 'العملاء',
+    technicians: 'الفنيون',
+    settings: 'إعدادات النظام',
+    payments: 'المدفوعات والمقبوضات',
+    inventory: 'المخزون والأصناف',
+    sales: 'مبيعات POS',
+    returns: 'مرتجعات المبيعات',
+    quotations: 'عروض الأسعار',
+    services: 'الخدمات',
+    purchases: 'فواتير المشتريات',
+    purchaseReturns: 'مرتجعات المشتريات',
+    suppliers: 'الموردون',
+    serials: 'الأرقام التسلسلية',
+    bundleItems: 'مجموعات الأصناف',
+    stocktakeSessions: 'جلسات الجرد',
+    stocktakeLines: 'بنود الجرد',
+    warehouseTransfers: 'التحويلات المخزنية',
+    supplierPayments: 'مدفوعات الموردين',
+    expenses: 'المصروفات',
+    accounts: 'شجرة الحسابات',
+    journalEntries: 'قيود اليومية',
+    invoices: 'الفواتير الرسمية',
+    users: 'المستخدمون',
+    cctvSites: 'مواقع الكاميرات',
+    cctvProjects: 'مشاريع الكاميرات',
+    cctvDevices: 'أجهزة الكاميرات',
+    cctvVisits: 'زيارات صيانة الكاميرات',
+    cctvContracts: 'عقود الصيانة',
+    cctvMilestones: 'مراحل المشاريع',
+    employeeAdvances: 'سلف الموظفين',
+    employeeAdvanceRepayments: 'سداد سلف الموظفين',
+    payrollRuns: 'مسير الرواتب',
+    shifts: 'ورديات الكاشير',
+    authRequests: 'تصاريح الحذف'
+  };
+
+  const FIELD_LABELS_AR = {
+    cost: 'تكلفة الصيانة',
+    Cost: 'التكلفة',
+    partsCost: 'تكلفة قطع الغيار',
+    PartsCost: 'تكلفة قطع الغيار',
+    deposit: 'العربون / المدفوع',
+    Deposit: 'العربون / المدفوع',
+    refunded: 'المبلغ المرتجع',
+    Refunded: 'المبلغ المرتجع',
+    total: 'الإجمالي',
+    Total: 'الإجمالي',
+    quantity: 'الكمية',
+    Quantity: 'الكمية',
+    amountPaid: 'المبلغ المدفوع',
+    AmountPaid: 'المبلغ المدفوع',
+    Amount: 'المبلغ',
+    amount: 'المبلغ',
+    Remaining: 'المتبقي',
+    PurchasePrice: 'سعر الشراء (WAC)',
+    SellPrice: 'سعر البيع',
+    Debt: 'المديونية',
+    Salary: 'الراتب',
+    LinesJSON: 'بنود القيد المحاسبي',
+    TotalDebit: 'إجمالي المدين',
+    TotalCredit: 'إجمالي الدائن',
+    status: 'الحالة',
+    Status: 'الحالة',
+    notes: 'ملاحظات',
+    Notes: 'ملاحظات',
+    faultNotes: 'ملاحظات الفحص والعطل',
+    technician: 'الفني المسؤول',
+    Technician: 'الفني المسؤول',
+    name: 'الاسم',
+    Name: 'الاسم',
+    phone: 'رقم الهاتف',
+    Phone: 'رقم الهاتف',
+    deliveryDate: 'موعد التسليم',
+    warranty: 'الضمان'
+  };
+
+  const FALLBACK_FINANCIAL_FIELDS = new Set([
+    'cost', 'Cost', 'total', 'Total', 'quantity', 'Quantity',
+    'amountPaid', 'AmountPaid', 'deposit', 'Deposit', 'refunded', 'Refunded',
+    'partsCost', 'PartsCost', 'LinesJSON', 'PurchasePrice', 'SellPrice',
+    'Remaining', 'TotalDebit', 'TotalCredit', 'Amount', 'amount', 'Salary', 'Debt'
+  ]);
+
+  function isFinancialField(fieldName) {
+    if (typeof SyncConflicts !== 'undefined' && SyncConflicts && Array.isArray(SyncConflicts.FINANCIAL_CONFLICT_FIELDS)) {
+      return SyncConflicts.FINANCIAL_CONFLICT_FIELDS.includes(fieldName);
+    }
+    return FALLBACK_FINANCIAL_FIELDS.has(fieldName);
+  }
+
+  function formatBytesDrawer(bytes) {
+    const n = Number(bytes || 0);
+    if (!Number.isFinite(n) || n <= 0) return '0 KB';
+    if (n >= 1024 * 1024 * 1024) return (n / (1024 * 1024 * 1024)).toFixed(2) + ' GB';
+    if (n >= 1024 * 1024) return (n / (1024 * 1024)).toFixed(2) + ' MB';
+    return Math.max(1, Math.round(n / 1024)) + ' KB';
+  }
+
+  function isValidGasUrlDrawer(url) {
+    const clean = String(url || '').trim();
+    if (!clean) return false;
+    if (typeof isValidGasWebAppUrlStrict === 'function') return isValidGasWebAppUrlStrict(clean);
+    if (typeof isValidGasWebAppUrl === 'function') return isValidGasWebAppUrl(clean);
+    return /^https:\/\/script\.google\.com\/macros\/(?:u\/\d+\/)?s\/[A-Za-z0-9_-]{20,}\/exec$/.test(clean);
+  }
+
+  function buildSetupCodeDrawer(url, shopName) {
+    if (typeof buildDeviceSetupCode === 'function') {
+      try { return buildDeviceSetupCode(url, { shopName: shopName || '' }); } catch (err) { console.warn('[drawer] buildDeviceSetupCode:', err); }
+    }
+    const payload = JSON.stringify({ v: 3, u: String(url || '').trim(), s: String(shopName || '').trim() });
+    const bytes = new TextEncoder().encode(payload);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return 'MERP3:' + btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function parseSetupCodeDrawer(rawCode) {
+    const clean = String(rawCode || '').trim();
+    if (typeof parseDeviceSetupCode === 'function') {
+      try { return parseDeviceSetupCode(clean); } catch (err) { console.warn('[drawer] parseDeviceSetupCode:', err); }
+    }
+    if (!clean.startsWith('MERP3:')) return { ok: false, error: 'يجب أن يبدأ الكود بـ MERP3:' };
+    try {
+      let b64 = clean.slice(6).replace(/-/g, '+').replace(/_/g, '/');
+      while (b64.length % 4 !== 0) b64 += '=';
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const json = JSON.parse(new TextDecoder().decode(bytes));
+      if (!json || Number(json.v) !== 3 || !isValidGasUrlDrawer(json.u)) {
+        return { ok: false, error: 'كود الربط لا يحتوي على رابط Google Apps Script صالح' };
+      }
+      return { ok: true, url: String(json.u).trim(), shopName: String(json.s || '').trim() };
+    } catch (err) {
+      return { ok: false, error: 'تعذر فك تشفير كود الربط' };
+    }
+  }
+
+  async function fetchUnresolvedConflicts() {
+    try {
+      if (typeof SyncEngineV3 !== 'undefined' && SyncEngineV3 && typeof SyncEngineV3.listConflicts === 'function') {
+        const list = await Promise.resolve(SyncEngineV3.listConflicts('unresolved'));
+        if (Array.isArray(list)) return list.filter(c => !c.status || c.status !== 'resolved');
+      }
+      if (typeof IDBStore !== 'undefined' && IDBStore && typeof IDBStore.listConflicts === 'function') {
+        const list = await IDBStore.listConflicts('unresolved');
+        if (Array.isArray(list)) return list.filter(c => !c.status || c.status !== 'resolved');
+      }
+    } catch (err) {
+      console.warn('[sync-center] fetchUnresolvedConflicts error:', err);
+    }
+    return [];
+  }
+
+  function formatConflictValHtml(val) {
+    if (val === null || val === undefined || val === '') {
+      return '<span class="conflict-val-empty">— فارغ —</span>';
+    }
+    if (typeof val === 'boolean') {
+      return `<span>${val ? 'نعم (true)' : 'لا (false)'}</span>`;
+    }
+    if (typeof val === 'number') {
+      return `<span class="mono" dir="ltr" style="unicode-bidi:isolate;font-weight:700;">${escapeHtml(String(val))}</span>`;
+    }
+    if (typeof val === 'object') {
+      let jsonStr = '';
+      try { jsonStr = JSON.stringify(val, null, 2); } catch (jErr) { jsonStr = String(val); }
+      return `<code class="conflict-val-json mono" dir="ltr" style="unicode-bidi:isolate;">${escapeHtml(jsonStr)}</code>`;
+    }
+    const str = String(val);
+    if (/^[\d.,+\-:/\sTZA-Za-z_-]+$/.test(str) && str.length <= 48 && /\d/.test(str)) {
+      return `<span class="mono" dir="ltr" style="unicode-bidi:isolate;">${escapeHtml(str)}</span>`;
+    }
+    return `<span>${escapeHtml(str)}</span>`;
+  }
+
+  function extractConflictRows(conflict) {
+    if (!conflict || typeof conflict !== 'object') return [];
+    if (Array.isArray(conflict.conflicts) && conflict.conflicts.length > 0) {
+      return conflict.conflicts.map(f => ({
+        field: String(f.field || f.key || '—'),
+        localVal: f.localVal !== undefined ? f.localVal : f.local,
+        serverVal: f.serverVal !== undefined ? f.serverVal : f.server,
+        isFinancial: f.isFinancial !== undefined ? Boolean(f.isFinancial) : isFinancialField(f.field || f.key || ''),
+        isConflicting: true
+      }));
+    }
+    const localRec = conflict.localRecord || conflict.local || {};
+    const serverRec = conflict.serverRecord || conflict.server || {};
+    const keys = Array.from(new Set([...Object.keys(localRec), ...Object.keys(serverRec)]))
+      .filter(k => !k.startsWith('_'));
+    const rows = [];
+    for (const k of keys) {
+      const lv = localRec[k];
+      const sv = serverRec[k];
+      const same = JSON.stringify(lv ?? null) === JSON.stringify(sv ?? null);
+      if (!same) {
+        rows.push({
+          field: k,
+          localVal: lv,
+          serverVal: sv,
+          isFinancial: isFinancialField(k),
+          isConflicting: true
+        });
+      }
+    }
+    return rows;
+  }
+
+  /* ---------------- 1b. Visual Conflict Resolution Center Modal ---------------- */
+  function openConflictResolutionModal() {
+    const existing = document.getElementById('syncConflictCenterModal');
+    if (existing) existing.remove();
+
+    const overlay = document.createElement('div');
+    overlay.id = 'syncConflictCenterModal';
+    overlay.className = 'modal-overlay';
+    overlay.style.zIndex = '14500';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', 'مركز حل تعارضات المزامنة');
+
+    const close = () => {
+      overlay.remove();
+      document.removeEventListener('keydown', onEsc);
+    };
+    const onEsc = (e) => { if (e.key === 'Escape') close(); };
+    document.addEventListener('keydown', onEsc);
+
+    const renderConflicts = async () => {
+      overlay.innerHTML = `
+        <div class="sync-conflict-modal">
+          <div class="sync-conflict-modal-head">
+            <div style="display:flex;align-items:center;gap:10px;">
+              <span style="color:var(--amber-text);display:inline-flex;">${getSvgIcon('alertTriangle', 20)}</span>
+              <div>
+                <h3 style="margin:0;font-size:16px;font-weight:900;color:var(--ink);">مركز حل تعارضات المزامنة (Sync v3)</h3>
+                <div style="font-size:11.5px;color:var(--ink-secondary);">مقارنة بصرية بين التعديلات المحلية ونسخة Google Sheets للحفاظ على دقة الحسابات والمخزون</div>
+              </div>
+            </div>
+            <button type="button" class="btn btn-ghost btn-xs" id="closeConflictModalBtn" style="font-size:20px;line-height:1;">&times;</button>
+          </div>
+          <div class="sync-conflict-modal-body" id="conflictModalBody">
+            <div style="text-align:center;padding:30px;color:var(--ink-secondary);font-size:13px;">جارٍ تحميل التعارضات...</div>
+          </div>
+          <div class="sync-conflict-modal-foot">
+            <span style="font-size:11.5px;color:var(--ink-secondary);">يتم تظليل الحقول المالية والمخزنية الحساسة باللون الأحمر لتفادي أي تباين محاسبي.</span>
+            <button type="button" class="btn btn-ghost btn-sm" id="closeConflictModalFootBtn">إغلاق</button>
+          </div>
+        </div>
+      `;
+
+      overlay.querySelector('#closeConflictModalBtn').onclick = close;
+      overlay.querySelector('#closeConflictModalFootBtn').onclick = close;
+      overlay.onclick = (e) => { if (e.target === overlay) close(); };
+
+      const body = overlay.querySelector('#conflictModalBody');
+      const conflicts = await fetchUnresolvedConflicts();
+      if (!document.contains(overlay)) return;
+
+      if (!conflicts.length) {
+        body.innerHTML = `
+          <div class="conflict-empty-state">
+            <div style="display:inline-flex;align-items:center;justify-content:center;width:48px;height:48px;border-radius:50%;background:var(--green-bg);color:var(--green-text);margin-bottom:10px;">
+              ${getSvgIcon('checkCircle', 24)}
+            </div>
+            <div style="font-size:15px;font-weight:900;color:var(--green-text);margin-bottom:4px;">لا توجد تعارضات مزامنة معلقة</div>
+            <div style="font-size:12.5px;">جميع السجلات المحلية متطابقة ومتزامنة مع Google Sheets بدون أي تعارضات.</div>
+          </div>
+        `;
+        return;
+      }
+
+      body.innerHTML = conflicts.map(conf => {
+        const colName = COLLECTION_LABELS_AR[conf.collection] || conf.collection || 'سجل غير محدد';
+        const entityId = conf.entityId || (conf.localRecord && (conf.localRecord.receiptNumber || conf.localRecord.ID || conf.localRecord.id)) || conf.id || '—';
+        const rows = extractConflictRows(conf);
+        const hasFinancial = rows.some(r => r.isFinancial);
+        const createdAtStr = conf.createdAt ? formatRelativeAr(conf.createdAt) : '';
+
+        return `
+          <div class="conflict-card ${hasFinancial ? 'has-financial' : ''}" data-conflict-id="${escapeHtml(conf.id)}">
+            <div class="conflict-card-head">
+              <div class="conflict-card-title">
+                <span class="auth-health-badge tone-blue">${escapeHtml(colName)}</span>
+                <span class="mono" dir="ltr" style="unicode-bidi:isolate;font-size:12.5px;background:var(--paper2);padding:2px 8px;border-radius:6px;border:1px solid var(--line);">${escapeHtml(String(entityId))}</span>
+                ${hasFinancial ? `<span class="conflict-fin-tag">${getSvgIcon('shieldAlert', 11)} حقل مالي / مخزني حساس</span>` : ''}
+              </div>
+              <div style="font-size:11px;color:var(--ink-secondary);display:flex;align-items:center;gap:8px;">
+                ${conf.serverRev ? `<span class="mono" dir="ltr" style="unicode-bidi:isolate;">Rev #${escapeHtml(String(conf.serverRev))}</span>` : ''}
+                ${createdAtStr ? `<span>${escapeHtml(createdAtStr)}</span>` : ''}
+              </div>
+            </div>
+
+            <table class="conflict-diff-table">
+              <thead>
+                <tr>
+                  <th style="width:24%;">الحقل المتعارض</th>
+                  <th style="width:38%;">النسخة المحلية (هذا الجهاز)</th>
+                  <th style="width:38%;">نسخة Google Sheets (السحابة)</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rows.length > 0 ? rows.map(row => {
+                  const arLabel = FIELD_LABELS_AR[row.field] || row.field;
+                  return `
+                    <tr class="conflict-diff-row ${row.isFinancial ? 'is-financial' : 'is-conflict'}">
+                      <td>
+                        <div class="conflict-field-name">
+                          <span>${escapeHtml(arLabel)}</span>
+                          <span class="conflict-field-raw mono" dir="ltr" style="unicode-bidi:isolate;">${escapeHtml(row.field)}${row.isFinancial ? ' • مالي/مخزني' : ''}</span>
+                        </div>
+                      </td>
+                      <td class="conflict-col-local">${formatConflictValHtml(row.localVal)}</td>
+                      <td class="conflict-col-server">${formatConflictValHtml(row.serverVal)}</td>
+                    </tr>
+                  `;
+                }).join('') : `
+                  <tr>
+                    <td colspan="3" style="text-align:center;color:var(--ink-secondary);font-size:12px;">
+                      تم تعديل السجل في كلا الطرفين — اختر النسخة المعتمدة أدناه.
+                    </td>
+                  </tr>
+                `}
+              </tbody>
+            </table>
+
+            <div class="conflict-actions-bar">
+              <button type="button" class="btn btn-outline btn-xs conflict-resolve-btn" data-cid="${escapeHtml(conf.id)}" data-strategy="local" style="font-weight:800;">
+                ${getSvgIcon('check', 12)} اعتماد النسخة المحلية
+              </button>
+              <button type="button" class="btn btn-outline btn-xs conflict-resolve-btn" data-cid="${escapeHtml(conf.id)}" data-strategy="server" style="font-weight:800;">
+                ${getSvgIcon('cloud', 12)} اعتماد نسخة السحابة
+              </button>
+              <button type="button" class="btn btn-primary btn-xs conflict-resolve-btn" data-cid="${escapeHtml(conf.id)}" data-strategy="merge" style="font-weight:800;">
+                ${getSvgIcon('layers', 12)} دمج ذكي
+              </button>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      body.querySelectorAll('.conflict-resolve-btn').forEach(btn => {
+        btn.onclick = async () => {
+          const cid = btn.dataset.cid;
+          const strategy = btn.dataset.strategy;
+          const card = btn.closest('.conflict-card');
+          const allBtns = card ? card.querySelectorAll('.conflict-resolve-btn') : [btn];
+          allBtns.forEach(b => { b.disabled = true; });
+          btn.textContent = 'جارٍ التطبيق...';
+
+          try {
+            if (typeof SyncEngineV3 !== 'undefined' && SyncEngineV3 && typeof SyncEngineV3.resolveConflict === 'function') {
+              await Promise.resolve(SyncEngineV3.resolveConflict(cid, strategy));
+            } else if (typeof IDBStore !== 'undefined' && IDBStore && typeof IDBStore.resolveConflict === 'function') {
+              await IDBStore.resolveConflict(cid, {
+                strategy,
+                resolvedAt: new Date().toISOString(),
+                resolvedBy: (state.user && state.user.name) || 'user'
+              });
+            } else {
+              throw new Error('محرك حل التعارضات غير متاح حالياً');
+            }
+            const labelMap = {
+              local: 'اعتماد النسخة المحلية',
+              server: 'اعتماد نسخة Google Sheets',
+              merge: 'تطبيق الدمج الذكي'
+            };
+            if (typeof showToast === 'function') {
+              showToast(`تم حل التعارض بنجاح (${labelMap[strategy] || strategy})`, 'success', 3000);
+            }
+            if (typeof updateSyncStatusPill === 'function') updateSyncStatusPill();
+            await renderConflicts();
+            if (typeof renderMain === 'function' && state.currentSection === 'maintenance') {
+              renderMain();
+            } else if (state.currentSection === 'settings' && state.settingsTab === 'sync') {
+              const mainEl = document.getElementById('main');
+              if (mainEl && typeof renderSyncSettings === 'function') renderSyncSettings(mainEl);
+            }
+          } catch (err) {
+            if (typeof showToast === 'function') {
+              showToast('تعذر حل التعارض: ' + (err.message || err), 'error', 4000);
+            }
+            allBtns.forEach(b => { b.disabled = false; });
+            await renderConflicts();
+          }
+        };
+      });
+    };
+
+    document.body.appendChild(overlay);
+    renderConflicts();
+  }
 
   function formatRelativeAr(isoStr) {
     if (!isoStr) return 'لم تتم بعد';
@@ -118,52 +518,74 @@
 
     const renderBody = () => {
       const meta = (typeof getSyncMeta === 'function') ? getSyncMeta() : {};
+      const caps = (typeof getServerCapabilities === 'function') ? getServerCapabilities() : {};
+      let eng = {};
+      if (typeof SyncEngineV3 !== 'undefined' && SyncEngineV3 && typeof SyncEngineV3.getStatus === 'function') {
+        try { eng = SyncEngineV3.getStatus() || {}; } catch (err) { console.warn('[drawer] getStatus:', err); }
+      }
       const q = (typeof getSyncQueue === 'function') ? getSyncQueue() : [];
       const pending = q.filter(i => i.status !== 'failed_terminal');
       const failed = q.filter(i => i.status === 'failed_terminal');
       const tok = (typeof getSessionToken === 'function') ? getSessionToken() : '';
       const isCloudSession = Boolean(tok && !String(tok).startsWith('offline_token_'));
       const isAdmin = Boolean(state.user && (state.user.role === 'admin' || state.user.superuser));
-      const isLegacyGas = Number(meta.protocolVersion || 1) < 2 && meta.serverVersion;
+      const protoVer = Number(eng.protocolVersion || meta.syncProtocolVersion || meta.protocolVersion || 1);
+      const isV3 = Boolean(protoVer >= 3 || caps.syncV3 || eng.syncV3 || eng.transport === 'gas-v3');
+      const isLegacyGas = protoVer < 2 && meta.serverVersion;
+      const currentRev = Number(eng.currentRev ?? eng.serverRev ?? eng.lastRev ?? eng.sinceRev ?? meta.serverRev ?? meta.syncRev ?? 0) || 0;
+      const lastLatencyMs = eng.lastLatencyMs ?? eng.lastPingMs ?? meta.lastPingMs ?? null;
+      const isLeader = eng.isLeader !== undefined ? Boolean(eng.isLeader) : (eng.leader !== undefined ? Boolean(eng.leader) : true);
+      const initConflictsCount = typeof eng.conflictsCount === 'number' ? eng.conflictsCount : 0;
 
       const connTone = !navigator.onLine ? 'amber' : (meta.urlStatus === 'drive_html' || meta.urlStatus === 'invalid_url' ? 'red' : 'green');
       const connLabel = !navigator.onLine ? 'غير متصل بالإنترنت' : (meta.urlStatus === 'drive_html' ? 'خطأ صلاحية Google Script' : (meta.urlStatus === 'connected' ? 'متصل بسحابة Google Sheets' : 'جاهز للفحص'));
 
       overlay.innerHTML = `
-        <div class="odoo-bm-panel" role="dialog" aria-label="مركز حالة التزامن والاتصال" style="max-width:440px;">
+        <div class="odoo-bm-panel" role="dialog" aria-label="مركز حالة التزامن والاتصال" style="max-width:460px;">
           <div class="odoo-bm-head">
             <div style="display:flex;align-items:center;gap:8px;">
               <span style="color:var(--primary);display:inline-flex;">${getSvgIcon(navigator.onLine ? 'cloud' : 'cloudOff', 18)}</span>
               <div>
-                <h3 style="margin:0;font-size:15px;font-weight:900;">مركز التزامن والربط السحابي</h3>
-                <div style="font-size:11px;color:var(--ink-secondary);">حالة الاتصال بـ Google Sheets والجلسة الآمنة</div>
+                <h3 style="margin:0;font-size:15px;font-weight:900;">مركز التزامن والربط السحابي (v3)</h3>
+                <div style="font-size:11px;color:var(--ink-secondary);">حالة GAS v3 Delta، التخزين IndexedDB، وحل التعارضات</div>
               </div>
             </div>
             <button type="button" class="btn btn-ghost btn-xs" id="closeSyncDrawerBtn" style="font-size:18px;line-height:1;">&times;</button>
           </div>
 
           <div class="odoo-bm-body" style="gap:12px;">
-            <!-- Connection Summary Card -->
+            <!-- Connection & Live Sync v3 Telemetry Card -->
             <div class="sync-drawer-card">
               <div class="sync-drawer-kv">
                 <span style="font-weight:800;color:var(--ink);">حالة الخادم</span>
                 <span class="auth-health-badge tone-${connTone}">${connLabel}</span>
               </div>
               <div class="sync-drawer-kv">
+                <span style="color:var(--ink-secondary);">محرك المزامنة والإصدار</span>
+                <div style="display:flex;align-items:center;gap:5px;">
+                  <span class="auth-health-badge tone-${isV3 ? 'blue' : 'neutral'} mono" dir="ltr" style="unicode-bidi:isolate;">${isV3 ? 'GAS v3 Delta' : escapeHtml(meta.serverVersion || 'GAS v2')}</span>
+                  <b class="mono" dir="ltr" style="unicode-bidi:isolate;font-size:11.5px;">Rev #${currentRev}</b>
+                </div>
+              </div>
+              <div class="sync-drawer-kv">
+                <span style="color:var(--ink-secondary);">حالة التبويب (Multi-Tab)</span>
+                <span class="auth-health-badge tone-${isLeader ? 'green' : 'neutral'}">${isLeader ? 'تبويب رئيسي (Leader)' : 'تبويب تابع (Follower)'}</span>
+              </div>
+              <div class="sync-drawer-kv">
                 <span style="color:var(--ink-secondary);">آخر مزامنة ناجحة</span>
-                <b class="mono" style="font-size:11.5px;">${formatRelativeAr(meta.lastSyncAt || meta.lastBootstrapAt)}</b>
+                <b class="mono" style="font-size:11.5px;">${escapeHtml(formatRelativeAr(eng.lastSyncAt || meta.lastSyncAt || meta.lastBootstrapAt))}</b>
               </div>
               <div class="sync-drawer-kv">
-                <span style="color:var(--ink-secondary);">زمن الاستجابة (Ping)</span>
-                <b class="mono" style="font-size:11.5px;">${meta.lastPingMs ? `${meta.lastPingMs} ms` : '—'}</b>
+                <span style="color:var(--ink-secondary);">زمن الاستجابة (Latency)</span>
+                <b class="mono" dir="ltr" style="unicode-bidi:isolate;font-size:11.5px;">${lastLatencyMs ? `${escapeHtml(String(lastLatencyMs))} ms` : '—'}</b>
               </div>
-              <div class="sync-drawer-kv">
-                <span style="color:var(--ink-secondary);">إصدار خادم Google Script</span>
-                <b class="mono" style="font-size:11.5px;">${escapeHtml(meta.serverVersion || 'غير مفحوص')}</b>
+              <div class="sync-drawer-kv" id="drawerIdbHealthRow">
+                <span style="color:var(--ink-secondary);">تخزين IndexedDB</span>
+                <b class="mono" dir="ltr" style="unicode-bidi:isolate;font-size:11.5px;">جارٍ الفحص...</b>
               </div>
               ${isLegacyGas && isAdmin ? `
                 <div style="padding:8px 10px;border-radius:6px;background:var(--amber-bg);color:var(--amber-text);font-size:11.5px;line-height:1.5;font-weight:700;">
-                  خادم Google Apps Script يعمل بإصدار قديم (${escapeHtml(meta.serverVersion)}). حدّث السكربت ثم اختر <b>Manage Deployments ← Edit ← New version</b> لتفعيل التشفير v2 والتجديد الصامت.
+                  خادم Google Apps Script يعمل بإصدار قديم (${escapeHtml(meta.serverVersion)}). حدّث السكربت ثم اختر <b>Manage Deployments ← Edit ← New version</b> لتفعيل Sync v3 Delta.
                 </div>
               ` : ''}
               ${meta.usersSchemaStatus === 'mixed' && isAdmin ? `
@@ -171,6 +593,19 @@
                   تم رصد كلمات مرور غير مشفّرة في ورقة <b>Users</b>. افتح Google Sheets وشغّل: <b>🔒 ميكروERP — الأمان ← فحص وترحيل جدول Users</b>.
                 </div>
               ` : ''}
+            </div>
+
+            <!-- Unresolved Conflicts Card -->
+            <div class="sync-drawer-card" id="drawerConflictsCard">
+              <div class="sync-drawer-kv">
+                <span style="font-weight:800;color:var(--ink);">تعارضات المزامنة</span>
+                <span class="auth-health-badge tone-${initConflictsCount > 0 ? 'red' : 'green'} mono" id="drawerConflictsBadge">
+                  ${initConflictsCount > 0 ? `${initConflictsCount} تعارض بانتظار الحل` : 'لا توجد تعارضات (0)'}
+                </span>
+              </div>
+              <button type="button" class="btn btn-outline btn-xs" id="drawerOpenConflictsBtn" style="width:100%;font-weight:800;">
+                ${getSvgIcon('alertTriangle', 12)} فتح مركز حل التعارضات
+              </button>
             </div>
 
             <!-- Session Status Card -->
@@ -205,7 +640,7 @@
                       <div style="min-width:0;flex:1;">
                         <div style="font-weight:800;color:var(--ink);">${escapeHtml(RELATIVE_ACTION_LABELS[item.action] || item.action)}</div>
                         <div style="font-size:10.5px;color:var(--ink-secondary);">
-                          ${item.queuedBy ? `بواسطة: ${escapeHtml(item.queuedBy)} • ` : ''}${formatRelativeAr(item.timestamp)}
+                          ${item.queuedBy ? `بواسطة: ${escapeHtml(item.queuedBy)} • ` : ''}${escapeHtml(formatRelativeAr(item.timestamp))}
                         </div>
                         ${item.lastError ? `<div style="font-size:10.5px;color:var(--red-text);margin-top:2px;">${escapeHtml(String(item.lastError).slice(0, 90))}</div>` : ''}
                       </div>
@@ -221,11 +656,30 @@
                 <div style="font-size:11.5px;color:var(--ink-secondary);">لا توجد أي عمليات معلقة؛ كافة البيانات محفوظة على Google Sheets.</div>
               `}
             </div>
+
+            <!-- Quick Device Link (Setup Code MERP3 or Direct GAS URL) -->
+            <div class="sync-drawer-card">
+              <div class="sync-drawer-kv">
+                <span style="font-weight:800;color:var(--ink);">ربط جهاز / رابط Google Sheets</span>
+                <button type="button" class="btn btn-ghost btn-xs" id="drawerCopySetupCodeBtn" style="font-weight:800;color:var(--primary);">
+                  ${getSvgIcon('copy', 12)} نسخ كود MERP3
+                </button>
+              </div>
+              <div style="display:flex;gap:6px;">
+                <input type="text" id="drawerPasteSetupCodeInp" dir="ltr" class="mono" placeholder="الصق MERP3:... أو رابط GAS /exec" style="flex:1;padding:6px 9px;font-size:11.5px;">
+                <button type="button" class="btn btn-outline btn-xs" id="drawerApplySetupCodeBtn" style="white-space:nowrap;font-weight:800;">فحص وتطبيق</button>
+              </div>
+              ${isAdmin ? `
+                <button type="button" class="btn btn-ghost btn-xs" id="drawerUpgradeSchemaV3Btn" style="width:100%;border:1px dashed var(--line-strong);color:var(--primary);font-weight:800;">
+                  ${getSvgIcon('sliders', 12)} ترقية وتهيئة جداول Google Sheets إلى v3
+                </button>
+              ` : ''}
+            </div>
           </div>
 
           <div style="padding:12px 16px;border-top:1px solid var(--line);background:var(--paper3);display:flex;gap:8px;flex-wrap:wrap;">
             <button type="button" class="btn btn-outline btn-xs" id="drawerProbeBtn">${getSvgIcon('wifi', 12)} فحص الاتصال</button>
-            <button type="button" class="btn btn-primary btn-xs" id="drawerPullCloudBtn">${getSvgIcon('download', 12)} سحب أحدث البيانات</button>
+            <button type="button" class="btn btn-primary btn-xs" id="drawerPullCloudBtn">${getSvgIcon('download', 12)} مزامنة Delta</button>
             ${isAdmin ? `<button type="button" class="btn btn-ghost btn-xs" id="drawerOpenSyncSettingsBtn" style="margin-right:auto;">إعدادات المزامنة</button>` : ''}
           </div>
         </div>
@@ -234,6 +688,137 @@
       const close = () => overlay.remove();
       overlay.querySelector('#closeSyncDrawerBtn').onclick = close;
       overlay.onclick = (e) => { if (e.target === overlay) close(); };
+
+      // Async hydrate IndexedDB health & unresolved conflicts count inside drawer
+      (async () => {
+        const idbRow = overlay.querySelector('#drawerIdbHealthRow');
+        if (idbRow && typeof IDBStore !== 'undefined' && IDBStore && typeof IDBStore.getStorageHealth === 'function') {
+          try {
+            const h = await IDBStore.getStorageHealth();
+            if (document.contains(idbRow)) {
+              const bEl = idbRow.querySelector('b');
+              if (bEl) {
+                bEl.textContent = `${formatBytesDrawer(h.usageBytes)} / ${formatBytesDrawer(h.quotaBytes)} (${Number(h.percentUsed || 0).toFixed(1)}%)`;
+              }
+            }
+          } catch (hErr) {
+            console.warn('[drawer] getStorageHealth:', hErr);
+          }
+        } else if (idbRow) {
+          const bEl = idbRow.querySelector('b');
+          if (bEl) bEl.textContent = 'كاش محلي توافقي';
+        }
+
+        const unresolved = await fetchUnresolvedConflicts();
+        const badge = overlay.querySelector('#drawerConflictsBadge');
+        if (badge && document.contains(badge)) {
+          badge.className = `auth-health-badge tone-${unresolved.length > 0 ? 'red' : 'green'} mono`;
+          badge.textContent = unresolved.length > 0 ? `${unresolved.length} تعارض بانتظار الحل` : 'لا توجد تعارضات (0)';
+        }
+      })();
+
+      const openConflictsBtn = overlay.querySelector('#drawerOpenConflictsBtn');
+      if (openConflictsBtn) {
+        openConflictsBtn.onclick = () => {
+          close();
+          openConflictResolutionModal();
+        };
+      }
+
+      const copyCodeBtn = overlay.querySelector('#drawerCopySetupCodeBtn');
+      if (copyCodeBtn) {
+        copyCodeBtn.onclick = async () => {
+          const code = buildSetupCodeDrawer(typeof getApiUrl === 'function' ? getApiUrl() : '', (state.settings && state.settings.shopName) || 'MicroTech ERP');
+          try {
+            await navigator.clipboard.writeText(code);
+            if (typeof showToast === 'function') showToast('تم نسخ كود الربط السريع (MERP3) بنجاح', 'success', 3000);
+          } catch (cpErr) {
+            console.warn('[drawer] clipboard:', cpErr);
+            if (typeof showToast === 'function') showToast('تعذر النسخ التلقائي — افتح إعدادات المزامنة للنسخ اليدوي', 'info');
+          }
+        };
+      }
+
+      const applyCodeBtn = overlay.querySelector('#drawerApplySetupCodeBtn');
+      const pasteCodeInp = overlay.querySelector('#drawerPasteSetupCodeInp');
+      if (applyCodeBtn && pasteCodeInp) {
+        applyCodeBtn.onclick = async () => {
+          const rawVal = pasteCodeInp.value.trim();
+          let targetUrl = '';
+          let shopNameFromCode = '';
+          if (rawVal.startsWith('MERP3:')) {
+            const parsed = parseSetupCodeDrawer(rawVal);
+            if (!parsed || !parsed.ok || !isValidGasUrlDrawer(parsed.url)) {
+              if (typeof showToast === 'function') showToast((parsed && parsed.error) || 'كود الربط غير صالح', 'error');
+              return;
+            }
+            targetUrl = parsed.url;
+            shopNameFromCode = parsed.shopName || '';
+          } else if (isValidGasUrlDrawer(rawVal)) {
+            targetUrl = rawVal;
+          } else {
+            if (typeof showToast === 'function') showToast('أدخل كود MERP3:... أو رابط Google Apps Script صالح ينتهي بـ /exec', 'error');
+            return;
+          }
+
+          applyCodeBtn.disabled = true;
+          applyCodeBtn.textContent = 'جارٍ الفحص...';
+          try {
+            const res = await probeServerConnection(targetUrl, { checkSchema: true });
+            if (!res || !res.ok) throw new Error((res && res.error) || 'فشل التحقق من الرابط عبر Handshake');
+            localStorage.setItem('microerp_api_url', targetUrl);
+            if (typeof refreshApiUrl === 'function') refreshApiUrl();
+            if (shopNameFromCode && state.settings && !state.settings.shopName) {
+              state.settings.shopName = shopNameFromCode;
+            }
+            if (typeof updateSyncStatusPill === 'function') updateSyncStatusPill();
+            if (typeof SyncEngineV3 !== 'undefined' && SyncEngineV3 && typeof SyncEngineV3.syncNow === 'function') {
+              SyncEngineV3.syncNow({ force: true }).catch(err => console.warn('[drawer] post-link sync:', err));
+            }
+            if (typeof showToast === 'function') showToast('تم التحقق من الرابط وتطبيقه فوراً بنجاح!', 'success', 3500);
+            renderBody();
+          } catch (err) {
+            if (typeof showToast === 'function') showToast(err.message || 'تعذر التحقق من الرابط', 'error');
+            applyCodeBtn.disabled = false;
+            applyCodeBtn.textContent = 'فحص وتطبيق';
+          }
+        };
+      }
+
+      const drawerUpgradeBtn = overlay.querySelector('#drawerUpgradeSchemaV3Btn');
+      if (drawerUpgradeBtn) {
+        drawerUpgradeBtn.onclick = async () => {
+          if (!navigator.onLine) {
+            if (typeof showToast === 'function') showToast('ترقية الجداول تتطلب اتصالاً بالإنترنت', 'warning');
+            return;
+          }
+          drawerUpgradeBtn.disabled = true;
+          drawerUpgradeBtn.textContent = 'جارٍ ترقية جداول Google Sheets...';
+          try {
+            let res = null;
+            if (typeof SyncTransportRegistry !== 'undefined' && SyncTransportRegistry && typeof SyncTransportRegistry.getSyncTransport === 'function') {
+              const t = SyncTransportRegistry.getSyncTransport('gas-v3', { url: getApiUrl(), sessionToken: getSessionToken() });
+              if (t && typeof t.setupOrUpgradeSchema === 'function') res = await t.setupOrUpgradeSchema();
+            }
+            if (!res && typeof apiPostDirect === 'function') {
+              res = await apiPostDirect('setupOrUpgradeSchemaV3', {}, 30000);
+            }
+            if (!res || res.ok === false) {
+              throw new Error((res && res.error) || 'تعذر ترقية جداول Google Sheets');
+            }
+            const createdCount = Array.isArray(res.createdSheets) ? res.createdSheets.length : 0;
+            if (typeof showToast === 'function') {
+              showToast(`تمت ترقية جداول v3 بنجاح (${createdCount} أوراق جديدة${res.serverRev !== undefined ? ' • Rev #' + res.serverRev : ''})`, 'success', 4500);
+            }
+            await probeServerConnection(null, { checkSchema: true });
+            renderBody();
+          } catch (err) {
+            if (typeof showToast === 'function') showToast(err.message || 'فشلت ترقية الجداول', 'error', 4500);
+            drawerUpgradeBtn.disabled = false;
+            drawerUpgradeBtn.innerHTML = `${getSvgIcon('sliders', 12)} ترقية وتهيئة جداول Google Sheets إلى v3`;
+          }
+        };
+      }
 
       const probeBtn = overlay.querySelector('#drawerProbeBtn');
       if (probeBtn) {
@@ -252,7 +837,11 @@
       if (pullBtn) {
         pullBtn.onclick = async () => {
           close();
-          if (typeof syncOfflineQueue === 'function') await syncOfflineQueue(true);
+          if (typeof SyncEngineV3 !== 'undefined' && SyncEngineV3 && typeof SyncEngineV3.syncNow === 'function') {
+            await SyncEngineV3.syncNow({ force: true });
+          } else if (typeof syncOfflineQueue === 'function') {
+            await syncOfflineQueue(true);
+          }
         };
       }
 
@@ -260,7 +849,11 @@
       if (syncNowBtn) {
         syncNowBtn.onclick = async () => {
           syncNowBtn.disabled = true;
-          await syncOfflineQueue(true);
+          if (typeof SyncEngineV3 !== 'undefined' && SyncEngineV3 && typeof SyncEngineV3.syncNow === 'function') {
+            await SyncEngineV3.syncNow({ force: true });
+          } else {
+            await syncOfflineQueue(true);
+          }
           renderBody();
         };
       }
@@ -656,6 +1249,7 @@
   window.showInlineReauthBanner = showInlineReauthBanner;
   window.hideInlineReauthBanner = hideInlineReauthBanner;
   window.openSyncHealthDrawer = openSyncHealthDrawer;
+  window.openConflictResolutionModal = openConflictResolutionModal;
   window.openUserAccountPopover = openUserAccountPopover;
   window.openChangeMyPasswordModal = openChangeMyPasswordModal;
   window.openSetMyPinModal = openSetMyPinModal;

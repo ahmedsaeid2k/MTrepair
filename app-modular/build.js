@@ -52,6 +52,11 @@ if (/<\/style/i.test(combinedCss)) {
 const jsFiles = [
   'js/core/00-security-hardening.js',
   'js/core/01-digits.js',
+  'js/core/02a-idb-store.js',
+  'js/core/02c-sync-conflicts.js',
+  'js/core/02d-sync-transport.js',
+  'js/core/02e-transport-gas.js',
+  'js/core/02b-sync-engine.js',
   'js/core/02-api-sync.js',
   'js/core/03-utils-and-mappings.js',
   'js/core/04-chart-of-accounts.js',

@@ -1,31 +1,244 @@
+/* ---------------- Sync v3 Reactive Cross-Section Refresh Engine ---------------- */
+let _syncV3Subscribed = false;
+let _syncV3RefreshTimer = null;
+let _syncV3PendingCollections = new Set();
+let _syncV3LastConflictToastAt = 0;
+let _syncV3ActivityBound = false;
+
+const _SYNC_SECTION_COLLECTIONS = {
+  maintenance: ['receipts', 'customers', 'technicians', 'payments', 'inventory', 'invoices', 'quotations', 'services', 'settings', 'users', 'authRequests'],
+  pos: ['sales', 'returns', 'inventory', 'customers', 'shifts', 'payments', 'serials', 'bundleItems', 'settings'],
+  invoices: ['invoices', 'quotations', 'customers', 'receipts', 'payments', 'sales', 'inventory', 'settings'],
+  cameras: ['cctvSites', 'cctvProjects', 'cctvDevices', 'cctvVisits', 'cctvContracts', 'cctvMilestones', 'customers', 'inventory', 'quotations'],
+  inventory: ['inventory', 'purchases', 'purchaseReturns', 'suppliers', 'supplierPayments', 'serials', 'bundleItems', 'stocktakeSessions', 'stocktakeLines', 'warehouseTransfers'],
+  barcode: ['inventory', 'receipts'],
+  cashdrawer: ['payments', 'expenses', 'sales', 'returns', 'shifts', 'receipts', 'employeeAdvances', 'employeeAdvanceRepayments'],
+  daily: ['payments', 'expenses', 'sales', 'returns', 'purchases', 'purchaseReturns', 'journalEntries', 'receipts', 'invoices', 'employeeAdvances', 'employeeAdvanceRepayments', 'payrollRuns'],
+  finance: ['accounts', 'journalEntries', 'payments', 'expenses', 'sales', 'returns', 'purchases', 'purchaseReturns', 'invoices', 'suppliers', 'supplierPayments', 'employeeAdvances', 'employeeAdvanceRepayments', 'payrollRuns', 'customers', 'inventory'],
+  audit: ['authRequests', 'users'],
+  users: ['users', 'authRequests'],
+  settings: ['settings', 'technicians', 'services', 'users']
+};
+
+function _isUserActivelyEditingOrModalOpen() {
+  if (typeof state !== 'undefined' && state && state.draft) return true;
+  if (typeof document === 'undefined') return false;
+  const ae = document.activeElement;
+  if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable)) {
+    return true;
+  }
+  const modalOpen = !!document.querySelector('.modal-overlay, .modal-backdrop, .modal, .odoo-bm-overlay, .cmd-palette-overlay, [id*="Modal"]');
+  return modalOpen;
+}
+
+function _sectionCaresAboutCollections(section, changedSet) {
+  if (!changedSet || changedSet.size === 0) return false;
+  if (!section) return true; // Hub dashboard KPIs care about any major operational change
+  const list = _SYNC_SECTION_COLLECTIONS[section];
+  if (!list) return false;
+  for (const col of changedSet) {
+    if (list.includes(col)) return true;
+    if (section === 'cameras' && String(col).startsWith('cctv')) return true;
+  }
+  return false;
+}
+
+function _flushReactiveSectionRefresh() {
+  _syncV3RefreshTimer = null;
+  const changed = new Set(_syncV3PendingCollections);
+  _syncV3PendingCollections.clear();
+
+  if (!state || !state.user || state.isLocked) return;
+  if (_isUserActivelyEditingOrModalOpen()) return;
+  if (!_sectionCaresAboutCollections(state.currentSection, changed)) return;
+
+  // Never interrupt a cashier actively ringing up a POS cart
+  if (state.currentSection === 'pos' && state.posTab === 'sell' && Array.isArray(state.cart) && state.cart.length > 0) {
+    return;
+  }
+
+  try {
+    if (state.currentSection === 'maintenance') {
+      if (state.tab === 'new') return; // Do not wipe active intake form
+      if (state.tab === 'archive' && typeof window.updateArchiveListOnly === 'function') {
+        window.updateArchiveListOnly();
+      } else if (typeof renderMain === 'function') {
+        renderMain();
+      }
+      return;
+    }
+
+    // Preserve scroll position on cross-section reactive refresh
+    const scrollY = (typeof window !== 'undefined' && typeof window.scrollY === 'number') ? window.scrollY : 0;
+    const mainEl = typeof document !== 'undefined' ? document.getElementById('main') : null;
+    const mainScrollTop = mainEl ? mainEl.scrollTop : 0;
+
+    if (typeof render === 'function') {
+      render();
+      if (typeof window !== 'undefined' && typeof window.scrollTo === 'function' && scrollY > 0) {
+        window.scrollTo(0, scrollY);
+      }
+      const nextMain = typeof document !== 'undefined' ? document.getElementById('main') : null;
+      if (nextMain && mainScrollTop > 0) nextMain.scrollTop = mainScrollTop;
+    }
+  } catch (refreshErr) {
+    console.warn('[sync-v3] reactive section refresh error:', refreshErr);
+  }
+}
+
+function _extractChangedCollectionsFromEvent(evt) {
+  if (!evt || typeof evt !== 'object') return [];
+  if (Array.isArray(evt.changedCollections)) return evt.changedCollections;
+  if (Array.isArray(evt.collections)) return evt.collections;
+  if (evt.deltas && typeof evt.deltas === 'object') return Object.keys(evt.deltas);
+  if (evt.collection) return [String(evt.collection)];
+  return [];
+}
+
+function _handleSyncV3Event(evt) {
+  if (!evt || typeof evt !== 'object') return;
+  if (typeof updateSyncStatusPill === 'function') {
+    try { updateSyncStatusPill(); } catch (pillErr) { console.warn('[sync-v3] pill update:', pillErr); }
+  }
+
+  const changed = _extractChangedCollectionsFromEvent(evt);
+
+  if (changed.includes('authRequests') || evt.type === 'bootstrap') {
+    if (typeof updateNotificationBellBadge === 'function') {
+      try { updateNotificationBellBadge(); } catch (bellErr) { console.warn('[sync-v3] bell update:', bellErr); }
+    }
+  }
+
+  if (changed.includes('receipts') || changed.includes('customers') || evt.type === 'bootstrap') {
+    if (typeof recoverAndSyncAllCustomerPhones === 'function') {
+      try { recoverAndSyncAllCustomerPhones(false, true); } catch (phErr) { console.warn('[sync-v3] phone reconcile:', phErr); }
+    }
+  }
+
+  if (evt.type === 'conflict' && Date.now() - _syncV3LastConflictToastAt > 15000) {
+    _syncV3LastConflictToastAt = Date.now();
+    if (typeof showToast === 'function') {
+      showToast('تم رصد تعارض مزامنة بين التعديلات المحلية و Google Sheets — افتح مركز التزامن لمراجعته', 'warning', 5500);
+    }
+  }
+
+  if (changed.length > 0 || evt.type === 'bootstrap' || evt.type === 'provisional_remapped' || evt.type === 'conflict_resolved') {
+    if (changed.length > 0) {
+      changed.forEach(c => _syncV3PendingCollections.add(c));
+    } else if (evt.type === 'bootstrap' || evt.type === 'provisional_remapped' || evt.type === 'conflict_resolved') {
+      ['receipts', 'customers', 'sales', 'inventory', 'payments', 'invoices', 'expenses', 'journalEntries', 'authRequests', 'shifts', 'employeeAdvances', 'payrollRuns'].forEach(c => _syncV3PendingCollections.add(c));
+    }
+
+    if (!_syncV3RefreshTimer) {
+      _syncV3RefreshTimer = setTimeout(_flushReactiveSectionRefresh, 250);
+    }
+  }
+}
+
+function _initSyncEngineV3Bridge() {
+  if (typeof SyncEngineV3 === 'undefined' || !SyncEngineV3 || typeof SyncEngineV3.init !== 'function') {
+    return false;
+  }
+
+  if (!_syncV3Subscribed && typeof SyncEngineV3.subscribe === 'function') {
+    SyncEngineV3.subscribe(_handleSyncV3Event);
+    _syncV3Subscribed = true;
+  }
+
+  try {
+    const initResult = SyncEngineV3.init({
+      state,
+      getApiUrl: typeof getApiUrl === 'function' ? getApiUrl : undefined,
+      getSessionToken: typeof getSessionToken === 'function' ? getSessionToken : undefined,
+      getDeviceId: typeof getDeviceId === 'function' ? getDeviceId : undefined,
+      onSessionExpired: typeof handleSessionExpired === 'function' ? handleSessionExpired : undefined
+    });
+    if (initResult && typeof initResult.catch === 'function') {
+      initResult.catch(err => console.warn('[sync-v3] SyncEngineV3.init rejected:', err));
+    }
+  } catch (e) {
+    console.warn('[sync-v3] SyncEngineV3.init failed:', e);
+    return false;
+  }
+
+  if (!_syncV3ActivityBound && typeof window !== 'undefined' && typeof SyncEngineV3.markUserActivity === 'function') {
+    _syncV3ActivityBound = true;
+    let lastActivityPing = 0;
+    const pingActivity = () => {
+      const now = Date.now();
+      if (now - lastActivityPing > 10000) {
+        lastActivityPing = now;
+        try { SyncEngineV3.markUserActivity(); } catch (actErr) { console.warn('[sync-v3] markUserActivity:', actErr); }
+      }
+    };
+    window.addEventListener('pointerdown', pingActivity, { passive: true });
+    window.addEventListener('keydown', pingActivity, { passive: true });
+  }
+
+  return true;
+}
+
 /* ---------------- Init ---------------- */
 async function init(){
   if(checkCustomerTrackingURL()) return;
-  
-  // Instant load from cache first for zero-wait UI
-  state.users = getCache('users', state.users);
-  state.receipts = getCache('receipts', state.receipts);
-  state.customers = getCache('customers', state.customers);
-  state.technicians = getCache('technicians', state.technicians);
-  state.settings = getCache('settings', state.settings);
-  state.payments = getCache('payments', state.payments);
-  state.inventory = getCache('inventory', state.inventory);
-  state.sales = getCache('sales', state.sales);
-  state.quotations = getCache('quotations', state.quotations);
-  state.services = getCache('services', state.services);
-  state.purchases = getCache('purchases', state.purchases);
-  state.suppliers = getCache('suppliers', state.suppliers);
-  state.expenses = getCache('expenses', state.expenses);
-  state.accounts = getCache('accounts', state.accounts);
-  state.journalEntries = getCache('journal', state.journalEntries);
-  state.invoices = getCache('invoices', state.invoices);
+
+  // Hydrate from IndexedDB store if available (non-blocking race so boot never white-screens)
+  if(typeof hydrateStateFromIdb === 'function'){
+    try {
+      await Promise.race([
+        hydrateStateFromIdb(),
+        new Promise(resolve => setTimeout(resolve, 120))
+      ]);
+    } catch(idbErr){
+      console.warn('[init] IDB hydration skipped:', idbErr);
+    }
+  }
+
+  // Instant load from cache first for zero-wait UI (preserves hydrated IDB data if already non-empty)
+  const syncCachePairs = [
+    ['users', 'users'],
+    ['receipts', 'receipts'],
+    ['customers', 'customers'],
+    ['technicians', 'technicians'],
+    ['settings', 'settings'],
+    ['payments', 'payments'],
+    ['inventory', 'inventory'],
+    ['sales', 'sales'],
+    ['returns', 'returns'],
+    ['quotations', 'quotations'],
+    ['services', 'services'],
+    ['purchases', 'purchases'],
+    ['purchaseReturns', 'purchase_returns'],
+    ['suppliers', 'suppliers'],
+    ['expenses', 'expenses'],
+    ['accounts', 'accounts'],
+    ['journalEntries', 'journal'],
+    ['invoices', 'invoices'],
+    ['shifts', 'shifts'],
+    ['authRequests', 'auth_requests'],
+    ['warehouseTransfers', 'warehouse_transfers'],
+    ['employeeAdvances', 'employee_advances'],
+    ['employeeAdvanceRepayments', 'employee_advance_repayments'],
+    ['payrollRuns', 'payroll_runs']
+  ];
+  for (const [stateKey, cacheKey] of syncCachePairs) {
+    const existing = state[stateKey];
+    const hasExistingData = Array.isArray(existing) ? existing.length > 0 : (existing && typeof existing === 'object' && Object.keys(existing).length > 0);
+    if (!hasExistingData || stateKey === 'settings') {
+      state[stateKey] = getCache(cacheKey, state[stateKey]);
+    }
+  }
 
   // Recover and reconcile customer phones from cache
   recoverAndSyncAllCustomerPhones(false, true);
 
   render();
   updateSyncStatusPill();
+  if(typeof updateNotificationBellBadge === 'function') updateNotificationBellBadge();
   if(typeof checkStorageQuotaStatus === 'function') checkStorageQuotaStatus();
+
+  // Initialize Sync Engine v3 (Delta Sync + Leader Election + Adaptive Polling + Cross-Section Subscription)
+  const syncV3Ready = _initSyncEngineV3Bridge();
 
   // If online and authenticated, fetch fresh updates in background via unified bootstrap
   if(navigator.onLine && state.user){
@@ -85,101 +298,69 @@ async function init(){
           });
           if(updated){
             recoverAndSyncAllCustomerPhones(false, true);
-            render();
+            if(!_isUserActivelyEditingOrModalOpen()) render();
           }
         }).catch(err => console.warn('[init] Background batch error:', err));
       }
       recoverAndSyncAllCustomerPhones(false, true);
       if(state.user) normalizeUserSections(state.user);
-      render();
+      if(typeof updateNotificationBellBadge === 'function') updateNotificationBellBadge();
+      if(!_isUserActivelyEditingOrModalOpen()) render();
       updateSyncStatusPill();
     } catch(e) {
       console.warn('Init background fetch failed, keeping local cache:', e);
     }
   }
 
-  // Always trigger sequential receipts reconciliation to guarantee latest receipts (e.g. 98-105+) are present
-  if (state.user && navigator.onLine && typeof syncMissingReceiptsFromCloud === 'function') {
+  // Always trigger sequential receipts reconciliation when SyncEngineV3 is not managing deltas
+  if (!syncV3Ready && state.user && navigator.onLine && typeof syncMissingReceiptsFromCloud === 'function') {
     syncMissingReceiptsFromCloud().then(added => {
       if (added > 0) {
         recoverAndSyncAllCustomerPhones(false, true);
         console.info(`[init] Reconciled ${added} missing receipts from cloud.`);
-        if (typeof renderMain === 'function' && state.currentSection === 'maintenance') {
+        if (typeof renderMain === 'function' && state.currentSection === 'maintenance' && !_isUserActivelyEditingOrModalOpen()) {
           renderMain();
         }
       }
     }).catch(err => console.warn('[init] syncMissingReceiptsFromCloud failed:', err));
   }
 
-  // Smart multi-device cloud synchronization (Every 3 min, throttled and paused when tab is hidden)
-  setInterval(async ()=>{
-    if(document.hidden) return; // Do not waste bandwidth/quota if tab is in background
-    if(navigator.onLine){
+  // Graceful fallback ONLY when SyncEngineV3 is absent (e.g. isolated unit tests or legacy mode)
+  if (!syncV3Ready) {
+    setInterval(async () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (!navigator.onLine) return;
       const pendingItems = getSyncQueue().filter(i => i.status !== 'failed_terminal');
-      if(pendingItems.length > 0){
-        await syncOfflineQueue();
+      if (pendingItems.length > 0 && typeof syncOfflineQueue === 'function') {
+        try { await syncOfflineQueue(); } catch (qErr) { console.warn('[sync:fallback] queue flush error:', qErr); }
       }
-      if(state.user && navigator.onLine && typeof syncMissingReceiptsFromCloud === 'function'){
-        syncMissingReceiptsFromCloud().catch(err => console.warn('[sync] periodic syncMissingReceiptsFromCloud failed:', err));
-      }
-      // Pull fresh data from cloud
-      if(!state.draft){
-        const isTyping = document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA' || document.activeElement.tagName === 'SELECT');
-        const modalOpen = !!document.querySelector('.modal-overlay, .modal-backdrop, .modal, [id*="Modal"]');
-        if(!isTyping && !modalOpen){
-          try {
-            const [freshReceipts, freshCustomers] = await Promise.all([
-              loadReceipts({ _force: true }), loadCustomers({ _force: true })
-            ]);
-            if(freshReceipts && freshReceipts.length){
-              state.receipts = (typeof mergeCloudReceiptsWithLocal === 'function')
-                ? mergeCloudReceiptsWithLocal(freshReceipts, state.receipts)
-                : freshReceipts;
+      if (!_isUserActivelyEditingOrModalOpen()) {
+        try {
+          const [freshReceipts, freshCustomers] = await Promise.all([
+            loadReceipts({ _force: true }), loadCustomers({ _force: true })
+          ]);
+          if (freshReceipts && freshReceipts.length) {
+            state.receipts = (typeof mergeCloudReceiptsWithLocal === 'function')
+              ? mergeCloudReceiptsWithLocal(freshReceipts, state.receipts)
+              : freshReceipts;
+          }
+          if (freshCustomers && freshCustomers.length) {
+            state.customers = freshCustomers;
+          }
+          recoverAndSyncAllCustomerPhones(false, true);
+          if (state.currentSection === 'maintenance') {
+            if (state.tab === 'archive' && typeof window.updateArchiveListOnly === 'function') {
+              window.updateArchiveListOnly();
+            } else {
+              renderMain();
             }
-            if(freshCustomers && freshCustomers.length){
-              state.customers = freshCustomers;
-            }
-            recoverAndSyncAllCustomerPhones(false, true);
-            if(state.currentSection === 'maintenance'){
-              if(state.tab === 'archive' && typeof window.updateArchiveListOnly === 'function'){
-                window.updateArchiveListOnly();
-              } else {
-                renderMain();
-              }
-            }
-          } catch(syncErr){}
+          }
+        } catch (syncErr) {
+          console.warn('[sync:fallback] periodic refresh error:', syncErr);
         }
       }
-    }
-  }, 180000);
-
-  // Smart focus sync with 3-minute cooldown to prevent network flooding when switching tabs
-  let lastFocusSyncTime = Date.now();
-  window.addEventListener('focus', async () => {
-    const now = Date.now();
-    if(now - lastFocusSyncTime < 180000) return; // 3-minute cooldown
-    if(navigator.onLine && !state.draft && state.currentSection === 'maintenance'){
-      const isTyping = document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA' || document.activeElement.tagName === 'SELECT');
-      const modalOpen = !!document.querySelector('.modal-overlay, .modal-backdrop, .modal, [id*="Modal"]');
-      if(isTyping || modalOpen) return;
-      lastFocusSyncTime = now;
-      try {
-        const [freshReceipts, freshCustomers] = await Promise.all([
-          loadReceipts({ _force: true }), loadCustomers({ _force: true })
-        ]);
-        if(freshReceipts && freshReceipts.length){
-          state.receipts = (typeof mergeCloudReceiptsWithLocal === 'function')
-            ? mergeCloudReceiptsWithLocal(freshReceipts, state.receipts)
-            : freshReceipts;
-        }
-        if(freshCustomers && freshCustomers.length) state.customers = freshCustomers;
-        recoverAndSyncAllCustomerPhones(false, true);
-        if(state.currentSection === 'maintenance' && (state.tab === 'archive' || state.tab === 'dashboard' || state.tab === 'customers')){
-          renderMain();
-        }
-      } catch(fErr){}
-    }
-  });
+    }, 180000);
+  }
 }
 async function refreshPayments(){ state.payments = await loadPayments(); }
 
@@ -323,7 +504,7 @@ function buildUnifiedTopbarHtml(){
         ${canUserAccessSection('audit') ? `
           <button type="button" class="utb-icon-btn" id="unifiedNotifBtn" title="مركز التنبيهات وتصاريح الحذف" aria-label="التنبيهات والتصاريح">
             ${getSvgIcon('bell', 15)}
-            ${pendingAuthsCount > 0 ? `<span class="utb-badge mono">${pendingAuthsCount}</span>` : ''}
+            <span class="utb-badge notification-bell-badge mono" style="${pendingAuthsCount > 0 ? '' : 'display:none;'}">${pendingAuthsCount}</span>
           </button>
         ` : ''}
         <button type="button" class="utb-icon-btn" id="unifiedThemeBtn" title="تبديل المظهر الفاتح/الليلي" aria-label="تبديل المظهر">
@@ -501,7 +682,7 @@ function render(){
     const secName = (SECTION_INFO[state.currentSection] && SECTION_INFO[state.currentSection].label) || state.currentSection;
     try {
       recordAuditLog('محاولة وصول محظورة', state.currentSection, `المستخدم (${state.user.name}) حاول الدخول إلى قسم (${secName}) دون تصريح مسبق`, '', 'محظور');
-    } catch(e){}
+    } catch(auditErr){ console.warn('[rbac] audit log warning:', auditErr); }
     showToast(`تم حظر الوصول: ليس لديك صلاحية لدخول قسم (${secName})`, 'error');
     state.currentSection = null;
     return renderSectionPicker(app);
@@ -1646,7 +1827,7 @@ function toggleDockExpanded(forceState){
     state.dockExpanded = localStorage.getItem('microerp_dock_expanded') === 'true';
   }
   state.dockExpanded = (forceState !== undefined) ? forceState : !state.dockExpanded;
-  try { localStorage.setItem('microerp_dock_expanded', state.dockExpanded ? 'true' : 'false'); } catch(e){}
+  try { localStorage.setItem('microerp_dock_expanded', state.dockExpanded ? 'true' : 'false'); } catch(e){ console.warn('[ui] dock persist:', e); }
   const dock = document.getElementById('hubDock') || document.querySelector('.hub-dock');
   if(dock){
     dock.classList.toggle('expanded', !!state.dockExpanded);
@@ -1708,7 +1889,7 @@ function initSidebarToggle(){
 
 function toggleSidebar(forceState){
   state.sidebarCollapsed = (forceState !== undefined) ? forceState : !state.sidebarCollapsed;
-  try { localStorage.setItem('microerp_sidebar_collapsed', state.sidebarCollapsed ? 'true' : 'false'); } catch(e){}
+  try { localStorage.setItem('microerp_sidebar_collapsed', state.sidebarCollapsed ? 'true' : 'false'); } catch(e){ console.warn('[ui] sidebar persist:', e); }
   
   const sb = document.querySelector('.sidebar');
   const expandBtn = document.getElementById('sidebarExpandBtn');
@@ -2088,12 +2269,12 @@ function renderDashboard(main){
   const btnCards = document.getElementById('dashViewCardsBtn');
   if(btnTable) btnTable.onclick = ()=>{
     state.maintenanceViewMode = 'table';
-    try{ localStorage.setItem('microerp_maint_view_mode', 'table'); }catch(e){}
+    try{ localStorage.setItem('microerp_maint_view_mode', 'table'); }catch(e){ console.warn('[ui] view mode persist:', e); }
     renderMain();
   };
   if(btnCards) btnCards.onclick = ()=>{
     state.maintenanceViewMode = 'cards';
-    try{ localStorage.setItem('microerp_maint_view_mode', 'cards'); }catch(e){}
+    try{ localStorage.setItem('microerp_maint_view_mode', 'cards'); }catch(e){ console.warn('[ui] view mode persist:', e); }
     renderMain();
   };
 

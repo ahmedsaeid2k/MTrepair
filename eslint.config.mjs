@@ -137,6 +137,28 @@ declaredGlobals['JsBarcode'] = 'readonly';
   'renderLockScreen'
 ].forEach((name) => { declaredGlobals[name] = 'writable'; });
 
+// Public API of Sync Engine v3 UMD modules (02a/02b/02c/02d/02e), accounting integrity, & UI helpers.
+[
+  'IDBStore',
+  'SyncConflicts',
+  'SyncTransportRegistry',
+  'registerSyncTransport',
+  'getSyncTransport',
+  'listSyncTransports',
+  'isValidGasWebAppUrlStrict',
+  'buildDeviceSetupCode',
+  'parseDeviceSetupCode',
+  'SYNC_V3_COLLECTIONS',
+  'GasV3Transport',
+  'SyncEngineV3',
+  'openConflictResolutionModal',
+  'remapProvisionalReferencesInState',
+  'buildJournalIdempotencyKey',
+  'deduplicateJournalEntries',
+  'verifyLedgerIntegrityAfterSync',
+  'generateProvisionalDocNumber'
+].forEach((name) => { declaredGlobals[name] = 'writable'; });
+
 export default [
   {
     ignores: [
@@ -223,6 +245,11 @@ export default [
   // 4. UMD core engines expose CommonJS `module` guard for Vitest/Node imports
   {
     files: [
+      'app-modular/js/core/02a-idb-store.js',
+      'app-modular/js/core/02b-sync-engine.js',
+      'app-modular/js/core/02c-sync-conflicts.js',
+      'app-modular/js/core/02d-sync-transport.js',
+      'app-modular/js/core/02e-transport-gas.js',
       'app-modular/js/core/09-finance-engine.js',
       'app-modular/js/core/10-whatsapp-engine.js',
       'app-modular/js/core/11-odoo-search-engine.js'

@@ -78,51 +78,199 @@ const SHEET_WAREHOUSE_TRANSFERS = 'Warehouse_Transfers';
 const SHEET_EMPLOYEE_ADVANCES = 'EmployeeAdvances';
 const SHEET_EMPLOYEE_ADVANCE_REPAYMENTS = 'EmployeeAdvanceRepayments';
 const SHEET_PAYROLL_RUNS = 'PayrollRuns';
+const SHEET_SHIFTS = 'Shifts';
+const SHEET_AUTH_REQUESTS = 'AuthRequests';
+const SHEET_CHANGELOG = '_ChangeLog';
 const SHEET_SESSIONS = '_Sessions';
 
 const API_VERSION = '2.0.0';
 const PROTOCOL_VERSION = 2;
+const SYNC_API_VERSION = '3.0.0';
+const SYNC_PROTOCOL_VERSION = 3;
 const SUPPORTED_BACKUP_SCHEMA_VERSION = 10;
+
+const SYNC_REV_PROP_KEY = 'SYNC_REV';
+const MIN_SYNC_REV_PROP_KEY = 'MIN_SYNC_REV';
+const SYNC_REV_CACHE_KEY = 'sync_rev';
+const MIN_SYNC_REV_CACHE_KEY = 'min_sync_rev';
+const CHANGELOG_MAX_ROWS = 5000;
+const CHANGELOG_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+// Per-execution SpreadsheetApp cache (avoids 30+ redundant getActiveSpreadsheet() calls per request)
+let _cachedSpreadsheet = null;
+let _cachedSpreadsheetProvider = null;
+
+function resetCachedSpreadsheet_() {
+  _cachedSpreadsheet = null;
+  _cachedSpreadsheetProvider = null;
+}
+
+function getCachedSpreadsheet_() {
+  const provider = (typeof SpreadsheetApp !== 'undefined' && SpreadsheetApp) ? SpreadsheetApp.getActiveSpreadsheet : null;
+  if (_cachedSpreadsheet && _cachedSpreadsheetProvider === provider) {
+    return _cachedSpreadsheet;
+  }
+  _cachedSpreadsheetProvider = provider;
+  _cachedSpreadsheet = SpreadsheetApp.getActiveSpreadsheet();
+  return _cachedSpreadsheet;
+}
 
 // Whitelist of allowed column names per sheet to prevent schema pollution attacks
 const ALLOWED_HEADERS = {
-  'Receipts': ['ID','ReceiptNumber','TrackToken','Date','Time','ReceivedAt','CustomerTitle','CustomerName','CustomerPhone','CustomerEmail','Category','Brand','Model','Accessories','Password','Faults','FaultNotes','Technician','Cost','Deposit','Refunded','RefundMethod','RefundReason','PartsCost','PartsUsed','PartsJSON','InspectionFee','EstimateTime','Warranty','WarrantyMonths','WarrantyEnd','CustomerApprovalJSON','ServiceItems','Devices','Photos','OtherAccountDesc','OtherAccountAmount','DeliveryDate','Status','Paid','Bonus','CreatedBy','UpdatedBy','UpdatedAt','PreviousReceiptID','PreviousReceiptNumber','RootReceiptID','ReIntakeReason','ServiceCycle','NextReceiptID','NextReceiptNumber'],
-  'Customers': ['Name','Phone','Email','Address','TaxNumber','Debt','Notes'],
-  'Technicians': ['Name'],
-  'Settings': ['Key','Value'],
-  'Payments': ['ID','ReceiptID','ClientRef','Date','Time','ShiftID','Amount','Note','By','PaymentMethod'],
-  'Inventory': ['ID','Name','Category','SubCategory','SKU','Barcode','Warehouse','ShelfLocation','Quantity','MinStock','Unit','PurchasePrice','SellPrice','WholesalePrice','WarrantyMonths','CompatibleModels','ImageURL'],
-  'Sales': ['ID','Date','Time','ShiftID','ItemsSummary','ItemsJSON','SplitsJSON','Total','TaxAmount','PaymentMethod','AmountPaid','ChangeDue','CustomerName','CustomerPhone','By','IsReturned','IsPartiallyReturned','ReturnDetails'],
-  'Returns': ['ID','SaleID','ClientRef','CreditNoteNumber','Date','ItemsSummary','ItemsJSON','RefundAmount','RefundMethod','By'],
-  'Quotations': ['ID','Date','ClientName','ClientPhone','ItemsSummary','LaborCost','Total','Status','By'],
-  'Services': ['Name','DefaultPrice','Notes'],
-  'Purchases': ['ID','Date','Supplier','SupplierID','ItemsSummary','ItemsJSON','Status','Total','TaxAmount','AmountPaid','PaymentMethod','WarrantyMonths','By'],
-  'PurchaseReturns': ['ID','ReturnNumber','PurchaseID','SupplierID','SupplierName','Date','ItemsSummary','ItemsJSON','Total','TaxAmount','RefundMethod','By','Notes'],
-  'Suppliers': ['ID','Name','Phone','Notes','Debt'],
-  'Serials': ['ID','ItemID','ItemName','Serial','PurchaseID','SupplierID','WarrantyMonths','WarrantyEnd','Status','SoldRef','SoldDate','ProjectID','Notes'],
-  'BundleItems': ['ID','BundleItemID','ComponentItemID','ComponentName','Quantity','Notes'],
-  'StocktakeSessions': ['ID','SessionNumber','Date','Title','Status','TotalDiscrepancyCost','NetDifferenceQty','CreatedBy','CommittedBy','Notes'],
-  'StocktakeLines': ['ID','SessionID','ItemID','ItemName','ExpectedQty','CountedQty','DifferenceQty','UnitCost','TotalDifferenceCost','Notes'],
-  'Warehouse_Transfers': ['ID','Date','ItemID','ItemName','Barcode','FromWarehouse','ToWarehouse','Qty','User','Notes','Timestamp'],
-  'SupplierPayments': ['ID','SupplierID','PurchaseID','Date','Amount','PaymentMethod','Note','By'],
-  'Expenses': ['ID','Date','Time','ShiftID','Category','Title','Amount','Type','PaymentMethod','Supplier','Reference','AccountCode','Notes','By'],
-  'Accounts': ['Code','Name','Type','ParentCode','Nature','Description','Balance'],
-  'JournalEntries': ['ID','EntryNumber','Date','Description','ReferenceType','ReferenceID','LinesJSON','TotalDebit','TotalCredit','Status','By'],
-  'Invoices': ['ID','InvoiceNumber','Type','Date','DueDate','CustomerName','CustomerPhone','CustomerTaxNumber','CustomerAddress','ItemsSummary','ItemsJSON','Subtotal','TaxPercent','TaxAmount','IsTaxInclusive','Discount','Total','AmountPaid','Remaining','Status','PaymentMethod','ReferenceType','ReferenceID','Notes','By'],
-  'Users': ['ID','Name','Password','Salt','Role','Sections','Superuser','Status','PinHash','MustChangePassword','LastLoginAt','PasswordChangedAt','Phone','AuthVersion','Notes','Salary','PurchasesCreditLimit'],
+  'Receipts': ['ID','ReceiptNumber','TrackToken','Date','Time','ReceivedAt','CustomerTitle','CustomerName','CustomerPhone','CustomerEmail','Category','Brand','Model','Accessories','Password','Faults','FaultNotes','Technician','Cost','Deposit','Refunded','RefundMethod','RefundReason','PartsCost','PartsUsed','PartsJSON','InspectionFee','EstimateTime','Warranty','WarrantyMonths','WarrantyEnd','CustomerApprovalJSON','ServiceItems','Devices','Photos','OtherAccountDesc','OtherAccountAmount','DeliveryDate','Status','Paid','Bonus','CreatedBy','UpdatedBy','UpdatedAt','PreviousReceiptID','PreviousReceiptNumber','RootReceiptID','ReIntakeReason','ServiceCycle','NextReceiptID','NextReceiptNumber','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'Customers': ['Name','Phone','Email','Address','TaxNumber','Debt','Notes','Title','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'Technicians': ['Name','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'Settings': ['Key','Value','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'Payments': ['ID','ReceiptID','ClientRef','Date','Time','ShiftID','Amount','Note','By','PaymentMethod','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'Inventory': ['ID','Name','Category','SubCategory','SKU','Barcode','Warehouse','ShelfLocation','Quantity','MinStock','Unit','PurchasePrice','SellPrice','WholesalePrice','WarrantyMonths','CompatibleModels','ImageURL','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'Sales': ['ID','Date','Time','ShiftID','ItemsSummary','ItemsJSON','SplitsJSON','Total','TaxAmount','PaymentMethod','AmountPaid','ChangeDue','CustomerName','CustomerPhone','By','IsReturned','IsPartiallyReturned','ReturnDetails','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'Returns': ['ID','SaleID','ClientRef','CreditNoteNumber','Date','ItemsSummary','ItemsJSON','RefundAmount','RefundMethod','By','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'Quotations': ['ID','Date','ClientName','ClientPhone','ItemsSummary','LaborCost','Total','Status','By','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'Services': ['Name','DefaultPrice','Notes','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'Purchases': ['ID','Date','Supplier','SupplierID','ItemsSummary','ItemsJSON','Status','Total','TaxAmount','AmountPaid','PaymentMethod','WarrantyMonths','By','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'PurchaseReturns': ['ID','ReturnNumber','PurchaseID','SupplierID','SupplierName','Date','ItemsSummary','ItemsJSON','Total','TaxAmount','RefundMethod','By','Notes','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'Suppliers': ['ID','Name','Phone','Notes','Debt','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'Serials': ['ID','ItemID','ItemName','Serial','PurchaseID','SupplierID','WarrantyMonths','WarrantyEnd','Status','SoldRef','SoldDate','ProjectID','Notes','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'BundleItems': ['ID','BundleItemID','ComponentItemID','ComponentName','Quantity','Notes','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'StocktakeSessions': ['ID','SessionNumber','Date','Title','Status','TotalDiscrepancyCost','NetDifferenceQty','CreatedBy','CommittedBy','Notes','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'StocktakeLines': ['ID','SessionID','ItemID','ItemName','ExpectedQty','CountedQty','DifferenceQty','UnitCost','TotalDifferenceCost','Notes','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'Warehouse_Transfers': ['ID','Date','ItemID','ItemName','Barcode','FromWarehouse','ToWarehouse','Qty','User','Notes','Timestamp','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'SupplierPayments': ['ID','SupplierID','PurchaseID','Date','Amount','PaymentMethod','Note','By','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'Expenses': ['ID','Date','Time','ShiftID','Category','Title','Amount','Type','PaymentMethod','Supplier','Reference','AccountCode','Notes','By','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'Accounts': ['Code','Name','Type','ParentCode','Nature','Description','Balance','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'JournalEntries': ['ID','EntryNumber','Date','Description','ReferenceType','ReferenceID','LinesJSON','TotalDebit','TotalCredit','Status','By','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'Invoices': ['ID','InvoiceNumber','Type','Date','DueDate','CustomerName','CustomerPhone','CustomerTaxNumber','CustomerAddress','ItemsSummary','ItemsJSON','Subtotal','TaxPercent','TaxAmount','IsTaxInclusive','Discount','Total','AmountPaid','Remaining','Status','PaymentMethod','ReferenceType','ReferenceID','Notes','By','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'Users': ['ID','Name','Password','Salt','Role','Sections','Superuser','Status','PinHash','MustChangePassword','LastLoginAt','PasswordChangedAt','Phone','AuthVersion','Notes','Salary','PurchasesCreditLimit','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
   '_Sessions': ['SessionID','UserID','Username','DeviceID','RefreshHash','AuthVersion','CreatedAt','ExpiresAt','LastSeenAt','RevokedAt'],
+  '_ChangeLog': ['Rev','Timestamp','Collection','EntityID','Op','Actor','DeviceID','PayloadHash'],
   'AuditLog': ['Timestamp','User','Action','ReceiptID','RefType','Details','RowHash'],
-  'Sites': ['ID','CustomerName','CustomerPhone','SiteName','Address','City','Coordinates','SiteContact','Notes','CreatedBy','CreatedAt'],
-  'Projects': ['ID','SiteID','Title','Type','Status','StartDate','TargetDate','DeliveredDate','ContractValue','PaymentTerms','Engineer','Notes','QuotationID','InvoiceID'],
-  'ProjectDevices': ['ID','ProjectID','Category','ItemID','Serial','Brand','Model','Channel','Location','LensType','Resolution','InstallDate','WarrantyMonths','WarrantyEnd','Status'],
-  'ServiceVisits': ['ID','ProjectID','SiteID','ScheduledDate','VisitType','Technician','Status','CheckInAt','CheckOutAt','Findings','ActionsTaken','PartsUsed','NextVisitDate','CustomerSignature','PhotosJSON'],
-  'MaintenanceContracts': ['ID','ContractNumber','SiteID','ProjectID','StartDate','EndDate','VisitFrequency','AnnualValue','VisitsIncluded','VisitsUsed','Status','AutoRenew'],
-  'ProjectMilestones': ['ID','ProjectID','Title','Percent','Amount','DueCondition','InvoiceID','Status'],
-  'EmployeeAdvances': ['ID','EmployeeID','EmployeeName','Amount','Date','Time','Reason','RepaymentType','InstallmentAmount','TotalInstallments','RemainingInstallments','RemainingBalance','PaymentMethod','Status','ShiftID','CreatedBy','Notes'],
-  'EmployeeAdvanceRepayments': ['ID','AdvanceID','EmployeeName','Amount','Date','Time','Type','PaymentMethod','Notes','ShiftID','CreatedBy'],
-  'PayrollRuns': ['ID','Month','Date','TotalGross','TotalPenalties','TotalAdvancesDeducted','TotalPurchasesDeducted','TotalNetPaid','EmployeesCount','PaymentMethod','Notes','EmployeesJSON','ProcessedBy'],
+  'Sites': ['ID','CustomerName','CustomerPhone','SiteName','Address','City','Coordinates','SiteContact','Notes','CreatedBy','CreatedAt','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'Projects': ['ID','SiteID','Title','Type','Status','StartDate','TargetDate','DeliveredDate','ContractValue','PaymentTerms','Engineer','Notes','QuotationID','InvoiceID','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'ProjectDevices': ['ID','ProjectID','Category','ItemID','Serial','Brand','Model','Channel','Location','LensType','Resolution','InstallDate','WarrantyMonths','WarrantyEnd','Status','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'ServiceVisits': ['ID','ProjectID','SiteID','ScheduledDate','VisitType','Technician','Status','CheckInAt','CheckOutAt','Findings','ActionsTaken','PartsUsed','NextVisitDate','CustomerSignature','PhotosJSON','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'MaintenanceContracts': ['ID','ContractNumber','SiteID','ProjectID','StartDate','EndDate','VisitFrequency','AnnualValue','VisitsIncluded','VisitsUsed','Status','AutoRenew','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'ProjectMilestones': ['ID','ProjectID','Title','Percent','Amount','DueCondition','InvoiceID','Status','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'EmployeeAdvances': ['ID','EmployeeID','EmployeeName','Amount','Date','Time','Reason','RepaymentType','InstallmentAmount','TotalInstallments','RemainingInstallments','RemainingBalance','PaymentMethod','Status','ShiftID','CreatedBy','Notes','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'EmployeeAdvanceRepayments': ['ID','AdvanceID','EmployeeName','Amount','Date','Time','Type','PaymentMethod','Notes','ShiftID','CreatedBy','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'PayrollRuns': ['ID','Month','Date','TotalGross','TotalPenalties','TotalAdvancesDeducted','TotalPurchasesDeducted','TotalNetPaid','EmployeesCount','PaymentMethod','Notes','EmployeesJSON','ProcessedBy','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'Shifts': ['ID','ShiftNumber','CashierID','CashierName','StartTime','EndTime','OpeningFloat','ExpectedCash','ActualCash','Discrepancy','Status','OpeningNotes','ClosingNotes','StatsJSON','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'AuthRequests': ['ID','Timestamp','ReqUser','Action','EntityType','EntityID','EntityTitle','Reason','Status','ResolvedAt','ResolvedBy','Notes','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
   'Idempotency': ['Key','Action','CreatedAt','User','Details']
 };
+
+// Frozen 35-collection sync v3 registry (stateKey <-> sheetName <-> keyField)
+const SYNC_V3_COLLECTIONS = {
+  receipts:                  { sheet: SHEET_RECEIPTS,                    keyField: 'ID' },
+  customers:                 { sheet: SHEET_CUSTOMERS,                   keyField: 'Name' },
+  technicians:               { sheet: SHEET_TECHNICIANS,                 keyField: 'Name' },
+  settings:                  { sheet: SHEET_SETTINGS,                    keyField: 'Key' },
+  payments:                  { sheet: SHEET_PAYMENTS,                    keyField: 'ID' },
+  inventory:                 { sheet: SHEET_INVENTORY,                   keyField: 'ID' },
+  sales:                     { sheet: SHEET_SALES,                       keyField: 'ID' },
+  returns:                   { sheet: SHEET_RETURNS,                     keyField: 'ID' },
+  quotations:                { sheet: SHEET_QUOTATIONS,                  keyField: 'ID' },
+  services:                  { sheet: SHEET_SERVICES,                    keyField: 'Name' },
+  purchases:                 { sheet: SHEET_PURCHASES,                   keyField: 'ID' },
+  purchaseReturns:           { sheet: SHEET_PURCHASE_RETURNS,            keyField: 'ID' },
+  suppliers:                 { sheet: SHEET_SUPPLIERS,                   keyField: 'ID' },
+  serials:                   { sheet: SHEET_SERIALS,                     keyField: 'ID' },
+  bundleItems:               { sheet: SHEET_BUNDLE_ITEMS,                keyField: 'ID' },
+  stocktakeSessions:         { sheet: SHEET_STOCKTAKE_SESSIONS,          keyField: 'ID' },
+  stocktakeLines:            { sheet: SHEET_STOCKTAKE_LINES,             keyField: 'ID' },
+  warehouseTransfers:        { sheet: SHEET_WAREHOUSE_TRANSFERS,         keyField: 'ID' },
+  supplierPayments:          { sheet: SHEET_SUPPLIER_PAYMENTS,           keyField: 'ID' },
+  expenses:                  { sheet: SHEET_EXPENSES,                    keyField: 'ID' },
+  accounts:                  { sheet: SHEET_ACCOUNTS,                    keyField: 'Code' },
+  journalEntries:            { sheet: SHEET_JOURNAL,                     keyField: 'ID' },
+  invoices:                  { sheet: SHEET_INVOICES,                    keyField: 'ID' },
+  users:                     { sheet: SHEET_USERS,                       keyField: 'ID' },
+  cctvSites:                 { sheet: SHEET_SITES,                       keyField: 'ID' },
+  cctvProjects:              { sheet: SHEET_PROJECTS,                    keyField: 'ID' },
+  cctvDevices:               { sheet: SHEET_PROJECT_DEVICES,             keyField: 'ID' },
+  cctvVisits:                { sheet: SHEET_SERVICE_VISITS,              keyField: 'ID' },
+  cctvContracts:             { sheet: SHEET_MAINTENANCE_CONTRACTS,       keyField: 'ID' },
+  cctvMilestones:            { sheet: SHEET_PROJECT_MILESTONES,          keyField: 'ID' },
+  employeeAdvances:          { sheet: SHEET_EMPLOYEE_ADVANCES,           keyField: 'ID' },
+  employeeAdvanceRepayments: { sheet: SHEET_EMPLOYEE_ADVANCE_REPAYMENTS, keyField: 'ID' },
+  payrollRuns:               { sheet: SHEET_PAYROLL_RUNS,                keyField: 'ID' },
+  shifts:                    { sheet: SHEET_SHIFTS,                      keyField: 'ID' },
+  authRequests:              { sheet: SHEET_AUTH_REQUESTS,               keyField: 'ID' }
+};
+
+const SHEET_TO_COLLECTION = {};
+Object.keys(SYNC_V3_COLLECTIONS).forEach(function (colKey) {
+  SHEET_TO_COLLECTION[SYNC_V3_COLLECTIONS[colKey].sheet] = colKey;
+});
+
+const BOOTSTRAP_CHUNKS = [
+  ['settings', 'users', 'technicians', 'services', 'customers', 'shifts'],
+  ['receipts', 'payments', 'quotations', 'authRequests', 'invoices'],
+  ['inventory', 'sales', 'returns', 'bundleItems', 'serials'],
+  ['warehouseTransfers', 'stocktakeSessions', 'stocktakeLines', 'suppliers', 'purchases', 'purchaseReturns', 'supplierPayments'],
+  ['accounts', 'expenses', 'journalEntries', 'employeeAdvances', 'employeeAdvanceRepayments', 'payrollRuns'],
+  ['cctvSites', 'cctvProjects', 'cctvDevices', 'cctvVisits', 'cctvContracts', 'cctvMilestones']
+];
+
+const ACTION_COLLECTION_MAP = {
+  saveReceipt: 'receipts',
+  deleteReceipt: 'receipts',
+  saveCustomer: 'customers',
+  saveTechnician: 'technicians',
+  saveSetting: 'settings',
+  savePayment: 'payments',
+  deletePayment: 'payments',
+  saveInventoryItem: 'inventory',
+  deleteInventoryItem: 'inventory',
+  adjustInventoryQty: 'inventory',
+  transferWarehouseStock: 'warehouseTransfers',
+  saveSale: 'sales',
+  settleSaleDebt: 'sales',
+  saveReturn: 'returns',
+  saveQuotation: 'quotations',
+  saveService: 'services',
+  savePurchase: 'purchases',
+  settlePurchaseDebt: 'purchases',
+  savePurchaseReturn: 'purchaseReturns',
+  saveSupplier: 'suppliers',
+  saveSerial: 'serials',
+  markSerialSold: 'serials',
+  saveBundleItem: 'bundleItems',
+  deleteBundleItem: 'bundleItems',
+  commitStocktakeSession: 'stocktakeSessions',
+  saveExpense: 'expenses',
+  deleteExpense: 'expenses',
+  saveAccount: 'accounts',
+  deleteAccount: 'accounts',
+  saveJournalEntry: 'journalEntries',
+  deleteJournalEntry: 'journalEntries',
+  saveInvoice: 'invoices',
+  deleteInvoice: 'invoices',
+  saveUser: 'users',
+  deleteUser: 'users',
+  saveSite: 'cctvSites',
+  deleteSite: 'cctvSites',
+  saveProject: 'cctvProjects',
+  deleteProject: 'cctvProjects',
+  saveProjectDevice: 'cctvDevices',
+  deleteProjectDevice: 'cctvDevices',
+  saveServiceVisit: 'cctvVisits',
+  deleteServiceVisit: 'cctvVisits',
+  saveMaintenanceContract: 'cctvContracts',
+  deleteMaintenanceContract: 'cctvContracts',
+  saveProjectMilestone: 'cctvMilestones',
+  deleteProjectMilestone: 'cctvMilestones',
+  saveEmployeeAdvance: 'employeeAdvances',
+  deleteEmployeeAdvance: 'employeeAdvances',
+  saveEmployeeAdvanceRepayment: 'employeeAdvanceRepayments',
+  savePayrollRun: 'payrollRuns',
+  saveShift: 'shifts',
+  saveAuthRequest: 'authRequests',
+  resolveAuthRequest: 'authRequests'
+};
+
+// Active write context for automatic _Rev stamping and _ChangeLog recording
+let _syncWriteContext = null;
+let _internalDispatchDepth = 0;
 /* أضف ورقة عمل جديدة باسم Invoices لإدارة الفواتير الضريبية والرسمية:
       أعمدة: ID | InvoiceNumber | Date | DueDate | CustomerName | CustomerPhone | CustomerTaxNumber | CustomerAddress |
               ItemsSummary | ItemsJSON | Subtotal | TaxPercent | TaxAmount | Discount | Total |
@@ -422,7 +570,7 @@ function rotateUserAuthVersion(name, revokeOnly) {
 }
 
 function getSessionsSheet() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getCachedSpreadsheet_();
   let sh = ss.getSheetByName(SHEET_SESSIONS);
   if (!sh) {
     sh = ss.insertSheet(SHEET_SESSIONS);
@@ -462,7 +610,7 @@ function saveRefreshSessionRow(sessionObj) {
 function revokeAllUserRefreshSessions(username, specificSessionId) {
   let count = 0;
   try {
-    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_SESSIONS);
+    const sh = getCachedSpreadsheet_().getSheetByName(SHEET_SESSIONS);
     if (!sh || sh.getLastRow() <= 1) return 0;
     const values = sh.getDataRange().getValues();
     const headers = values[0].map(h => String(h || '').trim());
@@ -632,7 +780,7 @@ function destroySession(token, refreshToken) {
   if (refreshToken) {
     try {
       const rHash = hashPassword(String(refreshToken).trim());
-      const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_SESSIONS);
+      const sh = getCachedSpreadsheet_().getSheetByName(SHEET_SESSIONS);
       if (sh && sh.getLastRow() > 1) {
         const values = sh.getDataRange().getValues();
         const headers = values[0].map(h => String(h || '').trim());
@@ -671,7 +819,7 @@ function cleanupExpiredSessions() {
         }
       }
     }
-    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_SESSIONS);
+    const sh = getCachedSpreadsheet_().getSheetByName(SHEET_SESSIONS);
     if (sh && sh.getLastRow() > 25) {
       const values = sh.getDataRange().getValues();
       const headers = values[0].map(h => String(h || '').trim());
@@ -883,6 +1031,13 @@ const ACTION_ROLES = {
   deleteEmployeeAdvance:      ['admin'],
   saveEmployeeAdvanceRepayment: ['admin','accountant','cashier'],
   savePayrollRun:             ['admin','accountant'],
+  saveShift:                  ['admin','cashier','accountant'],
+  saveAuthRequest:            ['admin','cashier','accountant','technician','user'],
+  resolveAuthRequest:         ['admin'],
+  syncRevCheck:               ['admin','cashier','accountant','technician','user'],
+  syncBatch:                  ['admin','cashier','accountant','technician','user'],
+  bootstrapChunk:             ['admin','cashier','accountant','technician','user'],
+  setupOrUpgradeSchemaV3:     ['admin'],
   exportBackup:               ['admin'],
   importBackup:               ['admin'],
   setupDailyBackupTrigger:    ['admin'],
@@ -898,7 +1053,7 @@ function requireActionRole(action, session) {
 
 const AUTOPOST_REFS = [
   'Sale', 'POS_Sale', 'POS_Return', 'Purchase', 'Receipt', 'Receipt_Parts',
-  'Receipt_Debt', 'Receipt_Reversal', 'Expense', 'Supplier_Payment', 'SupplierPayment', 'DeliveryCredit',
+  'Receipt_Debt', 'Receipt_Reversal', 'Expense', 'Expense_Void', 'Supplier_Payment', 'SupplierPayment', 'DeliveryCredit',
   'Receipt_Payment', 'Receipt_Payment_Void', 'Receipt_Delivery', 'Receipt_Revenue', 'Receipt_Void',
   'Invoice', 'Invoice_Void', 'Invoice_Adjustment', 'Quotation_Payment', 'Quotation_Delivery', 'Quotation',
   'Project_Milestone', 'Project_Delivery', 'CCTV_Project',
@@ -1047,7 +1202,7 @@ function getNextServerDocNumber(docType, year) {
     colName = 'ReceiptNumber';
   }
 
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getCachedSpreadsheet_();
   const sh = ss.getSheetByName(sheetName);
   let maxSeq = 0;
 
@@ -1184,7 +1339,7 @@ function executeReadAction(action, session, params) {
 
   if (action === 'getAuditLog') {
     if (!isAdmin) return jsonOut({ error: 'سجل الرقابة متاح للمدير فقط' }, 403);
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getCachedSpreadsheet_();
     const sh = ss.getSheetByName('AuditLog');
     if (!sh || sh.getLastRow() < 2) return jsonOut({ ok: true, logs: [] });
     const values = sh.getDataRange().getValues();
@@ -1285,10 +1440,17 @@ function executeReadAction(action, session, params) {
     const employeeAdvances = isPrivileged ? getAllRows(SHEET_EMPLOYEE_ADVANCES) : [];
     const employeeAdvanceRepayments = isPrivileged ? getAllRows(SHEET_EMPLOYEE_ADVANCE_REPAYMENTS) : [];
     const payrollRuns = isPrivileged ? getAllRows(SHEET_PAYROLL_RUNS) : [];
+    const shifts = (canPos || isPrivileged) ? getAllRowsOptional_(SHEET_SHIFTS) : [];
+    const warehouseTransfers = (canInventory || isPrivileged) ? getAllRowsOptional_(SHEET_WAREHOUSE_TRANSFERS) : [];
+    const rawAuthRequests = getAllRowsOptional_(SHEET_AUTH_REQUESTS);
+    const authRequests = isAdmin
+      ? rawAuthRequests
+      : rawAuthRequests.filter(r => String(r.ReqUser || r.reqUser || '').trim().toLowerCase() === String(session.name || '').trim().toLowerCase());
 
     return jsonOut({
       ok: true,
       timestamp: new Date().toISOString(),
+      serverRev: getCurrentSyncRev_(),
       users,
       receipts,
       customers,
@@ -1318,9 +1480,12 @@ function executeReadAction(action, session, params) {
       bundleItems,
       stocktakeSessions,
       stocktakeLines,
+      warehouseTransfers,
       employeeAdvances,
       employeeAdvanceRepayments,
-      payrollRuns
+      payrollRuns,
+      shifts,
+      authRequests
     });
   }
 
@@ -1350,7 +1515,7 @@ function executeReadAction(action, session, params) {
     const reqUser = String((params && (params.username || params.userName)) || session.name || '').trim();
     const isSelf = reqUser.toLowerCase() === String(session.name || '').trim().toLowerCase();
     if (!isAdmin && !isSelf) return jsonOut({ error: 'غير مصرح' }, 403);
-    const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_SESSIONS);
+    const sh = getCachedSpreadsheet_().getSheetByName(SHEET_SESSIONS);
     const sessions = [];
     if (sh && sh.getLastRow() > 1) {
       const vals = sh.getDataRange().getValues();
@@ -1510,6 +1675,20 @@ function executeReadAction(action, session, params) {
     if (!isPrivileged) return jsonOut({ error: 'غير مصرح' }, 403);
     return jsonOut(getAllRows(SHEET_PAYROLL_RUNS));
   }
+  if (action === 'getShifts') {
+    if (!canPos && !isPrivileged) return jsonOut({ error: 'غير مصرح' }, 403);
+    return jsonOut(getAllRowsOptional_(SHEET_SHIFTS));
+  }
+  if (action === 'getAuthRequests') {
+    const rows = getAllRowsOptional_(SHEET_AUTH_REQUESTS);
+    if (isAdmin) return jsonOut(rows);
+    const myName = String(session.name || '').trim().toLowerCase();
+    return jsonOut(rows.filter(r => String(r.ReqUser || r.reqUser || '').trim().toLowerCase() === myName));
+  }
+  if (action === 'getWarehouseTransfers') {
+    if (!canInventory && !isPrivileged) return jsonOut({ error: 'غير مصرح' }, 403);
+    return jsonOut(getAllRowsOptional_(SHEET_WAREHOUSE_TRANSFERS));
+  }
 
   if (action === 'exportBackup') {
     if (!isAdmin) return jsonOut({ error: 'تصدير النسخة الاحتياطية متاح حصراً لمدير النظام' }, 403);
@@ -1551,7 +1730,7 @@ function handleTrackReceipt(tokenParam) {
   headers.forEach((h, i) => r[h] = matchedRow[i]);
 
   // Calculate customer-facing totals without exposing internal costs, partsCost, or wholesale margins
-  const customerTotal = Number(r.Cost || 0);
+  const customerTotal = Number(r.Cost || 0) + Number(r.OtherAccountAmount || 0);
   const deposit = Number(r.Deposit || 0);
   const refunded = Number(r.Refunded || 0);
   const remainingDue = Math.max(0, customerTotal - deposit + refunded);
@@ -1586,6 +1765,7 @@ function handleTrackReceipt(tokenParam) {
 }
 
 function doGet(e) {
+  resetCachedSpreadsheet_();
   const action = e.parameter.action;
   if (!action) {
     return renderAppHtml();
@@ -1620,6 +1800,14 @@ function doGet(e) {
       return jsonOut({ error: 'تم تجاوز الحد الأقصى لمعدل الطلبات في الدقيقة (Rate Limit Exceeded). يرجى الانتظار قليلاً.' }, 429);
     }
 
+    if (action === 'syncRevCheck') {
+      return handleSyncRevCheck_(e.parameter);
+    }
+
+    if (action === 'bootstrapChunk') {
+      return handleBootstrapChunk_(e.parameter, session);
+    }
+
     if (action === 'nextDocumentNumber') {
       const docLock = LockService.getScriptLock();
       try {
@@ -1638,6 +1826,8 @@ function doGet(e) {
     return jsonOut({ error: 'إجراء غير معروف' }, 400);
   } catch (err) {
     return jsonOut({ error: err.message }, 500);
+  } finally {
+    resetCachedSpreadsheet_();
   }
 }
 
@@ -1646,14 +1836,15 @@ const READ_ACTIONS_SET = new Set([
   'getReceipts', 'getCustomers', 'getTechnicians', 'getPayments', 'getInventory',
   'getSales', 'getReturns', 'getQuotations', 'getServices', 'getPurchases',
   'getSuppliers', 'getSerials', 'getPurchaseReturns', 'getBundleItems',
-  'getStocktakeSessions', 'getStocktakeLines', 'getSupplierPayments', 'getExpenses',
+  'getStocktakeSessions', 'getStocktakeLines', 'getWarehouseTransfers', 'getSupplierPayments', 'getExpenses',
   'getAccounts', 'getJournalEntries', 'getInvoices', 'getSites', 'getProjects',
   'getProjectDevices', 'getServiceVisits', 'getMaintenanceContracts', 'getProjectMilestones',
-  'getEmployeeAdvances', 'getEmployeeAdvanceRepayments', 'getPayrollRuns', 'exportBackup'
+  'getEmployeeAdvances', 'getEmployeeAdvanceRepayments', 'getPayrollRuns',
+  'getShifts', 'getAuthRequests', 'exportBackup'
 ]);
 
 function buildPublicHandshakePayload(checkSchema) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getCachedSpreadsheet_();
   let shopName = '';
   let logoUrl = '';
   try {
@@ -1694,6 +1885,10 @@ function buildPublicHandshakePayload(checkSchema) {
     app: 'microERP',
     apiVersion: API_VERSION,
     protocolVersion: PROTOCOL_VERSION,
+    syncApiVersion: SYNC_API_VERSION,
+    syncProtocolVersion: SYNC_PROTOCOL_VERSION,
+    serverRev: getCurrentSyncRev_(),
+    minAvailableRev: getMinSyncRev_(),
     timestamp: nowIso,
     serverTime: nowIso,
     schemaOk: missingSheets.length === 0,
@@ -1707,12 +1902,29 @@ function buildPublicHandshakePayload(checkSchema) {
       recoveryCodes: true,
       userSessions: true,
       schemaCheck: true,
-      actorDelegatedSync: true
+      actorDelegatedSync: true,
+      syncV3: true,
+      deltaSync: true,
+      batchPush: true,
+      chunkedBootstrap: true,
+      tombstones: true,
+      occRev: true,
+      schemaUpgrade: true
     }
   };
 }
 
 function doPost(e) {
+  resetCachedSpreadsheet_();
+  try {
+    return handleDoPost_(e);
+  } finally {
+    _syncWriteContext = null;
+    resetCachedSpreadsheet_();
+  }
+}
+
+function handleDoPost_(e) {
   let body = {};
   try {
     body = JSON.parse(e.postData.contents);
@@ -1756,7 +1968,7 @@ function doPost(e) {
     const refLock = LockService.getScriptLock();
     try {
       refLock.waitLock(10000);
-      const sh = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_SESSIONS);
+      const sh = getCachedSpreadsheet_().getSheetByName(SHEET_SESSIONS);
       if (!sh || sh.getLastRow() <= 1) {
         return jsonOut({ error: 'انتهت الجلسة، يرجى تسجيل الدخول مجدداً', sessionExpired: true }, 401);
       }
@@ -1995,6 +2207,9 @@ function doPost(e) {
         ok: true,
         apiVersion: API_VERSION,
         protocolVersion: PROTOCOL_VERSION,
+        syncApiVersion: SYNC_API_VERSION,
+        syncProtocolVersion: SYNC_PROTOCOL_VERSION,
+        serverRev: getCurrentSyncRev_(),
         sessionToken: bundle.sessionToken,
         refreshToken: bundle.refreshToken,
         expiresAt: bundle.expiresAt,
@@ -2014,7 +2229,14 @@ function doPost(e) {
           recoveryCodes: true,
           userSessions: true,
           schemaCheck: true,
-          actorDelegatedSync: true
+          actorDelegatedSync: true,
+          syncV3: true,
+          deltaSync: true,
+          batchPush: true,
+          chunkedBootstrap: true,
+          tombstones: true,
+          occRev: true,
+          schemaUpgrade: true
         }
       });
     } catch (lockErr) {
@@ -2045,6 +2267,17 @@ function doPost(e) {
   const postClientKey = 'post_' + hashKey(session.name || 'user');
   if (!checkRateLimit(postClientKey, 90)) {
     return jsonOut({ error: 'تم تجاوز الحد الأقصى لعمليات الحفظ المتزامنة (Rate Limit Exceeded). يرجى الانتظار لحظات.' }, 429);
+  }
+
+  // ⚡ Sync v3 Zero-Read Fast Path & Chunked Bootstrap (OUTSIDE ScriptLock!)
+  if (action === 'syncRevCheck') {
+    return handleSyncRevCheck_(body);
+  }
+  if (action === 'bootstrapChunk') {
+    return handleBootstrapChunk_(body, session);
+  }
+  if (action === 'syncBatch') {
+    return handleSyncBatch_(body, session, session.name);
   }
 
   // Read-only actions over POST run OUTSIDE global ScriptLock (prevents read traffic stalling writes)
@@ -2163,6 +2396,53 @@ function doPost(e) {
   }
 
   try {
+    const tentativeRev = getCurrentSyncRev_() + 1;
+    const reqDeviceId = String(body.deviceId || 'web').slice(0, 64);
+    _syncWriteContext = {
+      rev: tentativeRev,
+      updatedAt: new Date().toISOString(),
+      deviceId: reqDeviceId,
+      actorUser: actorUser,
+      changes: [],
+      idempotencyRecorded: false
+    };
+    const resp = invokeLockedWriteAction_(action, body, session, actorUser);
+    if (resp && resp.statusCode < 400 && (!resp.data || resp.data.ok !== false) && _syncWriteContext && _syncWriteContext.changes.length > 0) {
+      try {
+        const committedRev = bumpSyncRev_(_syncWriteContext.changes, actorUser, reqDeviceId);
+        if (resp.data && typeof resp.data === 'object' && resp.data.serverRev === undefined) {
+          resp.data.serverRev = committedRev;
+        }
+      } catch (revErr) {
+        console.warn('bumpSyncRev_ single-action warning:', revErr);
+      }
+    }
+    return jsonOut(resp.data, resp.statusCode);
+  } catch (err) {
+    return jsonOut({ error: err.message }, 500);
+  } finally {
+    _syncWriteContext = null;
+    try { lock.releaseLock(); } catch(e) {}
+  }
+}
+
+function invokeLockedWriteAction_(action, body, session, actorUser) {
+  _internalDispatchDepth++;
+  try {
+    const res = executeLockedWriteAction_(action, body, session, actorUser);
+    if (res && res.__internalResp) return res;
+    return { __internalResp: true, statusCode: 200, data: res };
+  } finally {
+    _internalDispatchDepth--;
+  }
+}
+
+function executeLockedWriteAction_(action, body, session, actorUser) {
+    if (action === 'setupOrUpgradeSchemaV3') {
+      if (!verifyAdminRole(body, session)) return jsonOut({ ok: false, error: 'ترقية جداول البيانات متاحة للمدير فقط' }, 403);
+      return jsonOut(setupOrUpgradeSchemaV3_(actorUser));
+    }
+
     if (action === 'saveGeminiKey') {
       if (!verifyAdminRole(body, session)) return jsonOut({ ok: false, error: 'إدارة مفتاح Gemini متاحة للمدير فقط' }, 403);
       const key = String(body.apiKey || body.key || '').trim();
@@ -2452,11 +2732,14 @@ function doPost(e) {
         const shPay = getSheet(SHEET_PAYMENTS);
         const headers = shPay.getRange(1, 1, 1, shPay.getLastColumn()).getValues()[0];
         const rIdCol = headers.indexOf('ReceiptID');
+        const pIdCol = headers.indexOf('ID');
         if (rIdCol >= 0) {
           const values = shPay.getDataRange().getValues();
           for (let i = values.length - 1; i >= 1; i--) {
             if (String(values[i][rIdCol]) === targetReceiptId) {
+              const voidedPayId = pIdCol >= 0 ? String(values[i][pIdCol] || '') : '';
               shPay.deleteRow(i + 1);
+              if (voidedPayId) recordSyncChange_(SHEET_PAYMENTS, voidedPayId, 'delete');
             }
           }
         }
@@ -2490,13 +2773,15 @@ function doPost(e) {
       // Use Name (or OldName for renames) as lookup key instead of Phone
       // This prevents customers without phones from overwriting each other
       const sh = getSheet(SHEET_CUSTOMERS);
-      const headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
+      const custData = Object.assign({}, body.data || {});
+      stampSyncMetaOnObj_(SHEET_CUSTOMERS, custData);
+      const headers = ensureHeaders(sh, custData);
       const nameCol = headers.indexOf('Name');
       const values = sh.getDataRange().getValues();
       let rowIndex = -1;
 
       // First try to find by OldName (for renames), then by Name
-      const lookupName = (body.data.OldName && body.data.OldName.trim()) ? body.data.OldName.trim() : (body.data.Name || '').trim();
+      const lookupName = (custData.OldName && custData.OldName.trim()) ? custData.OldName.trim() : (custData.Name || '').trim();
       if(lookupName && nameCol >= 0){
         for (let i = 1; i < values.length; i++) {
           if (String(values[i][nameCol]).trim().toLowerCase() === lookupName.toLowerCase()) {
@@ -2506,19 +2791,24 @@ function doPost(e) {
         }
       }
 
-      const row = headers.map(h => (body.data[h] !== undefined ? sanitizeCellForSheet(body.data[h]) : ''));
+      const existingRow = rowIndex !== -1 ? values[rowIndex] : null;
+      const row = headers.map((h, idx) => {
+        if (custData[h] !== undefined) return sanitizeCellForSheet(custData[h]);
+        return existingRow && existingRow[idx] !== undefined ? existingRow[idx] : '';
+      });
       if (rowIndex === -1) {
         sh.appendRow(row);
       } else {
         // Preserve existing phone if new phone is empty
         const phoneCol = headers.indexOf('Phone');
-        if(phoneCol >= 0 && !body.data.Phone && values[rowIndex][phoneCol]){
+        if(phoneCol >= 0 && !custData.Phone && values[rowIndex][phoneCol]){
           row[phoneCol] = values[rowIndex][phoneCol];
         }
         sh.getRange(rowIndex + 1, 1, 1, row.length).setValues([row]);
       }
-      logAudit(body.data.Name, actorUser, (rowIndex === -1 ? 'إضافة عميل جديد' : 'تعديل بيانات عميل'), 'Customer', { name: body.data.Name, phone: body.data.Phone, debt: body.data.Debt });
-      return jsonOut({ ok: true });
+      recordSyncChange_(SHEET_CUSTOMERS, custData.Name || lookupName, 'upsert', custData);
+      logAudit(custData.Name, actorUser, (rowIndex === -1 ? 'إضافة عميل جديد' : 'تعديل بيانات عميل'), 'Customer', { name: custData.Name, phone: custData.Phone, debt: custData.Debt });
+      return jsonOut({ ok: true, customer: custData });
     }
     if (action === 'saveTechnician') {
       appendRow(SHEET_TECHNICIANS, { Name: body.name });
@@ -2654,6 +2944,7 @@ function doPost(e) {
         }
 
         shPay.deleteRow(targetIdx + 1);
+        recordSyncChange_(SHEET_PAYMENTS, voidId, 'delete');
         deleted = true;
       }
 
@@ -2710,6 +3001,8 @@ function doPost(e) {
             return jsonOut({ ok: false, error: 'لا يُسمح برصيد مخزني سالب (' + newQty + ')' }, 400);
           }
           sh.getRange(i + 1, qtyCol + 1).setValue(newQty);
+          stampRowSyncMeta_(sh, headers, i + 1);
+          recordSyncChange_(SHEET_INVENTORY, body.id, 'upsert', { ID: body.id, Quantity: newQty });
           logAudit(body.id, actorUser, 'تعديل كمية صنف مخزني', 'Inventory', { before: oldQty, delta: body.delta, after: newQty, reason: body.reason || '' });
           return jsonOut({ ok: true, newQty });
         }
@@ -2762,6 +3055,8 @@ function doPost(e) {
 
       const newSrcQty = currentSrcQty - qty;
       sh.getRange(sourceRowIdx + 1, qtyCol + 1).setValue(newSrcQty);
+      stampRowSyncMeta_(sh, headers, sourceRowIdx + 1);
+      recordSyncChange_(SHEET_INVENTORY, sourceId, 'upsert', { ID: sourceId, Quantity: newSrcQty });
 
       const srcName = nameCol !== -1 ? String(sourceRow[nameCol] || '') : '';
       const srcBarcode = barcodeCol !== -1 ? String(sourceRow[barcodeCol] || '') : '';
@@ -2791,6 +3086,8 @@ function doPost(e) {
         const currentDestQty = safeNumber(destRow[qtyCol], 0);
         newDestQty = currentDestQty + qty;
         sh.getRange(destRowIdx + 1, qtyCol + 1).setValue(newDestQty);
+        stampRowSyncMeta_(sh, headers, destRowIdx + 1);
+        recordSyncChange_(SHEET_INVENTORY, destId, 'upsert', { ID: destId, Quantity: newDestQty });
       } else {
         // Clone item into destination warehouse
         destId = 'inv_' + new Date().getTime() + '_' + Math.floor(Math.random() * 1000);
@@ -3080,8 +3377,12 @@ function doPost(e) {
       };
       appendRow(SHEET_SALES, sale);
 
-      // Atomic inventory deduction for items in cart
-      if (Array.isArray(itemsToValidate) && itemsToValidate.length > 0 && invSheet) {
+      // Atomic batched inventory deduction for items in cart (eliminates N+1 setValue loop)
+      if (Array.isArray(itemsToValidate) && itemsToValidate.length > 0 && invSheet && invQtyCol >= 0) {
+        const invRevCol = invHeaders.indexOf('_Rev');
+        const invUpdCol = invHeaders.indexOf('_UpdatedAt');
+        let invModified = false;
+        const touchedInvIds = [];
         for (const item of itemsToValidate) {
           if (!item.itemId || String(item.itemId).startsWith('srv_')) continue;
           for (let i = 1; i < invValues.length; i++) {
@@ -3090,10 +3391,29 @@ function doPost(e) {
               const deductQty = safeNumber(item.qty, 0);
               const newQty = allowNegative ? (currentQty - deductQty) : Math.max(0, currentQty - deductQty);
               invValues[i][invQtyCol] = newQty;
-              invSheet.getRange(i + 1, invQtyCol + 1).setValue(newQty);
+              if (_syncWriteContext && invRevCol >= 0) invValues[i][invRevCol] = _syncWriteContext.rev;
+              if (_syncWriteContext && invUpdCol >= 0) invValues[i][invUpdCol] = _syncWriteContext.updatedAt;
+              invModified = true;
+              touchedInvIds.push(String(item.itemId));
               break;
             }
           }
+        }
+        if (invModified && invValues.length > 1) {
+          const qtyColMatrix = [];
+          for (let r = 1; r < invValues.length; r++) qtyColMatrix.push([invValues[r][invQtyCol]]);
+          invSheet.getRange(2, invQtyCol + 1, qtyColMatrix.length, 1).setValues(qtyColMatrix);
+          if (_syncWriteContext && invRevCol >= 0) {
+            const revMatrix = [];
+            for (let r = 1; r < invValues.length; r++) revMatrix.push([invValues[r][invRevCol]]);
+            invSheet.getRange(2, invRevCol + 1, revMatrix.length, 1).setValues(revMatrix);
+          }
+          if (_syncWriteContext && invUpdCol >= 0) {
+            const updMatrix = [];
+            for (let r = 1; r < invValues.length; r++) updMatrix.push([invValues[r][invUpdCol]]);
+            invSheet.getRange(2, invUpdCol + 1, updMatrix.length, 1).setValues(updMatrix);
+          }
+          touchedInvIds.forEach(function (tid) { recordSyncChange_(SHEET_INVENTORY, tid, 'upsert'); });
         }
       }
 
@@ -3186,6 +3506,8 @@ function doPost(e) {
 
           const newPaid = round2(curPaid + amount);
           sh.getRange(i + 1, paidCol + 1).setValue(newPaid);
+          stampRowSyncMeta_(sh, headers, i + 1);
+          recordSyncChange_(SHEET_SALES, saleId, 'upsert', { ID: saleId, AmountPaid: newPaid });
 
           // Decrement customer ledger debt [U11]
           const cNameCol = headers.indexOf('CustomerName');
@@ -3472,8 +3794,14 @@ function doPost(e) {
       }
 
       appendRow(SHEET_RETURNS, ret);
-      for (const rs of pendingRestocks) {
-        shInv.getRange(rs.row, rs.col).setValue(rs.qty);
+      if (pendingRestocks.length > 0 && invValues.length > 1 && invQtyCol >= 0) {
+        const restockQtyMatrix = [];
+        for (let r = 1; r < invValues.length; r++) restockQtyMatrix.push([invValues[r][invQtyCol]]);
+        shInv.getRange(2, invQtyCol + 1, restockQtyMatrix.length, 1).setValues(restockQtyMatrix);
+        pendingRestocks.forEach(function (rs) {
+          const restockItemId = String(invValues[rs.row - 1][invIdCol] || '');
+          if (restockItemId) recordSyncChange_(SHEET_INVENTORY, restockItemId, 'upsert');
+        });
       }
 
       // Reduce Customers.Debt on credit (آجل) returns so subledger stays aligned with GL 1103
@@ -3520,6 +3848,7 @@ function doPost(e) {
         if (retDetCol >= 0 && body.returnDetails) {
           shSales.getRange(targetSaleRow, retDetCol + 1).setValue(sanitizeCellForSheet(JSON.stringify(body.returnDetails)));
         }
+        recordSyncChange_(SHEET_SALES, saleId, 'upsert', { ID: saleId, IsReturned: serverIsFullyReturned });
       } catch (e) {
         console.error('saveReturn Sales status update failed:', e);
       }
@@ -3576,7 +3905,7 @@ function doPost(e) {
       };
       appendRow(SHEET_PURCHASES, p);
 
-      // Atomic inventory increment for items purchased
+      // Atomic batched inventory increment for items purchased (eliminates N+1 setValue loop)
       if (Array.isArray(body.items)) validateArraySize(body.items, 50, 'أصناف المشتريات');
       if (Array.isArray(body.items) && body.items.length > 0) {
         const shInv = getSheet(SHEET_INVENTORY);
@@ -3584,7 +3913,12 @@ function doPost(e) {
         const idCol = headers.indexOf('ID');
         const qtyCol = headers.indexOf('Quantity');
         const buyPriceCol = headers.indexOf('PurchasePrice');
+        const invRevCol = headers.indexOf('_Rev');
+        const invUpdCol = headers.indexOf('_UpdatedAt');
         const values = shInv.getDataRange().getValues();
+        let qtyModified = false;
+        let priceModified = false;
+        const touchedInvIds = [];
 
         for (const item of body.items) {
           if (!item.itemId) continue;
@@ -3594,7 +3928,9 @@ function doPost(e) {
               const addQty = Number(item.qty || 0);
               const newQty = currentQty + addQty;
               values[i][qtyCol] = newQty;
-              shInv.getRange(i + 1, qtyCol + 1).setValue(newQty);
+              qtyModified = true;
+              if (_syncWriteContext && invRevCol >= 0) values[i][invRevCol] = _syncWriteContext.rev;
+              if (_syncWriteContext && invUpdCol >= 0) values[i][invUpdCol] = _syncWriteContext.updatedAt;
               if (item.purchasePrice != null && buyPriceCol >= 0) {
                 const currentBuyPrice = Number(values[i][buyPriceCol] || 0);
                 const itemBuyPrice = Number(item.purchasePrice || 0);
@@ -3602,12 +3938,36 @@ function doPost(e) {
                   ? itemBuyPrice
                   : (newQty > 0 ? round4(((currentQty * currentBuyPrice) + (addQty * itemBuyPrice)) / (currentQty + addQty)) : itemBuyPrice);
                 values[i][buyPriceCol] = wacPrice;
-                shInv.getRange(i + 1, buyPriceCol + 1).setValue(wacPrice);
+                priceModified = true;
               }
+              touchedInvIds.push(String(item.itemId));
               break;
             }
           }
         }
+        if (qtyModified && values.length > 1 && qtyCol >= 0) {
+          const qtyColMatrix = [];
+          for (let r = 1; r < values.length; r++) qtyColMatrix.push([values[r][qtyCol]]);
+          shInv.getRange(2, qtyCol + 1, qtyColMatrix.length, 1).setValues(qtyColMatrix);
+        }
+        if (priceModified && values.length > 1 && buyPriceCol >= 0) {
+          const priceColMatrix = [];
+          for (let r = 1; r < values.length; r++) priceColMatrix.push([values[r][buyPriceCol]]);
+          shInv.getRange(2, buyPriceCol + 1, priceColMatrix.length, 1).setValues(priceColMatrix);
+        }
+        if (qtyModified && _syncWriteContext && values.length > 1) {
+          if (invRevCol >= 0) {
+            const revMatrix = [];
+            for (let r = 1; r < values.length; r++) revMatrix.push([values[r][invRevCol]]);
+            shInv.getRange(2, invRevCol + 1, revMatrix.length, 1).setValues(revMatrix);
+          }
+          if (invUpdCol >= 0) {
+            const updMatrix = [];
+            for (let r = 1; r < values.length; r++) updMatrix.push([values[r][invUpdCol]]);
+            shInv.getRange(2, invUpdCol + 1, updMatrix.length, 1).setValues(updMatrix);
+          }
+        }
+        touchedInvIds.forEach(function (tid) { recordSyncChange_(SHEET_INVENTORY, tid, 'upsert'); });
       }
 
       // Record auto journal entry if attached (validated server-side)
@@ -3669,6 +4029,8 @@ function doPost(e) {
 
           const newPaid = round2(curPaid + payAmt);
           sh.getRange(i + 1, paidCol + 1).setValue(newPaid);
+          stampRowSyncMeta_(sh, headers, i + 1);
+          recordSyncChange_(SHEET_PURCHASES, body.purchaseId, 'upsert', { ID: body.purchaseId, AmountPaid: newPaid });
           const targetSupplierId = body.supplierId || (supIdCol >= 0 ? String(values[i][supIdCol] || '') : '');
           const sp = {
             ID: spId, SupplierID: targetSupplierId, PurchaseID: body.purchaseId,
@@ -3861,6 +4223,8 @@ function doPost(e) {
           if (body.warrantyEnd && warrantyEndCol >= 0) {
             sh.getRange(i + 1, warrantyEndCol + 1).setValue(sanitizeCellForSheet(body.warrantyEnd));
           }
+          stampRowSyncMeta_(sh, headers, i + 1);
+          recordSyncChange_(SHEET_SERIALS, rowId, 'upsert', { ID: rowId, Status: 'Sold' });
           logAudit(rowId, actorUser, 'بيع وتخصيص رقم تسلسلي', 'Serial', { soldRef: body.soldRef, soldDate: body.soldDate });
           return jsonOut({ ok: true, serialId: rowId });
         }
@@ -3897,14 +4261,23 @@ function doPost(e) {
         const invHeaders = shInv.getRange(1, 1, 1, shInv.getLastColumn()).getValues()[0];
         const invIdCol = invHeaders.indexOf('ID');
         const invQtyCol = invHeaders.indexOf('Quantity');
+        const invRevCol = invHeaders.indexOf('_Rev');
+        const invUpdCol = invHeaders.indexOf('_UpdatedAt');
         const invVals = shInv.getDataRange().getValues();
+        const invIndexById = {};
+        for (let v = 1; v < invVals.length; v++) {
+          invIndexById[String(invVals[v][invIdCol])] = v;
+        }
 
         let totalDeficitCost = 0;
         let totalSurplusCost = 0;
+        const lineObjs = [];
+        let invModified = false;
+        const touchedInvIds = [];
 
-        lines.forEach(line => {
+        lines.forEach(function (line, idx) {
           const lRow = {
-            ID: 'stkl_' + new Date().getTime() + '_' + Math.floor(Math.random() * 10000),
+            ID: 'stkl_' + new Date().getTime() + '_' + idx + '_' + Math.floor(Math.random() * 10000),
             SessionID: sessionRow.ID,
             ItemID: line.itemId || '',
             ItemName: line.itemName || '',
@@ -3915,16 +4288,17 @@ function doPost(e) {
             TotalDifferenceCost: Number(line.totalDifferenceCost || 0),
             Notes: line.notes || ''
           };
-          appendRow(SHEET_STOCKTAKE_LINES, lRow);
+          stampSyncMetaOnObj_(SHEET_STOCKTAKE_LINES, lRow);
+          lineObjs.push(lRow);
 
-          // Adjust inventory physical count
-          if (line.itemId) {
-            for (let v = 1; v < invVals.length; v++) {
-              if (String(invVals[v][invIdCol]) === String(line.itemId)) {
-                shInv.getRange(v + 1, invQtyCol + 1).setValue(lRow.CountedQty);
-                break;
-              }
-            }
+          // Adjust inventory physical count in memory (batched write after loop)
+          if (line.itemId && invIndexById[String(line.itemId)] !== undefined && invQtyCol >= 0) {
+            const vIdx = invIndexById[String(line.itemId)];
+            invVals[vIdx][invQtyCol] = lRow.CountedQty;
+            if (_syncWriteContext && invRevCol >= 0) invVals[vIdx][invRevCol] = _syncWriteContext.rev;
+            if (_syncWriteContext && invUpdCol >= 0) invVals[vIdx][invUpdCol] = _syncWriteContext.updatedAt;
+            invModified = true;
+            touchedInvIds.push(String(line.itemId));
           }
 
           if (lRow.TotalDifferenceCost < 0) {
@@ -3933,6 +4307,40 @@ function doPost(e) {
             totalSurplusCost += lRow.TotalDifferenceCost;
           }
         });
+
+        // Batched append for all StocktakeLines in ONE setValues call
+        if (lineObjs.length > 0) {
+          const shLines = getSheet(SHEET_STOCKTAKE_LINES);
+          const lineHeaders = ensureHeaders(shLines, lineObjs[0]);
+          const lineMatrix = lineObjs.map(function (obj) {
+            return lineHeaders.map(function (h) {
+              return obj[h] !== undefined ? sanitizeCellForSheet(obj[h]) : '';
+            });
+          });
+          const startRow = shLines.getLastRow() + 1;
+          shLines.getRange(startRow, 1, lineMatrix.length, lineHeaders.length).setValues(lineMatrix);
+          lineObjs.forEach(function (obj) {
+            recordSyncChange_(SHEET_STOCKTAKE_LINES, obj.ID, 'upsert', obj);
+          });
+        }
+
+        // Batched Inventory Quantity update in ONE setValues call
+        if (invModified && invVals.length > 1 && invQtyCol >= 0) {
+          const qtyMatrix = [];
+          for (let r = 1; r < invVals.length; r++) qtyMatrix.push([invVals[r][invQtyCol]]);
+          shInv.getRange(2, invQtyCol + 1, qtyMatrix.length, 1).setValues(qtyMatrix);
+          if (_syncWriteContext && invRevCol >= 0) {
+            const revMatrix = [];
+            for (let r = 1; r < invVals.length; r++) revMatrix.push([invVals[r][invRevCol]]);
+            shInv.getRange(2, invRevCol + 1, revMatrix.length, 1).setValues(revMatrix);
+          }
+          if (_syncWriteContext && invUpdCol >= 0) {
+            const updMatrix = [];
+            for (let r = 1; r < invVals.length; r++) updMatrix.push([invVals[r][invUpdCol]]);
+            shInv.getRange(2, invUpdCol + 1, updMatrix.length, 1).setValues(updMatrix);
+          }
+          touchedInvIds.forEach(function (tid) { recordSyncChange_(SHEET_INVENTORY, tid, 'upsert'); });
+        }
 
         // Auto Journal Entry for Inventory Differences
         let stkJeRes = { ok: true };
@@ -4023,9 +4431,72 @@ function doPost(e) {
     }
     if (action === 'deleteExpense') {
       if (!verifyAdminRole(body, session)) return jsonOut({ error: 'الحذف متاح للمدير فقط' }, 403);
-      deleteRow(SHEET_EXPENSES, body.id, 'ID');
-      logAudit(body.id, body.user, 'حذف مصروف: ' + body.id, 'Expense');
-      return jsonOut({ ok: true });
+      const targetExpId = String(body.id || '').trim();
+      if (!targetExpId) return jsonOut({ ok: false, error: 'معرف المصروف مطلوب' }, 400);
+
+      const shExp = getSheet(SHEET_EXPENSES);
+      const expVals = shExp.getDataRange().getValues();
+      const expHeaders = (expVals[0] || []).map(h => String(h || '').trim());
+      const expIdCol = expHeaders.indexOf('ID');
+      let expRowObj = null;
+      if (expIdCol >= 0) {
+        for (let i = 1; i < expVals.length; i++) {
+          if (String(expVals[i][expIdCol] || '').trim() === targetExpId) {
+            expRowObj = {};
+            expHeaders.forEach(function (h, c) { expRowObj[h] = expVals[i][c]; });
+            break;
+          }
+        }
+      }
+
+      if (expRowObj) {
+        const expDate = String(expRowObj.Date || new Date().toISOString().slice(0, 10));
+        const lockChk = assertPeriodUnlocked(expDate, 'إلغاء مصروف');
+        if (!lockChk.ok) return jsonOut({ ok: false, error: lockChk.error }, 403);
+
+        const voidAmt = round2(safeNumber(expRowObj.Amount, 0));
+        if (voidAmt > 0) {
+          const expMethod = String(expRowObj.PaymentMethod || 'نقدي');
+          const treas = getTreasuryAccountForMethod(expMethod);
+          let expAccCode = String(expRowObj.AccountCode || '').trim() || '5208';
+          let expAccName = String(expRowObj.Category || expRowObj.Title || 'مصروفات تشغيلية');
+          // Verify AccountCode exists in CoA if populated
+          try {
+            const coaRows = getAllRowsOptional_(SHEET_ACCOUNTS);
+            if (coaRows.length > 0) {
+              const validSet = new Set(coaRows.map(a => String(a.Code || '').trim()).filter(Boolean));
+              if (!validSet.has(expAccCode)) {
+                const fallbackExp = coaRows.find(a => String(a.Code || '').startsWith('52') || String(a.Code || '').startsWith('5'));
+                if (fallbackExp) {
+                  expAccCode = String(fallbackExp.Code);
+                  expAccName = String(fallbackExp.Name || expAccName);
+                }
+              }
+            }
+          } catch (coaErr) {
+            console.warn('deleteExpense CoA lookup warning:', coaErr);
+          }
+
+          const isCashIn = String(expRowObj.Type || 'out').toLowerCase() === 'in';
+          const revLines = isCashIn
+            ? [
+                { AccountCode: expAccCode, AccountName: expAccName, Debit: voidAmt, Credit: 0, Notes: 'عكس حركة توريد/إيراد ملغاة #' + targetExpId },
+                { AccountCode: treas.code, AccountName: treas.name, Debit: 0, Credit: voidAmt, Notes: 'رد حركة خزينة ملغاة (' + expMethod + ')' }
+              ]
+            : [
+                { AccountCode: treas.code, AccountName: treas.name, Debit: voidAmt, Credit: 0, Notes: 'استرداد مبلغ مصروف ملغى للخزينة (' + expMethod + ')' },
+                { AccountCode: expAccCode, AccountName: expAccName, Debit: 0, Credit: voidAmt, Notes: 'عكس مصروف ملغى #' + targetExpId + ' - ' + (expRowObj.Title || '') }
+              ];
+          const revRes = postAutoJournal('عكس وإلغاء مصروف #' + targetExpId, 'Expense_Void', targetExpId, revLines, actorUser);
+          if (!revRes.ok) {
+            return jsonOut({ ok: false, error: 'تعذر تسجيل قيد عكس المصروف: ' + revRes.error }, 400);
+          }
+        }
+      }
+
+      deleteRow(SHEET_EXPENSES, targetExpId, 'ID');
+      logAudit(targetExpId, actorUser, 'حذف مصروف وعكس قيده المحاسبي: ' + targetExpId, 'Expense');
+      return jsonOut({ ok: true, deleted: Boolean(expRowObj) });
     }
     if (action === 'saveAccount') {
       if (!verifyAdminRole(body, session)) return jsonOut({ error: 'تعديل الحسابات متاح للمدير فقط' }, 403);
@@ -4179,6 +4650,8 @@ function doPost(e) {
         } else {
           shJ.getRange(foundIdx + 1, jStatusCol + 1).setValue('reversed');
         }
+        stampRowSyncMeta_(shJ, jHeaders, foundIdx + 1);
+        recordSyncChange_(SHEET_JOURNAL, jeId, 'upsert', { ID: jeId, Status: 'reversed' });
         logAudit(jeId, actorUser, 'عكس قيد يومية مرحّل (دون حذف فعلي)', 'JournalEntry', { reversalEntryId: revRes.entry && revRes.entry.ID });
         return jsonOut({ ok: true, reversed: true, reversalEntry: revRes.entry });
       }
@@ -4473,6 +4946,8 @@ function doPost(e) {
       // Soft-void instead of physical row deletion (preserves sequence & audit trail per Odoo 20)
       if (invStatusCol >= 0) {
         shInvDel.getRange(invIdx + 1, invStatusCol + 1).setValue('ملغاة');
+        stampRowSyncMeta_(shInvDel, hInv, invIdx + 1);
+        recordSyncChange_(SHEET_INVOICES, targetInvId, 'upsert', { ID: targetInvId, Status: 'ملغاة' });
       }
 
       logAudit(targetInvId, actorUser, 'إلغاء (void) فاتورة وعكس قيدها المحاسبي: ' + targetInvId, 'Invoice', { priorPaid: priorPaid });
@@ -5131,6 +5606,82 @@ function doPost(e) {
       logAudit(run.ID, actorUser, 'اعتماد مسير رواتب شهر: ' + month, 'PayrollRun', { month: month, totalGross: run.TotalGross, totalNetPaid: run.TotalNetPaid });
       return jsonOut({ ok: true, payrollRun: run });
     }
+    if (action === 'saveShift') {
+      const d = (body.data && typeof body.data === 'object') ? body.data : body;
+      const clientRef = body.clientRef || body.ClientRef || d.clientRef || d.ClientRef || '';
+      if (clientRef && checkIdempotency(clientRef, 'saveShift', actorUser, 'Shift ' + (d.ID || d.id || ''))) {
+        return jsonOut({ ok: true, duplicateSuppressed: true, clientRef: clientRef });
+      }
+      const shift = {
+        ID: String(d.ID || d.id || generateUniqueId('shift')),
+        ShiftNumber: safeNumber(d.ShiftNumber !== undefined ? d.ShiftNumber : d.shiftNumber, 1),
+        CashierID: String(d.CashierID || d.cashierId || session.uid || actorUser || ''),
+        CashierName: String(d.CashierName || d.cashierName || actorUser || ''),
+        StartTime: String(d.StartTime || d.startTime || new Date().toISOString()),
+        EndTime: String(d.EndTime || d.endTime || ''),
+        OpeningFloat: round2(safeNumber(d.OpeningFloat !== undefined ? d.OpeningFloat : d.openingFloat, 0)),
+        ExpectedCash: round2(safeNumber(d.ExpectedCash !== undefined ? d.ExpectedCash : d.expectedCash, 0)),
+        ActualCash: round2(safeNumber(d.ActualCash !== undefined ? d.ActualCash : d.actualCash, 0)),
+        Discrepancy: round2(safeNumber(d.Discrepancy !== undefined ? d.Discrepancy : d.discrepancy, 0)),
+        Status: String(d.Status || d.status || 'open'),
+        OpeningNotes: String(d.OpeningNotes || d.openingNotes || ''),
+        ClosingNotes: String(d.ClosingNotes || d.closingNotes || ''),
+        StatsJSON: typeof d.StatsJSON === 'string'
+          ? d.StatsJSON
+          : (d.stats ? JSON.stringify(d.stats) : (typeof d.statsJson === 'string' ? d.statsJson : ''))
+      };
+      upsertRow(SHEET_SHIFTS, shift, 'ID');
+      if (clientRef) {
+        recordIdempotencySuccess(clientRef, 'saveShift', actorUser, 'Shift ' + shift.ID);
+      }
+      logAudit(shift.ID, actorUser, 'حفظ/تحديث وردية كاشير #' + shift.ShiftNumber + ' (' + shift.Status + ')', 'Shift', { status: shift.Status, actualCash: shift.ActualCash, discrepancy: shift.Discrepancy });
+      return jsonOut({ ok: true, shift: shift });
+    }
+    if (action === 'saveAuthRequest') {
+      const d = (body.data && typeof body.data === 'object') ? body.data : body;
+      const reqObj = {
+        ID: String(d.ID || d.id || generateUniqueId('req')),
+        Timestamp: String(d.Timestamp || d.timestamp || new Date().toISOString()),
+        ReqUser: actorUser,
+        Action: String(d.Action || d.action || 'delete'),
+        EntityType: String(d.EntityType || d.entityType || ''),
+        EntityID: String(d.EntityID || d.entityId || ''),
+        EntityTitle: String(d.EntityTitle || d.entityTitle || ''),
+        Reason: String(d.Reason || d.reason || ''),
+        Status: 'pending',
+        ResolvedAt: '',
+        ResolvedBy: '',
+        Notes: String(d.Notes || d.notes || '')
+      };
+      if (!reqObj.EntityType || !reqObj.EntityID) {
+        return jsonOut({ ok: false, error: 'نوع العنصر ومعرفه مطلوبان لطلب التصريح' }, 400);
+      }
+      upsertRow(SHEET_AUTH_REQUESTS, reqObj, 'ID');
+      logAudit(reqObj.ID, actorUser, 'إرسال طلب تصريح إداري: ' + reqObj.EntityType + ' (' + reqObj.EntityTitle + ')', 'AuthRequest');
+      return jsonOut({ ok: true, authRequest: reqObj });
+    }
+    if (action === 'resolveAuthRequest') {
+      if (!verifyAdminRole(body, session)) return jsonOut({ ok: false, error: 'اعتماد أو رفض طلبات التصريح متاح للمدير فقط' }, 403);
+      const d = (body.data && typeof body.data === 'object') ? body.data : body;
+      const reqId = String(d.ID || d.id || body.requestId || '').trim();
+      const newStatus = String(d.Status || d.status || '').trim().toLowerCase();
+      if (!reqId || (newStatus !== 'approved' && newStatus !== 'rejected')) {
+        return jsonOut({ ok: false, error: 'معرف الطلب وحالة القرار (approved / rejected) مطلوبان' }, 400);
+      }
+      const existing = findRowByKey_(SHEET_AUTH_REQUESTS, 'ID', reqId);
+      if (!existing) {
+        return jsonOut({ ok: false, error: 'طلب التصريح غير موجود' }, 404);
+      }
+      const updated = Object.assign({}, existing, {
+        Status: newStatus,
+        ResolvedAt: new Date().toISOString(),
+        ResolvedBy: actorUser,
+        Notes: d.Notes !== undefined ? String(d.Notes) : (d.notes !== undefined ? String(d.notes) : (existing.Notes || ''))
+      });
+      upsertRow(SHEET_AUTH_REQUESTS, updated, 'ID');
+      logAudit(reqId, actorUser, (newStatus === 'approved' ? 'اعتماد' : 'رفض') + ' طلب التصريح #' + reqId, 'AuthRequest');
+      return jsonOut({ ok: true, authRequest: updated });
+    }
     if (action === 'exportBackup') {
       const backup = createSystemBackupPayload(actorUser);
       return jsonOut({ ok: true, backup });
@@ -5152,31 +5703,70 @@ function doPost(e) {
       return jsonOut(res);
     }
     return jsonOut({ error: 'إجراء غير معروف' }, 400);
-  } catch (err) {
-    return jsonOut({ error: err.message }, 500);
-  } finally {
-    try { lock.releaseLock(); } catch(e) {}
-  }
 }
 
 /* -------- Helpers -------- */
 function getSheet(name) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getCachedSpreadsheet_();
   let sh = ss.getSheetByName(name);
   if (!sh) {
     if (
       name === SHEET_WAREHOUSE_TRANSFERS ||
       name === SHEET_EMPLOYEE_ADVANCES ||
       name === SHEET_EMPLOYEE_ADVANCE_REPAYMENTS ||
-      name === SHEET_PAYROLL_RUNS
+      name === SHEET_PAYROLL_RUNS ||
+      name === SHEET_SHIFTS ||
+      name === SHEET_AUTH_REQUESTS ||
+      name === SHEET_CHANGELOG
     ) {
       sh = ss.insertSheet(name);
       sh.appendRow(ALLOWED_HEADERS[name]);
+      if (name === SHEET_CHANGELOG && typeof sh.hideSheet === 'function') {
+        try { sh.hideSheet(); } catch (hideErr) { console.warn('hide _ChangeLog:', hideErr); }
+      }
       return sh;
     }
     throw new Error('ورقة العمل غير موجودة: ' + name);
   }
   return sh;
+}
+
+function getAllRowsOptional_(sheetName) {
+  const ss = getCachedSpreadsheet_();
+  const sh = ss.getSheetByName(sheetName);
+  if (!sh || sh.getLastRow() <= 1) return [];
+  return getAllRows(sheetName);
+}
+
+function findRowByKey_(sheetName, keyField, keyValue) {
+  const ss = getCachedSpreadsheet_();
+  const sh = ss.getSheetByName(sheetName);
+  if (!sh || sh.getLastRow() <= 1) return null;
+  const values = sh.getDataRange().getValues();
+  if (!values || values.length < 2) return null;
+  const headers = values[0].map(h => String(h || '').trim());
+  const keyCol = headers.indexOf(keyField);
+  if (keyCol < 0) return null;
+  const targetStr = String(keyValue === undefined || keyValue === null ? '' : keyValue);
+  const tz = Session.getScriptTimeZone();
+  for (let i = 1; i < values.length; i++) {
+    const cellStr = String(values[i][keyCol] === undefined || values[i][keyCol] === null ? '' : values[i][keyCol]);
+    const match = (sheetName === SHEET_USERS && keyField === 'Name') || (sheetName === SHEET_CUSTOMERS && keyField === 'Name')
+      ? cellStr.trim().toLowerCase() === targetStr.trim().toLowerCase()
+      : cellStr === targetStr;
+    if (match) {
+      const obj = {};
+      headers.forEach(function (h, idx) {
+        let v = values[i][idx];
+        if (v instanceof Date) {
+          v = Utilities.formatDate(v, tz, "yyyy-MM-dd'T'HH:mm:ss");
+        }
+        obj[h] = v;
+      });
+      return obj;
+    }
+  }
+  return null;
 }
 
 function getUsersRows() {
@@ -5270,21 +5860,30 @@ function safeNumber(val, defaultVal) {
 
 function appendRow(sheetName, obj) {
   const sh = getSheet(sheetName);
-  const headers = ensureHeaders(sh, obj);
-  const row = headers.map(h => (obj[h] !== undefined ? sanitizeCellForSheet(obj[h]) : ''));
+  const rowObj = Object.assign({}, obj || {});
+  stampSyncMetaOnObj_(sheetName, rowObj);
+  const headers = ensureHeaders(sh, rowObj);
+  const row = headers.map(h => (rowObj[h] !== undefined ? sanitizeCellForSheet(rowObj[h]) : ''));
   sh.appendRow(row);
+  const colKey = SHEET_TO_COLLECTION[sheetName];
+  if (colKey) {
+    const kf = SYNC_V3_COLLECTIONS[colKey].keyField;
+    recordSyncChange_(sheetName, rowObj[kf], 'upsert', rowObj);
+  }
 }
 
 function upsertRow(sheetName, obj, keyField) {
   const sh = getSheet(sheetName);
-  const headers = ensureHeaders(sh, obj);
+  const rowObj = Object.assign({}, obj || {});
+  stampSyncMetaOnObj_(sheetName, rowObj);
+  const headers = ensureHeaders(sh, rowObj);
   const keyCol = headers.indexOf(keyField);
   const dr = sh.getDataRange();
   const values = dr.getValues();
   let rowIndex = -1;
   for (let i = 1; i < values.length; i++) {
     const cellStr = String(values[i][keyCol] === undefined || values[i][keyCol] === null ? '' : values[i][keyCol]);
-    const targetStr = String(obj[keyField] === undefined || obj[keyField] === null ? '' : obj[keyField]);
+    const targetStr = String(rowObj[keyField] === undefined || rowObj[keyField] === null ? '' : rowObj[keyField]);
     if (sheetName === SHEET_USERS && keyField === 'Name') {
       if (cellStr.trim().toLowerCase() === targetStr.trim().toLowerCase()) { rowIndex = i; break; }
     } else if (cellStr === targetStr) {
@@ -5294,7 +5893,7 @@ function upsertRow(sheetName, obj, keyField) {
   }
   const existingRow = rowIndex !== -1 ? values[rowIndex] : null;
   const row = headers.map((h, idx) => {
-    if (obj[h] !== undefined) return sanitizeCellForSheet(obj[h]);
+    if (rowObj[h] !== undefined) return sanitizeCellForSheet(rowObj[h]);
     return existingRow && existingRow[idx] !== undefined ? existingRow[idx] : '';
   });
   if (rowIndex === -1) {
@@ -5305,6 +5904,12 @@ function upsertRow(sheetName, obj, keyField) {
     const rng = sh.getRange(rowIndex + 1, 1, 1, row.length);
     if (sheetName === SHEET_USERS) formatUsersRowAsText(sh, headers, rowIndex + 1);
     rng.setValues([row]);
+  }
+  const colKey = SHEET_TO_COLLECTION[sheetName];
+  if (colKey) {
+    const kf = SYNC_V3_COLLECTIONS[colKey].keyField;
+    const entId = rowObj[kf] !== undefined ? rowObj[kf] : rowObj[keyField];
+    recordSyncChange_(sheetName, entId, 'upsert', rowObj);
   }
 }
 
@@ -5324,14 +5929,22 @@ function deleteRow(sheetName, keyValue, keyField) {
   const headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0];
   const keyCol = headers.indexOf(keyField);
   const values = sh.getDataRange().getValues();
+  let deleted = false;
   for (let i = 1; i < values.length; i++) {
-    if (String(values[i][keyCol]) === String(keyValue)) { sh.deleteRow(i + 1); break; }
+    if (String(values[i][keyCol]) === String(keyValue)) {
+      sh.deleteRow(i + 1);
+      deleted = true;
+      break;
+    }
+  }
+  if (deleted) {
+    recordSyncChange_(sheetName, String(keyValue), 'delete');
   }
 }
 
 function logAudit(refId, user, action, refType, detailsJson) {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getCachedSpreadsheet_();
     let sh = ss.getSheetByName('AuditLog');
     if (!sh) {
       sh = ss.insertSheet('AuditLog');
@@ -5378,7 +5991,7 @@ function logAudit(refId, user, action, refType, detailsJson) {
  * Excludes sensitive user password hashes and salts.
  */
 function createSystemBackupPayload(actorUser) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getCachedSpreadsheet_();
   const sheetsToExport = [
     'Receipts', 'Customers', 'Technicians', 'Settings', 'Payments',
     'Inventory', 'Sales', 'Returns', 'Quotations', 'Services',
@@ -5388,7 +6001,8 @@ function createSystemBackupPayload(actorUser) {
     'MaintenanceContracts', 'ProjectMilestones',
     'PurchaseReturns', 'BundleItems', 'StocktakeSessions', 'StocktakeLines',
     'Warehouse_Transfers',
-    'EmployeeAdvances', 'EmployeeAdvanceRepayments', 'PayrollRuns'
+    'EmployeeAdvances', 'EmployeeAdvanceRepayments', 'PayrollRuns',
+    'Shifts', 'AuthRequests'
   ];
 
   const backup = {
@@ -5458,13 +6072,13 @@ function restoreSystemBackup(backupData, actorUser) {
     }
   }
 
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getCachedSpreadsheet_();
   const restoredSheets = [];
 
   const sheetKeys = Object.keys(backupData.sheets);
   sheetKeys.forEach(sheetName => {
-    // Preserve live Users sheet AND immutable AuditLog intact (never overwrite roles/credentials/audit trail)
-    if (sheetName === SHEET_USERS || sheetName === 'AuditLog') {
+    // Preserve live Users sheet, immutable AuditLog, and internal sync/session metadata intact
+    if (sheetName === SHEET_USERS || sheetName === 'AuditLog' || sheetName === SHEET_SESSIONS || sheetName === SHEET_CHANGELOG || sheetName === SHEET_IDEMPOTENCY) {
       return;
     }
 
@@ -5532,7 +6146,7 @@ function createDailyBackupTrigger() {
  */
 function dailySpreadsheetBackupTask() {
   try {
-    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const ss = getCachedSpreadsheet_();
     const file = DriveApp.getFileById(ss.getId());
     const folderName = 'microERP_Backups';
     let folder;
@@ -5828,7 +6442,7 @@ function checkIdempotency(key, action, user, details) {
     }
   } catch(e) {}
 
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getCachedSpreadsheet_();
   let sh = ss.getSheetByName(SHEET_IDEMPOTENCY);
   if (!sh) {
     sh = ss.insertSheet(SHEET_IDEMPOTENCY);
@@ -5856,6 +6470,7 @@ function recordIdempotencySuccess(key, action, user, details) {
   if (!key) return;
   const cleanKey = String(key).trim();
   if (!cleanKey) return;
+  if (_syncWriteContext) _syncWriteContext.idempotencyRecorded = true;
   const cacheKey = 'idem_' + hashPassword(String(action || '') + ':' + cleanKey).slice(0, 40);
 
   try {
@@ -5863,7 +6478,7 @@ function recordIdempotencySuccess(key, action, user, details) {
     if (cache) cache.put(cacheKey, '1', 21600);
   } catch(cErr) {}
 
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getCachedSpreadsheet_();
   let sh = ss.getSheetByName(SHEET_IDEMPOTENCY);
   if (!sh) {
     sh = ss.insertSheet(SHEET_IDEMPOTENCY);
@@ -5906,25 +6521,1105 @@ function jsonOut(obj, statusCode) {
       obj.ok = false;
     }
   }
+  if (_internalDispatchDepth > 0) {
+    return {
+      __internalResp: true,
+      statusCode: statusCode || (obj && obj.statusCode) || 200,
+      data: obj
+    };
+  }
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
 
 /* ============================================================
-   🔒 Google Sheets Owner Security Menu (Zero Plaintext in Sheets)
+   ⚡ Sync Engine v3.0.0 — CacheService Zero-Read Fast Path,
+   _ChangeLog Delta Pull, Atomic syncBatch, Chunked Bootstrap,
+   OCC _Rev Conflict Detection, Tombstones & Schema Self-Healing
+   ============================================================ */
+
+function getCurrentSyncRev_() {
+  try {
+    const cache = CacheService.getScriptCache();
+    if (cache) {
+      const cached = cache.get(SYNC_REV_CACHE_KEY);
+      if (cached !== null && cached !== undefined && cached !== '') {
+        const parsed = parseInt(cached, 10);
+        if (!isNaN(parsed) && parsed >= 0) return parsed;
+      }
+    }
+  } catch (e) {
+    console.warn('getCurrentSyncRev_ cache read:', e);
+  }
+  let rev = 0;
+  try {
+    const raw = PropertiesService.getScriptProperties().getProperty(SYNC_REV_PROP_KEY);
+    if (raw !== null && raw !== undefined && raw !== '') {
+      const parsed = parseInt(raw, 10);
+      if (!isNaN(parsed) && parsed >= 0) rev = parsed;
+    }
+  } catch (e) {
+    console.warn('getCurrentSyncRev_ prop read:', e);
+  }
+  try {
+    const cache = CacheService.getScriptCache();
+    if (cache) cache.put(SYNC_REV_CACHE_KEY, String(rev), 21600);
+  } catch (e) {
+    console.warn('getCurrentSyncRev_ cache put:', e);
+  }
+  return rev;
+}
+
+function getMinSyncRev_() {
+  try {
+    const cache = CacheService.getScriptCache();
+    if (cache) {
+      const cached = cache.get(MIN_SYNC_REV_CACHE_KEY);
+      if (cached !== null && cached !== undefined && cached !== '') {
+        const parsed = parseInt(cached, 10);
+        if (!isNaN(parsed) && parsed >= 0) return parsed;
+      }
+    }
+  } catch (e) {
+    console.warn('getMinSyncRev_ cache read:', e);
+  }
+  let minRev = 0;
+  try {
+    const raw = PropertiesService.getScriptProperties().getProperty(MIN_SYNC_REV_PROP_KEY);
+    if (raw !== null && raw !== undefined && raw !== '') {
+      const parsed = parseInt(raw, 10);
+      if (!isNaN(parsed) && parsed >= 0) minRev = parsed;
+    }
+  } catch (e) {
+    console.warn('getMinSyncRev_ prop read:', e);
+  }
+  try {
+    const cache = CacheService.getScriptCache();
+    if (cache) cache.put(MIN_SYNC_REV_CACHE_KEY, String(minRev), 21600);
+  } catch (e) {
+    console.warn('getMinSyncRev_ cache put:', e);
+  }
+  return minRev;
+}
+
+function getChangeLogSheet_() {
+  const ss = getCachedSpreadsheet_();
+  let sh = ss.getSheetByName(SHEET_CHANGELOG);
+  if (!sh) {
+    sh = ss.insertSheet(SHEET_CHANGELOG);
+    sh.appendRow(ALLOWED_HEADERS[SHEET_CHANGELOG]);
+    if (typeof sh.hideSheet === 'function') {
+      try { sh.hideSheet(); } catch (hideErr) { console.warn('hide _ChangeLog:', hideErr); }
+    }
+  }
+  return sh;
+}
+
+function computePayloadHash_(obj) {
+  if (!obj) return '';
+  try {
+    return hashPassword(typeof obj === 'string' ? obj : JSON.stringify(obj)).slice(0, 16);
+  } catch (e) {
+    return '';
+  }
+}
+
+function stampSyncMetaOnObj_(sheetName, obj) {
+  if (!_syncWriteContext || !obj || typeof obj !== 'object') return;
+  const whitelist = ALLOWED_HEADERS[sheetName];
+  if (!whitelist || !whitelist.includes('_Rev')) return;
+  obj._Rev = _syncWriteContext.rev;
+  obj._UpdatedAt = _syncWriteContext.updatedAt;
+  if (obj._DeletedAt === undefined) obj._DeletedAt = '';
+  obj._DeviceId = _syncWriteContext.deviceId || 'web';
+}
+
+function stampRowSyncMeta_(sh, headers, rowNum) {
+  if (!_syncWriteContext || !sh || !headers || rowNum < 2) return;
+  const revCol = headers.indexOf('_Rev');
+  const updCol = headers.indexOf('_UpdatedAt');
+  const devCol = headers.indexOf('_DeviceId');
+  if (revCol >= 0) sh.getRange(rowNum, revCol + 1).setValue(_syncWriteContext.rev);
+  if (updCol >= 0) sh.getRange(rowNum, updCol + 1).setValue(_syncWriteContext.updatedAt);
+  if (devCol >= 0) sh.getRange(rowNum, devCol + 1).setValue(sanitizeCellForSheet(_syncWriteContext.deviceId || 'web'));
+}
+
+function recordSyncChange_(sheetName, entityId, op, recordHint) {
+  if (!_syncWriteContext) return;
+  const colKey = SHEET_TO_COLLECTION[sheetName] || sheetName;
+  const cleanId = String(entityId === undefined || entityId === null ? '' : entityId).trim();
+  if (!colKey || !cleanId) return;
+  _syncWriteContext.changes.push({
+    collection: colKey,
+    entityId: cleanId,
+    op: op === 'delete' ? 'delete' : 'upsert',
+    actor: _syncWriteContext.actorUser || '',
+    deviceId: _syncWriteContext.deviceId || 'web',
+    payloadHash: op === 'delete' ? '' : computePayloadHash_(recordHint)
+  });
+}
+
+function bumpSyncRev_(entries, actorUser, deviceId) {
+  const props = PropertiesService.getScriptProperties();
+  let curRev = 0;
+  try {
+    const raw = props.getProperty(SYNC_REV_PROP_KEY);
+    curRev = raw ? (parseInt(raw, 10) || 0) : getCurrentSyncRev_();
+  } catch (e) {
+    curRev = getCurrentSyncRev_();
+  }
+  const nextRev = curRev + 1;
+
+  try { props.setProperty(SYNC_REV_PROP_KEY, String(nextRev)); } catch (e) { console.warn('bumpSyncRev_ prop write:', e); }
+  try {
+    const cache = CacheService.getScriptCache();
+    if (cache) cache.put(SYNC_REV_CACHE_KEY, String(nextRev), 21600);
+  } catch (e) {
+    console.warn('bumpSyncRev_ cache put:', e);
+  }
+
+  if (Array.isArray(entries) && entries.length > 0) {
+    const sh = getChangeLogSheet_();
+    const nowIso = new Date().toISOString();
+    // Deduplicate identical (collection, entityId) within the same revision (latest op wins)
+    const dedupMap = {};
+    const dedupOrder = [];
+    for (let i = 0; i < entries.length; i++) {
+      const ent = entries[i];
+      if (!ent || !ent.collection || !ent.entityId) continue;
+      const k = String(ent.collection) + '::' + String(ent.entityId);
+      if (dedupMap[k] === undefined) dedupOrder.push(k);
+      dedupMap[k] = ent;
+    }
+    const rows = dedupOrder.map(function (k) {
+      const ent = dedupMap[k];
+      return [
+        nextRev,
+        nowIso,
+        sanitizeCellForSheet(String(ent.collection)),
+        sanitizeCellForSheet(String(ent.entityId)),
+        sanitizeCellForSheet(String(ent.op || 'upsert')),
+        sanitizeCellForSheet(String(ent.actor || actorUser || '')),
+        sanitizeCellForSheet(String(ent.deviceId || deviceId || 'web')),
+        sanitizeCellForSheet(String(ent.payloadHash || ''))
+      ];
+    });
+    if (rows.length > 0) {
+      const startRow = sh.getLastRow() + 1;
+      sh.getRange(startRow, 1, rows.length, 8).setValues(rows);
+      if (sh.getLastRow() - 1 > CHANGELOG_MAX_ROWS) {
+        pruneChangeLog_(sh, nextRev);
+      }
+    }
+  }
+  return nextRev;
+}
+
+function pruneChangeLog_(sh, currentRev) {
+  try {
+    const targetSh = sh || getCachedSpreadsheet_().getSheetByName(SHEET_CHANGELOG);
+    if (!targetSh || targetSh.getLastRow() <= 1) return 0;
+    const values = targetSh.getDataRange().getValues();
+    if (values.length <= 1) return 0;
+    const headers = values[0];
+    const dataRows = values.slice(1);
+    const cutoffMs = Date.now() - CHANGELOG_MAX_AGE_MS;
+
+    // Filter out rows older than 30 days
+    let kept = dataRows.filter(function (row) {
+      const ts = row[1];
+      const ms = ts instanceof Date ? ts.getTime() : Date.parse(String(ts || ''));
+      if (isNaN(ms)) return true;
+      return ms >= cutoffMs;
+    });
+    // Cap at newest CHANGELOG_MAX_ROWS rows
+    if (kept.length > CHANGELOG_MAX_ROWS) {
+      kept = kept.slice(kept.length - CHANGELOG_MAX_ROWS);
+    }
+    const removedCount = dataRows.length - kept.length;
+    if (removedCount > 0) {
+      if (typeof targetSh.clearContents === 'function') {
+        targetSh.clearContents();
+        targetSh.getRange(1, 1, 1, headers.length).setValues([headers]);
+        if (kept.length > 0) {
+          targetSh.getRange(2, 1, kept.length, headers.length).setValues(kept);
+        }
+      } else {
+        // Fallback when mock sheet lacks clearContents: delete rows from top in reverse
+        for (let i = dataRows.length - 1; i >= 0; i--) {
+          if (i < removedCount) targetSh.deleteRow(i + 2);
+        }
+      }
+      const newMinRev = kept.length > 0 ? Math.max(1, parseInt(kept[0][0], 10) || 1) : (currentRev || getCurrentSyncRev_());
+      try { PropertiesService.getScriptProperties().setProperty(MIN_SYNC_REV_PROP_KEY, String(newMinRev)); } catch (e) { console.warn('MIN_SYNC_REV prop:', e); }
+      try {
+        const cache = CacheService.getScriptCache();
+        if (cache) cache.put(MIN_SYNC_REV_CACHE_KEY, String(newMinRev), 21600);
+      } catch (e) {
+        console.warn('MIN_SYNC_REV cache:', e);
+      }
+    }
+    return removedCount;
+  } catch (err) {
+    console.warn('pruneChangeLog_ warning:', err);
+    return 0;
+  }
+}
+
+function getReadPermissions_(session) {
+  const role = String((session && session.role) || 'cashier').toLowerCase();
+  const isAdmin = (role === 'admin' || !!(session && session.superuser));
+  const isPrivileged = role === 'admin' || role === 'accountant' || !!(session && session.superuser);
+  const canMaint = hasReadSection(session, ['maintenance'], ['technician']);
+  const canPos = hasReadSection(session, ['pos', 'cashdrawer'], ['cashier']);
+  const canInvoices = hasReadSection(session, ['invoices'], ['accountant']);
+  const canInventory = hasReadSection(session, ['inventory', 'pos', 'maintenance'], ['accountant', 'technician']);
+  const canStocktake = hasReadSection(session, ['inventory'], []) || isPrivileged;
+  const canCameras = hasReadSection(session, ['cameras', 'cameras_projects', 'cameras_visits', 'cameras_contracts'], []);
+  return {
+    role: role,
+    isAdmin: isAdmin,
+    isPrivileged: isPrivileged,
+    canMaint: canMaint,
+    canPos: canPos,
+    canInvoices: canInvoices,
+    canInventory: canInventory,
+    canStocktake: canStocktake,
+    canCameras: canCameras,
+    canCustomers: canMaint || canPos || canInvoices || canCameras || isPrivileged,
+    canReceipts: canMaint || isPrivileged,
+    canPayments: canMaint || canPos || isPrivileged,
+    canSales: canPos || isPrivileged,
+    canReturns: canPos || isPrivileged,
+    canQuotations: canMaint || canPos || canCameras || isPrivileged,
+    canShifts: canPos || isPrivileged
+  };
+}
+
+function canReadCollection_(collectionKey, perms) {
+  switch (collectionKey) {
+    case 'receipts': return perms.canReceipts;
+    case 'customers': return perms.canCustomers;
+    case 'technicians': return true;
+    case 'settings': return true;
+    case 'payments': return perms.canPayments;
+    case 'inventory': return perms.canInventory || perms.isPrivileged;
+    case 'sales': return perms.canSales;
+    case 'returns': return perms.canReturns;
+    case 'quotations': return perms.canQuotations;
+    case 'services': return true;
+    case 'purchases': return perms.isPrivileged;
+    case 'purchaseReturns': return perms.isPrivileged;
+    case 'suppliers': return perms.isPrivileged;
+    case 'serials': return perms.canInventory || perms.canCameras || perms.isPrivileged;
+    case 'bundleItems': return perms.canInventory || perms.isPrivileged;
+    case 'stocktakeSessions': return perms.canStocktake;
+    case 'stocktakeLines': return perms.canStocktake;
+    case 'warehouseTransfers': return perms.canInventory || perms.isPrivileged;
+    case 'supplierPayments': return perms.isPrivileged;
+    case 'expenses': return perms.isPrivileged;
+    case 'accounts': return perms.isPrivileged;
+    case 'journalEntries': return perms.isPrivileged;
+    case 'invoices': return perms.canInvoices || perms.isPrivileged;
+    case 'users': return true;
+    case 'cctvSites': return perms.canCameras;
+    case 'cctvProjects': return perms.canCameras;
+    case 'cctvDevices': return perms.canCameras;
+    case 'cctvVisits': return perms.canCameras;
+    case 'cctvContracts': return perms.canCameras || perms.isPrivileged;
+    case 'cctvMilestones': return perms.canCameras;
+    case 'employeeAdvances': return perms.isPrivileged;
+    case 'employeeAdvanceRepayments': return perms.isPrivileged;
+    case 'payrollRuns': return perms.isPrivileged;
+    case 'shifts': return perms.canShifts;
+    case 'authRequests': return true;
+    default: return false;
+  }
+}
+
+function isSecretSettingKey_(key) {
+  const k = String(key || '').toLowerCase();
+  return k.includes('gemini') || k.includes('apikey') || k.includes('secret') || k.includes('password') || k.includes('token');
+}
+
+function projectUsersForSession_(rawUsers, perms, session) {
+  const myNameLower = String((session && session.name) || '').trim().toLowerCase();
+  if (perms.isPrivileged) {
+    return rawUsers.map(function (u) {
+      return {
+        ID: u.ID,
+        Name: u.Name,
+        Role: u.Role,
+        Sections: u.Sections || '',
+        Superuser: parseBool(u.Superuser),
+        Status: u.Status || 'active',
+        PasswordState: getUserPasswordStatus(u),
+        MustChangePassword: parseBool(u.MustChangePassword),
+        LastLoginAt: u.LastLoginAt || '',
+        PasswordChangedAt: u.PasswordChangedAt || '',
+        Phone: u.Phone || '',
+        PinEnabled: Boolean(String(u.PinHash || '').trim()),
+        Notes: u.Notes || '',
+        Salary: safeNumber(u.Salary, 0),
+        PurchasesCreditLimit: safeNumber(u.PurchasesCreditLimit, 0),
+        _Rev: u._Rev || '',
+        _UpdatedAt: u._UpdatedAt || ''
+      };
+    });
+  }
+  return rawUsers
+    .filter(function (u) {
+      return perms.canPos || String(u.Name || '').trim().toLowerCase() === myNameLower;
+    })
+    .map(function (u) {
+      const isSelf = String(u.Name || '').trim().toLowerCase() === myNameLower;
+      if (isSelf) {
+        return {
+          ID: u.ID,
+          Name: u.Name,
+          Role: u.Role,
+          Sections: u.Sections || '',
+          Superuser: parseBool(u.Superuser),
+          Status: u.Status || 'active',
+          PasswordState: getUserPasswordStatus(u),
+          MustChangePassword: parseBool(u.MustChangePassword),
+          LastLoginAt: u.LastLoginAt || '',
+          Phone: u.Phone || '',
+          PinEnabled: Boolean(String(u.PinHash || '').trim()),
+          Salary: safeNumber(u.Salary, 0),
+          PurchasesCreditLimit: safeNumber(u.PurchasesCreditLimit, 0),
+          _Rev: u._Rev || '',
+          _UpdatedAt: u._UpdatedAt || ''
+        };
+      }
+      return {
+        ID: u.ID,
+        Name: u.Name,
+        PurchasesCreditLimit: safeNumber(u.PurchasesCreditLimit, 0)
+      };
+    });
+}
+
+function sanitizeSingleRecordForSession_(collectionKey, row, session) {
+  if (!row || typeof row !== 'object') return null;
+  const perms = getReadPermissions_(session);
+  if (!canReadCollection_(collectionKey, perms)) return null;
+  if (collectionKey === 'receipts') {
+    return sanitizeReceiptsForSession([row], session)[0];
+  }
+  if (collectionKey === 'settings') {
+    if (!perms.isAdmin && isSecretSettingKey_(row.Key)) return null;
+    return Object.assign({}, row);
+  }
+  if (collectionKey === 'users') {
+    const projected = projectUsersForSession_([row], perms, session);
+    return projected.length ? projected[0] : null;
+  }
+  if (collectionKey === 'authRequests' && !perms.isAdmin) {
+    const myName = String((session && session.name) || '').trim().toLowerCase();
+    if (String(row.ReqUser || row.reqUser || '').trim().toLowerCase() !== myName) return null;
+  }
+  return Object.assign({}, row);
+}
+
+function readCollectionForSession_(collectionKey, session, filterKeysSet) {
+  const cfg = SYNC_V3_COLLECTIONS[collectionKey];
+  if (!cfg) return [];
+  const perms = getReadPermissions_(session);
+  if (!canReadCollection_(collectionKey, perms)) return [];
+
+  let rows;
+  if (collectionKey === 'users') {
+    rows = projectUsersForSession_(getUsersRows(), perms, session);
+  } else {
+    rows = getAllRowsOptional_(cfg.sheet);
+    if (collectionKey === 'receipts') {
+      rows = sanitizeReceiptsForSession(rows, session);
+    } else if (collectionKey === 'settings') {
+      if (!perms.isAdmin) {
+        rows = rows.filter(function (r) { return !isSecretSettingKey_(r.Key); });
+      }
+    } else if (collectionKey === 'authRequests' && !perms.isAdmin) {
+      const myName = String((session && session.name) || '').trim().toLowerCase();
+      rows = rows.filter(function (r) {
+        return String(r.ReqUser || r.reqUser || '').trim().toLowerCase() === myName;
+      });
+    }
+  }
+
+  if (filterKeysSet && filterKeysSet.size > 0) {
+    const kf = cfg.keyField;
+    rows = rows.filter(function (r) {
+      const kVal = String(r[kf] === undefined || r[kf] === null ? '' : r[kf]);
+      return filterKeysSet.has(kVal) || (kf === 'Name' && filterKeysSet.has(kVal.trim().toLowerCase()));
+    });
+  }
+  return rows;
+}
+
+function readDeltasForSession_(sinceRev, maxDeltas, session, currentServerRev) {
+  const limit = Math.max(10, Math.min(500, Math.floor(safeNumber(maxDeltas, 200))));
+  const perms = getReadPermissions_(session);
+  const ss = getCachedSpreadsheet_();
+  const sh = ss.getSheetByName(SHEET_CHANGELOG);
+  if (!sh || sh.getLastRow() <= 1) {
+    return { deltas: {}, hasMore: false, nextSinceRev: currentServerRev };
+  }
+
+  const values = sh.getDataRange().getValues();
+  if (values.length <= 1) {
+    return { deltas: {}, hasMore: false, nextSinceRev: currentServerRev };
+  }
+
+  // Group entries with Rev > sinceRev by Rev so we never split an atomic batch across pages
+  const revGroupsMap = {};
+  const revOrder = [];
+  for (let i = 1; i < values.length; i++) {
+    const rowRev = parseInt(values[i][0], 10);
+    if (isNaN(rowRev) || rowRev <= sinceRev) continue;
+    const colKey = String(values[i][2] || '').trim();
+    if (!SYNC_V3_COLLECTIONS[colKey]) continue;
+    if (!canReadCollection_(colKey, perms)) continue;
+    const entId = String(values[i][3] === undefined || values[i][3] === null ? '' : values[i][3]).trim();
+    if (!entId) continue;
+    if (colKey === 'settings' && !perms.isAdmin && isSecretSettingKey_(entId)) continue;
+
+    if (!revGroupsMap[rowRev]) {
+      revGroupsMap[rowRev] = [];
+      revOrder.push(rowRev);
+    }
+    revGroupsMap[rowRev].push({
+      rev: rowRev,
+      timestamp: values[i][1] instanceof Date ? values[i][1].toISOString() : String(values[i][1] || ''),
+      collection: colKey,
+      entityId: entId,
+      op: String(values[i][4] || 'upsert').trim().toLowerCase()
+    });
+  }
+
+  revOrder.sort(function (a, b) { return a - b; });
+
+  const selected = [];
+  let hasMore = false;
+  let lastIncludedRev = sinceRev;
+  for (let r = 0; r < revOrder.length; r++) {
+    const rNum = revOrder[r];
+    const group = revGroupsMap[rNum];
+    if (selected.length > 0 && selected.length + group.length > limit) {
+      hasMore = true;
+      break;
+    }
+    for (let j = 0; j < group.length; j++) selected.push(group[j]);
+    lastIncludedRev = rNum;
+  }
+
+  // Collapse latest operation per (collection, entityId)
+  const perCollection = {};
+  for (let i = 0; i < selected.length; i++) {
+    const ev = selected[i];
+    if (!perCollection[ev.collection]) {
+      perCollection[ev.collection] = { latestById: {} };
+    }
+    perCollection[ev.collection].latestById[ev.entityId] = ev;
+  }
+
+  const deltas = {};
+  Object.keys(perCollection).forEach(function (colKey) {
+    const latestById = perCollection[colKey].latestById;
+    const upsertIds = new Set();
+    const tombstones = [];
+    const cfg = SYNC_V3_COLLECTIONS[colKey];
+    Object.keys(latestById).forEach(function (entId) {
+      const ev = latestById[entId];
+      if (ev.op === 'delete') {
+        tombstones.push({
+          id: entId,
+          entityId: entId,
+          rev: ev.rev,
+          deletedAt: ev.timestamp || new Date().toISOString()
+        });
+      } else {
+        upsertIds.add(entId);
+        if (cfg.keyField === 'Name') upsertIds.add(entId.trim().toLowerCase());
+      }
+    });
+    const upserts = upsertIds.size > 0 ? readCollectionForSession_(colKey, session, upsertIds) : [];
+    if (upserts.length > 0 || tombstones.length > 0) {
+      deltas[colKey] = { upserts: upserts, tombstones: tombstones };
+    }
+  });
+
+  const nextSinceRev = hasMore ? lastIncludedRev : Math.max(currentServerRev, lastIncludedRev);
+  return { deltas: deltas, hasMore: hasMore, nextSinceRev: nextSinceRev };
+}
+
+function handleSyncRevCheck_(params) {
+  const sinceRev = Math.max(0, Math.floor(safeNumber(params && params.sinceRev, 0)));
+  const curRev = getCurrentSyncRev_();
+  const minAvailableRev = getMinSyncRev_();
+  const fullResyncRequired = (sinceRev > 0 && minAvailableRev > 0 && sinceRev < minAvailableRev) || (sinceRev > curRev && curRev >= 0);
+  const unchanged = !fullResyncRequired && sinceRev >= curRev;
+  return jsonOut({
+    ok: true,
+    apiVersion: SYNC_API_VERSION,
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+    unchanged: unchanged,
+    serverRev: curRev,
+    minAvailableRev: minAvailableRev,
+    fullResyncRequired: fullResyncRequired,
+    serverTime: new Date().toISOString()
+  });
+}
+
+function handleBootstrapChunk_(body, session) {
+  const rawIdx = body && body.chunkIndex !== undefined ? body.chunkIndex : 0;
+  const chunkIndex = parseInt(rawIdx, 10);
+  if (isNaN(chunkIndex) || chunkIndex < 0 || chunkIndex >= BOOTSTRAP_CHUNKS.length) {
+    return jsonOut({
+      ok: false,
+      apiVersion: SYNC_API_VERSION,
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      error: 'رقم الجزء (chunkIndex) خارج النطاق المسموح (0-' + (BOOTSTRAP_CHUNKS.length - 1) + ')'
+    }, 400);
+  }
+  const serverRev = getCurrentSyncRev_();
+  const minAvailableRev = getMinSyncRev_();
+  const chunkCols = BOOTSTRAP_CHUNKS[chunkIndex];
+  const collections = {};
+  for (let i = 0; i < chunkCols.length; i++) {
+    const colKey = chunkCols[i];
+    collections[colKey] = readCollectionForSession_(colKey, session, null);
+  }
+  return jsonOut({
+    ok: true,
+    apiVersion: SYNC_API_VERSION,
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+    chunkIndex: chunkIndex,
+    totalChunks: BOOTSTRAP_CHUNKS.length,
+    serverRev: serverRev,
+    minAvailableRev: minAvailableRev,
+    serverTime: new Date().toISOString(),
+    collections: collections,
+    done: chunkIndex >= BOOTSTRAP_CHUNKS.length - 1
+  });
+}
+
+function extractCanonicalIdFromResult_(opAction, opEntityId, opBody, respData, colKey) {
+  if (respData && typeof respData === 'object') {
+    const recordKeys = ['receipt', 'sale', 'payment', 'item', 'invoice', 'expense', 'account', 'entry', 'quotation', 'purchase', 'purchaseReturn', 'supplier', 'serial', 'bundleItem', 'session', 'site', 'project', 'device', 'visit', 'contract', 'milestone', 'advance', 'repayment', 'payrollRun', 'shift', 'authRequest', 'user', 'customer', 'ret', 'transfer'];
+    for (let i = 0; i < recordKeys.length; i++) {
+      const rec = respData[recordKeys[i]];
+      if (rec && typeof rec === 'object') {
+        const kf = (colKey && SYNC_V3_COLLECTIONS[colKey]) ? SYNC_V3_COLLECTIONS[colKey].keyField : 'ID';
+        if (rec[kf]) return String(rec[kf]);
+        if (rec.ID) return String(rec.ID);
+      }
+    }
+  }
+  if (opEntityId) return String(opEntityId);
+  if (opBody && opBody.data) {
+    const kf = (colKey && SYNC_V3_COLLECTIONS[colKey]) ? SYNC_V3_COLLECTIONS[colKey].keyField : 'ID';
+    if (opBody.data[kf]) return String(opBody.data[kf]);
+    if (opBody.data.ID) return String(opBody.data.ID);
+  }
+  if (opBody && (opBody.id || opBody.ID || opBody.code || opBody.key)) {
+    return String(opBody.id || opBody.ID || opBody.code || opBody.key);
+  }
+  return '';
+}
+
+function resolveProvisionalDocNumberForOp_(opAction, op, opBody) {
+  let provNum = String((op && op.provisionalNumber) || '').trim();
+  const dataObj = (opBody && opBody.data && typeof opBody.data === 'object') ? opBody.data : null;
+
+  if (opAction === 'saveReceipt' && dataObj) {
+    const curNum = String(dataObj.ReceiptNumber || '').trim();
+    if (!provNum && curNum.indexOf('PROV-') !== -1) provNum = curNum;
+    if (provNum && provNum.indexOf('PROV-') !== -1) {
+      const canonical = getNextServerDocNumber('Receipt');
+      dataObj.ReceiptNumber = canonical;
+      return { provisionalNumber: provNum, canonicalNumber: canonical };
+    }
+  }
+  if (opAction === 'saveInvoice' && dataObj) {
+    const curNum = String(dataObj.InvoiceNumber || '').trim();
+    if (!provNum && curNum.indexOf('PROV-') !== -1) provNum = curNum;
+    if (provNum && provNum.indexOf('PROV-') !== -1) {
+      const docType = provNum.indexOf('CN-') === 0 ? 'CreditNote' : 'Invoice';
+      const canonical = getNextServerDocNumber(docType);
+      dataObj.InvoiceNumber = canonical;
+      return { provisionalNumber: provNum, canonicalNumber: canonical };
+    }
+  }
+  if (opAction === 'saveMaintenanceContract' && dataObj) {
+    const curNum = String(dataObj.ContractNumber || '').trim();
+    if (!provNum && curNum.indexOf('PROV-') !== -1) provNum = curNum;
+    if (provNum && provNum.indexOf('PROV-') !== -1) {
+      const canonical = getNextServerDocNumber('MaintenanceContract');
+      dataObj.ContractNumber = canonical;
+      return { provisionalNumber: provNum, canonicalNumber: canonical };
+    }
+  }
+  if (opAction === 'saveQuotation' && dataObj) {
+    const curNum = String(dataObj.ID || '').trim();
+    if (!provNum && curNum.indexOf('PROV-') !== -1) provNum = curNum;
+    if (provNum && provNum.indexOf('PROV-') !== -1) {
+      const canonical = getNextServerDocNumber('Quotation');
+      dataObj.ID = canonical;
+      return { provisionalNumber: provNum, canonicalNumber: canonical };
+    }
+  }
+  return { provisionalNumber: provNum || '', canonicalNumber: '' };
+}
+
+function handleSyncBatch_(body, session, actorUser) {
+  const ops = Array.isArray(body && body.ops) ? body.ops : [];
+  const sinceRev = Math.max(0, Math.floor(safeNumber(body && body.sinceRev, 0)));
+  const maxDeltas = safeNumber(body && body.maxDeltas, 200);
+  const deviceId = String((body && body.deviceId) || 'web').slice(0, 64);
+
+  if (ops.length > 50) {
+    return jsonOut({
+      ok: false,
+      apiVersion: SYNC_API_VERSION,
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      error: 'الحد الأقصى لعدد العمليات في الدفعة الواحدة هو 50 عملية'
+    }, 400);
+  }
+
+  // ⚡ FAST PATH BEFORE ScriptLock (ZERO SpreadsheetApp calls when unchanged!)
+  const curRevFast = getCurrentSyncRev_();
+  const minRevFast = getMinSyncRev_();
+  const fullResyncFast = (sinceRev > 0 && minRevFast > 0 && sinceRev < minRevFast) || (sinceRev > curRevFast && curRevFast >= 0);
+
+  if (ops.length === 0) {
+    if (fullResyncFast) {
+      return jsonOut({
+        ok: true,
+        apiVersion: SYNC_API_VERSION,
+        protocolVersion: SYNC_PROTOCOL_VERSION,
+        unchanged: false,
+        serverRev: curRevFast,
+        minAvailableRev: minRevFast,
+        fullResyncRequired: true,
+        serverTime: new Date().toISOString(),
+        acks: [],
+        deltas: {},
+        hasMore: false,
+        nextSinceRev: sinceRev
+      });
+    }
+    if (sinceRev >= curRevFast) {
+      return jsonOut({
+        ok: true,
+        apiVersion: SYNC_API_VERSION,
+        protocolVersion: SYNC_PROTOCOL_VERSION,
+        unchanged: true,
+        serverRev: curRevFast,
+        minAvailableRev: minRevFast,
+        fullResyncRequired: false,
+        serverTime: new Date().toISOString(),
+        acks: [],
+        deltas: {},
+        hasMore: false,
+        nextSinceRev: curRevFast
+      });
+    }
+    // Pull-only delta path (no writes -> no ScriptLock needed!)
+    const pullRes = readDeltasForSession_(sinceRev, maxDeltas, session, curRevFast);
+    return jsonOut({
+      ok: true,
+      apiVersion: SYNC_API_VERSION,
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      unchanged: false,
+      serverRev: curRevFast,
+      minAvailableRev: minRevFast,
+      fullResyncRequired: false,
+      serverTime: new Date().toISOString(),
+      acks: [],
+      deltas: pullRes.deltas,
+      hasMore: pullRes.hasMore,
+      nextSinceRev: pullRes.nextSinceRev
+    });
+  }
+
+  // 🔒 BATCH WRITE PATH: Acquire ScriptLock ONCE for up to 50 ops
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(15000);
+  } catch (lockErr) {
+    return jsonOut({
+      ok: false,
+      apiVersion: SYNC_API_VERSION,
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      error: 'الخادم مشغول حالياً بتنفيذ دفعة مزامنة أخرى، يرجى المحاولة بعد لحظات'
+    }, 503);
+  }
+
+  try {
+    const startRev = getCurrentSyncRev_();
+    const tentativeRev = startRev + 1;
+    const batchNowIso = new Date().toISOString();
+    const acks = [];
+    const batchChanges = [];
+
+    for (let i = 0; i < ops.length; i++) {
+      const op = ops[i] || {};
+      const clientRef = String(op.clientRef || op.id || ('op_' + i)).trim();
+      const opAction = String(op.action || '').trim();
+      const colKey = String(op.collection || ACTION_COLLECTION_MAP[opAction] || '').trim();
+      const opEntityId = String(op.entityId || '').trim();
+      const baseRev = (op.baseRev !== null && op.baseRev !== undefined && op.baseRev !== '') ? Number(op.baseRev) : null;
+      const rawPayload = (op.payload && typeof op.payload === 'object') ? op.payload : {};
+
+      // 1. Per-op Write RBAC check
+      if (!opAction || !requireActionRole(opAction, session)) {
+        logAudit(opEntityId, actorUser, 'محاولة وصول مرفوضة داخل syncBatch: ' + opAction);
+        acks.push({
+          clientRef: clientRef,
+          status: 'rejected',
+          error: 'غير مصرح لك بتنفيذ هذا الإجراء (' + opAction + ')',
+          statusCode: 403
+        });
+        continue;
+      }
+
+      // 2. Phase-1 Idempotency check BEFORE mutating
+      if (clientRef && checkIdempotency(clientRef, opAction, actorUser, 'syncBatch:' + opEntityId)) {
+        acks.push({
+          clientRef: clientRef,
+          status: 'duplicate',
+          serverRev: startRev,
+          canonicalId: opEntityId || undefined
+        });
+        continue;
+      }
+
+      // Build dual-envelope opBody so actions expecting body.data OR top-level body fields both work
+      const opBody = Object.assign({}, rawPayload);
+      if (rawPayload.data && typeof rawPayload.data === 'object') {
+        opBody.data = Object.assign({}, rawPayload.data);
+        Object.keys(rawPayload.data).forEach(function (k) {
+          if (opBody[k] === undefined) opBody[k] = rawPayload.data[k];
+        });
+      } else {
+        opBody.data = Object.assign({}, rawPayload);
+      }
+      opBody.action = opAction;
+      opBody.user = actorUser;
+      opBody.deviceId = deviceId;
+      if (clientRef && !opBody.clientRef) opBody.clientRef = clientRef;
+      if (opEntityId) {
+        if (!opBody.id && !opBody.ID) opBody.id = opEntityId;
+        if (opAction === 'deleteAccount' && !opBody.code) opBody.code = opEntityId;
+      }
+
+      // 3. Optimistic Concurrency Control (_Rev check on update)
+      if (!op.forceOverwrite && baseRev !== null && Number.isFinite(baseRev) && baseRev > 0 && colKey && SYNC_V3_COLLECTIONS[colKey]) {
+        const cfg = SYNC_V3_COLLECTIONS[colKey];
+        const lookupKey = opEntityId || String((opBody.data && opBody.data[cfg.keyField]) || opBody[cfg.keyField] || '');
+        if (lookupKey) {
+          const existingRow = findRowByKey_(cfg.sheet, cfg.keyField, lookupKey);
+          if (existingRow) {
+            const serverRowRev = Number(existingRow._Rev || 0);
+            if (serverRowRev > baseRev) {
+              acks.push({
+                clientRef: clientRef,
+                status: 'conflict',
+                serverRev: serverRowRev,
+                canonicalId: String(existingRow[cfg.keyField] || lookupKey),
+                serverRecord: sanitizeSingleRecordForSession_(colKey, existingRow, session),
+                error: 'تعارض إصدارات: تم تعديل السجل على الخادم (Rev ' + serverRowRev + ' > baseRev ' + baseRev + ')',
+                statusCode: 409
+              });
+              continue;
+            }
+          }
+        }
+      }
+
+      // 4. Provisional Document Number atomic replacement (PROV- -> server sequential)
+      const provRes = resolveProvisionalDocNumberForOp_(opAction, op, opBody);
+
+      // 5. Execute operation inside per-op _syncWriteContext
+      _syncWriteContext = {
+        rev: tentativeRev,
+        updatedAt: batchNowIso,
+        deviceId: deviceId,
+        actorUser: actorUser,
+        changes: [],
+        idempotencyRecorded: false
+      };
+
+      let resp;
+      try {
+        resp = invokeLockedWriteAction_(opAction, opBody, session, actorUser);
+      } catch (opErr) {
+        resp = { statusCode: 500, data: { ok: false, error: opErr.message || String(opErr) } };
+      }
+
+      const opChanges = _syncWriteContext.changes.slice();
+      const idemAlreadyRecorded = _syncWriteContext.idempotencyRecorded;
+      _syncWriteContext = null;
+
+      if (!resp || resp.statusCode >= 400 || (resp.data && resp.data.ok === false)) {
+        // Phase-2 Idempotency: NEVER record idempotency on failure!
+        acks.push({
+          clientRef: clientRef,
+          status: 'rejected',
+          error: (resp && resp.data && resp.data.error) || 'فشل تنفيذ العملية',
+          statusCode: (resp && resp.statusCode) || 400
+        });
+        continue;
+      }
+
+      if (resp.data && resp.data.duplicateSuppressed) {
+        acks.push({
+          clientRef: clientRef,
+          status: 'duplicate',
+          serverRev: startRev,
+          canonicalId: opEntityId || undefined
+        });
+        continue;
+      }
+
+      const canonicalId = extractCanonicalIdFromResult_(opAction, opEntityId, opBody, resp.data, colKey);
+      const canonicalNumber = provRes.canonicalNumber || (resp.data && (resp.data.newReceiptNumber || resp.data.newInvoiceNumber)) || '';
+
+      // Phase-2 Idempotency: Commit ONLY after successful write!
+      if (clientRef && !idemAlreadyRecorded) {
+        recordIdempotencySuccess(clientRef, opAction, actorUser, 'syncBatch:' + canonicalId);
+      }
+
+      // Accumulate change log entries for single atomic SYNC_REV bump at end of batch
+      for (let c = 0; c < opChanges.length; c++) {
+        batchChanges.push(opChanges[c]);
+      }
+
+      acks.push({
+        clientRef: clientRef,
+        status: 'applied',
+        serverRev: tentativeRev,
+        canonicalId: canonicalId || undefined,
+        canonicalNumber: canonicalNumber || undefined,
+        provisionalNumber: provRes.provisionalNumber || undefined
+      });
+    }
+
+    // Commit SYNC_REV & _ChangeLog ONCE for the entire batch
+    let committedRev = startRev;
+    if (batchChanges.length > 0) {
+      committedRev = bumpSyncRev_(batchChanges, actorUser, deviceId);
+      for (let a = 0; a < acks.length; a++) {
+        if (acks[a].status === 'applied') acks[a].serverRev = committedRev;
+      }
+    }
+
+    const minAvailAfter = getMinSyncRev_();
+    const fullResyncAfter = (sinceRev > 0 && minAvailAfter > 0 && sinceRev < minAvailAfter) || (sinceRev > committedRev);
+    let deltaRes = { deltas: {}, hasMore: false, nextSinceRev: committedRev };
+    if (!fullResyncAfter && committedRev > sinceRev) {
+      deltaRes = readDeltasForSession_(sinceRev, maxDeltas, session, committedRev);
+    }
+
+    return jsonOut({
+      ok: true,
+      apiVersion: SYNC_API_VERSION,
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      unchanged: false,
+      serverRev: committedRev,
+      minAvailableRev: minAvailAfter,
+      fullResyncRequired: fullResyncAfter,
+      serverTime: new Date().toISOString(),
+      acks: acks,
+      deltas: deltaRes.deltas,
+      hasMore: deltaRes.hasMore,
+      nextSinceRev: deltaRes.nextSinceRev
+    });
+  } catch (err) {
+    return jsonOut({
+      ok: false,
+      apiVersion: SYNC_API_VERSION,
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      error: err.message || String(err)
+    }, 500);
+  } finally {
+    _syncWriteContext = null;
+    try { lock.releaseLock(); } catch (eRel) { console.warn('syncBatch releaseLock:', eRel); }
+  }
+}
+
+function setupOrUpgradeSchemaV3_(actorUser) {
+  const ss = getCachedSpreadsheet_();
+  const createdSheets = [];
+  const addedColumns = [];
+  const sheetNames = Object.keys(ALLOWED_HEADERS);
+
+  for (let i = 0; i < sheetNames.length; i++) {
+    const sheetName = sheetNames[i];
+    const expectedHeaders = ALLOWED_HEADERS[sheetName];
+    let sh = ss.getSheetByName(sheetName);
+    if (!sh) {
+      sh = ss.insertSheet(sheetName);
+      sh.appendRow(expectedHeaders);
+      if ((sheetName === SHEET_CHANGELOG || sheetName === SHEET_SESSIONS) && typeof sh.hideSheet === 'function') {
+        try { sh.hideSheet(); } catch (hErr) { console.warn('hide sheet ' + sheetName + ':', hErr); }
+      }
+      createdSheets.push(sheetName);
+    } else {
+      const lastCol = Math.max(1, sh.getLastColumn());
+      const existingHeaders = sh.getLastRow() > 0
+        ? sh.getRange(1, 1, 1, lastCol).getValues()[0].map(h => String(h || '').trim())
+        : [];
+      if (existingHeaders.length === 0 || existingHeaders.every(h => !h)) {
+        sh.getRange(1, 1, 1, expectedHeaders.length).setValues([expectedHeaders]);
+        addedColumns.push({ sheet: sheetName, columns: expectedHeaders.slice() });
+      } else {
+        const missing = expectedHeaders.filter(h => !existingHeaders.includes(h));
+        if (missing.length > 0) {
+          sh.getRange(1, existingHeaders.length + 1, 1, missing.length).setValues([missing]);
+          addedColumns.push({ sheet: sheetName, columns: missing });
+        }
+      }
+    }
+  }
+
+  // Initialize SYNC_REV to 1 if unset so Zero-Read Fast Path activates immediately
+  const props = PropertiesService.getScriptProperties();
+  let curRev = getCurrentSyncRev_();
+  if (curRev < 1) {
+    curRev = 1;
+    try { props.setProperty(SYNC_REV_PROP_KEY, '1'); } catch (e) { console.warn('init SYNC_REV:', e); }
+    try {
+      const cache = CacheService.getScriptCache();
+      if (cache) cache.put(SYNC_REV_CACHE_KEY, '1', 21600);
+    } catch (e) {
+      console.warn('init SYNC_REV cache:', e);
+    }
+  }
+
+  logAudit('SchemaV3', actorUser || 'admin', 'ترقية وتهيئة جداول Google Sheets إلى Sync v3', 'SchemaUpgrade', JSON.stringify({
+    createdSheetsCount: createdSheets.length,
+    updatedSheetsCount: addedColumns.length,
+    serverRev: curRev
+  }));
+
+  return {
+    ok: true,
+    apiVersion: SYNC_API_VERSION,
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+    createdSheets: createdSheets,
+    addedColumns: addedColumns,
+    serverRev: curRev
+  };
+}
+
+function runSyncV3MaintenanceTask() {
+  resetCachedSpreadsheet_();
+  try {
+    cleanupExpiredSessions();
+    const prunedChangeLog = pruneChangeLog_(null, getCurrentSyncRev_());
+    const shIdem = getCachedSpreadsheet_().getSheetByName(SHEET_IDEMPOTENCY);
+    if (shIdem) pruneOldIdempotencyKeys(shIdem);
+    logAudit('Maintenance', 'نظام', 'تشغيل الصيانة اليومية التلقائية للمزامنة v3', 'SyncV3Maintenance', JSON.stringify({
+      prunedChangeLog: prunedChangeLog,
+      serverRev: getCurrentSyncRev_(),
+      minAvailableRev: getMinSyncRev_()
+    }));
+    return { ok: true, prunedChangeLog: prunedChangeLog, serverRev: getCurrentSyncRev_() };
+  } catch (err) {
+    console.warn('runSyncV3MaintenanceTask warning:', err);
+    return { ok: false, error: err.message || String(err) };
+  } finally {
+    resetCachedSpreadsheet_();
+  }
+}
+
+/* ============================================================
+   🔒 Google Sheets Owner Security & Sync v3 Menus
    Runs strictly under the Spreadsheet Owner's Google account.
    ============================================================ */
 function onOpen() {
+  resetCachedSpreadsheet_();
   try {
-    SpreadsheetApp.getUi()
-      .createMenu('🔒 ميكروERP — الأمان')
+    const ui = SpreadsheetApp.getUi();
+    ui.createMenu('🔒 ميكروERP — الأمان')
       .addItem('🔑 إعادة تعيين كلمة مرور مستخدم / المدير', 'menuResetUserPassword')
       .addItem('🛡️ فحص وترحيل جدول Users إلى النظام الآمن v2', 'menuMigrateUsersToV2')
       .addItem('🚪 إنهاء جميع جلسات مستخدم فوراً', 'menuRevokeUserSessions')
       .addItem('🆘 توليد 5 أكواد طوارئ للمدير', 'menuGenerateRecoveryCodes')
       .addToUi();
+    ui.createMenu('⚡ ميكروERP — المزامنة v3')
+      .addItem('🛠️ ترقية وتهيئة جداول المزامنة v3 (آمن بدون مسح بيانات)', 'menuUpgradeSyncV3Schema')
+      .addItem('⏱️ تفعيل الصيانة اليومية التلقائية (الجلسات وسجل التغييرات)', 'menuInstallMaintenanceTrigger')
+      .addItem('🩺 فحص حالة وصحة المزامنة v3', 'menuCheckSyncV3Health')
+      .addToUi();
   } catch (e) {
     console.warn('onOpen menu skipped (non-UI context):', e);
   }
+}
+
+function menuUpgradeSyncV3Schema() {
+  resetCachedSpreadsheet_();
+  const ui = SpreadsheetApp.getUi();
+  const res = setupOrUpgradeSchemaV3_('SheetOwner');
+  ui.alert(
+    '✅ اكتملت ترقية وتهيئة جداول المزامنة v3',
+    '• جداول جديدة تم إنشاؤها (' + res.createdSheets.length + '): ' + (res.createdSheets.join('، ') || 'لا يوجد') + '\n' +
+    '• جداول تمت إضافة أعمدة مزامنة لها (' + res.addedColumns.length + ')\n' +
+    '• رقم المراجعة الحالي (SYNC_REV): #' + res.serverRev + '\n\nلم يتم حذف أو تعديل أي بيانات حالية.',
+    ui.ButtonSet.OK
+  );
+}
+
+function menuInstallMaintenanceTrigger() {
+  const ui = SpreadsheetApp.getUi();
+  const triggers = ScriptApp.getProjectTriggers();
+  for (let i = 0; i < triggers.length; i++) {
+    if (triggers[i].getHandlerFunction() === 'runSyncV3MaintenanceTask') {
+      ScriptApp.deleteTrigger(triggers[i]);
+    }
+  }
+  ScriptApp.newTrigger('runSyncV3MaintenanceTask')
+    .timeBased()
+    .everyDays(1)
+    .atHour(3)
+    .create();
+  logAudit('Maintenance', 'SheetOwner', 'تفعيل جدولة الصيانة اليومية التلقائية للمزامنة v3 (الساعة 3:00 صباحاً)');
+  ui.alert(
+    '✅ تم تفعيل الصيانة اليومية التلقائية',
+    'سيتم يومياً الساعة 3:00 صباحاً تنظيف الجلسات المنتهية، تقليم سجل _ChangeLog، وحذف مفاتيح Idempotency القديمة تلقائياً.',
+    ui.ButtonSet.OK
+  );
+}
+
+function menuCheckSyncV3Health() {
+  resetCachedSpreadsheet_();
+  const ui = SpreadsheetApp.getUi();
+  const ss = getCachedSpreadsheet_();
+  const missingSheets = [];
+  let missingColsCount = 0;
+  Object.keys(ALLOWED_HEADERS).forEach(function (name) {
+    const sh = ss.getSheetByName(name);
+    if (!sh) {
+      missingSheets.push(name);
+    } else if (sh.getLastRow() > 0) {
+      const hdrs = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(h => String(h || '').trim());
+      const miss = ALLOWED_HEADERS[name].filter(h => !hdrs.includes(h));
+      missingColsCount += miss.length;
+    }
+  });
+  const clSh = ss.getSheetByName(SHEET_CHANGELOG);
+  const clRows = clSh ? Math.max(0, clSh.getLastRow() - 1) : 0;
+  ui.alert(
+    '🩺 تقرير صحة المزامنة v3',
+    '• إصدار المزامنة: ' + SYNC_API_VERSION + ' (Protocol v' + SYNC_PROTOCOL_VERSION + ')\n' +
+    '• رقم المراجعة الحالي (SYNC_REV): #' + getCurrentSyncRev_() + '\n' +
+    '• أقدم مراجعة متاحة (MIN_SYNC_REV): #' + getMinSyncRev_() + '\n' +
+    '• صفوف سجل التغييرات (_ChangeLog): ' + clRows + ' / ' + CHANGELOG_MAX_ROWS + '\n' +
+    '• جداول ناقصة: ' + (missingSheets.length ? missingSheets.join('، ') : 'لا يوجد (مكتملة)') + '\n' +
+    '• أعمدة ناقصة: ' + missingColsCount,
+    ui.ButtonSet.OK
+  );
 }
 
 function generateStrongTempPasswordGAS() {
@@ -5989,7 +7684,7 @@ function menuResetUserPassword() {
 
 function menuMigrateUsersToV2() {
   const ui = SpreadsheetApp.getUi();
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getCachedSpreadsheet_();
   const sh = getSheet(SHEET_USERS);
 
   // 1. Safe backup copy before touching any row

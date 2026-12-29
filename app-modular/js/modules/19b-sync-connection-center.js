@@ -573,7 +573,7 @@
               </div>
               <div class="sync-drawer-kv">
                 <span style="color:var(--ink-secondary);">آخر مزامنة ناجحة</span>
-                <b class="mono" style="font-size:11.5px;">${escapeHtml(formatRelativeAr(eng.lastSyncAt || meta.lastSyncAt || meta.lastBootstrapAt))}</b>
+                <b class="mono" dir="ltr" style="unicode-bidi:isolate;font-size:11.5px;">${escapeHtml(formatRelativeAr(eng.lastSyncAt || meta.lastSyncAt || meta.lastBootstrapAt))}</b>
               </div>
               <div class="sync-drawer-kv">
                 <span style="color:var(--ink-secondary);">زمن الاستجابة (Latency)</span>
@@ -599,7 +599,7 @@
             <div class="sync-drawer-card" id="drawerConflictsCard">
               <div class="sync-drawer-kv">
                 <span style="font-weight:800;color:var(--ink);">تعارضات المزامنة</span>
-                <span class="auth-health-badge tone-${initConflictsCount > 0 ? 'red' : 'green'} mono" id="drawerConflictsBadge">
+                <span class="auth-health-badge tone-${initConflictsCount > 0 ? 'red' : 'green'} mono" id="drawerConflictsBadge" dir="ltr" style="unicode-bidi:isolate;">
                   ${initConflictsCount > 0 ? `${initConflictsCount} تعارض بانتظار الحل` : 'لا توجد تعارضات (0)'}
                 </span>
               </div>
@@ -629,7 +629,7 @@
             <div class="sync-drawer-card">
               <div class="sync-drawer-kv">
                 <span style="font-weight:800;color:var(--ink);">طابور العمليات المحلية</span>
-                <span class="mono" style="font-size:12px;font-weight:800;color:${failed.length ? 'var(--red)' : (pending.length ? 'var(--amber-text)' : 'var(--green-text)')};">
+                <span class="mono" dir="ltr" style="unicode-bidi:isolate;font-size:12px;font-weight:800;color:${failed.length ? 'var(--red)' : (pending.length ? 'var(--amber-text)' : 'var(--green-text)')};">
                   ${q.length === 0 ? 'متزامن (0 معلقة)' : `${pending.length} معلقة${failed.length ? ` • ${failed.length} فاشلة` : ''}`}
                 </span>
               </div>
@@ -657,7 +657,8 @@
               `}
             </div>
 
-            <!-- Quick Device Link (Setup Code MERP3 or Direct GAS URL) -->
+            ${isAdmin ? `
+            <!-- Quick Device Link (Admin-Only: Setup Code MERP3 or Direct GAS URL) -->
             <div class="sync-drawer-card">
               <div class="sync-drawer-kv">
                 <span style="font-weight:800;color:var(--ink);">ربط جهاز / رابط Google Sheets</span>
@@ -669,12 +670,11 @@
                 <input type="text" id="drawerPasteSetupCodeInp" dir="ltr" class="mono" placeholder="الصق MERP3:... أو رابط GAS /exec" style="flex:1;padding:6px 9px;font-size:11.5px;">
                 <button type="button" class="btn btn-outline btn-xs" id="drawerApplySetupCodeBtn" style="white-space:nowrap;font-weight:800;">فحص وتطبيق</button>
               </div>
-              ${isAdmin ? `
-                <button type="button" class="btn btn-ghost btn-xs" id="drawerUpgradeSchemaV3Btn" style="width:100%;border:1px dashed var(--line-strong);color:var(--primary);font-weight:800;">
-                  ${getSvgIcon('sliders', 12)} ترقية وتهيئة جداول Google Sheets إلى v3
-                </button>
-              ` : ''}
+              <button type="button" class="btn btn-ghost btn-xs" id="drawerUpgradeSchemaV3Btn" style="width:100%;border:1px dashed var(--line-strong);color:var(--primary);font-weight:800;">
+                ${getSvgIcon('sliders', 12)} ترقية وتهيئة جداول Google Sheets إلى v3
+              </button>
             </div>
+            ` : ''}
           </div>
 
           <div style="padding:12px 16px;border-top:1px solid var(--line);background:var(--paper3);display:flex;gap:8px;flex-wrap:wrap;">
@@ -726,8 +726,12 @@
       }
 
       const copyCodeBtn = overlay.querySelector('#drawerCopySetupCodeBtn');
-      if (copyCodeBtn) {
+      if (copyCodeBtn && isAdmin) {
         copyCodeBtn.onclick = async () => {
+          if (!state.user || (state.user.role !== 'admin' && !state.user.superuser)) {
+            if (typeof showToast === 'function') showToast('هذا الإجراء مقتصر على المدير العام فقط', 'error');
+            return;
+          }
           const code = buildSetupCodeDrawer(typeof getApiUrl === 'function' ? getApiUrl() : '', (state.settings && state.settings.shopName) || 'MicroTech ERP');
           try {
             await navigator.clipboard.writeText(code);
@@ -741,8 +745,12 @@
 
       const applyCodeBtn = overlay.querySelector('#drawerApplySetupCodeBtn');
       const pasteCodeInp = overlay.querySelector('#drawerPasteSetupCodeInp');
-      if (applyCodeBtn && pasteCodeInp) {
+      if (applyCodeBtn && pasteCodeInp && isAdmin) {
         applyCodeBtn.onclick = async () => {
+          if (!state.user || (state.user.role !== 'admin' && !state.user.superuser)) {
+            if (typeof showToast === 'function') showToast('تعديل رابط الخادم السحابي مقتصر على المدير العام فقط', 'error');
+            return;
+          }
           const rawVal = pasteCodeInp.value.trim();
           let targetUrl = '';
           let shopNameFromCode = '';

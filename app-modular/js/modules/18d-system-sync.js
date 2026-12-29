@@ -239,7 +239,7 @@ function renderSyncSettings(main){
       <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
         <button class="btn btn-primary" id="forceSyncBtn">${getSvgIcon("refresh", 14)} مزامنة فورية الآن (Delta)</button>
         <button class="btn btn-ghost" id="openConflictCenterFromSettingsBtn" style="border-color:var(--line-strong);font-weight:700;">
-          ${getSvgIcon("alertTriangle", 14)} مركز حل التعارضات (<span id="syncSettingsConflictsBtnCount" class="mono">${conflictsCount}</span>)
+          ${getSvgIcon("alertTriangle", 14)} مركز حل التعارضات (<span id="syncSettingsConflictsBtnCount" class="mono" dir="ltr" style="unicode-bidi:isolate;">${conflictsCount}</span>)
         </button>
         ${terminalCount > 0 ? `<button class="btn btn-ghost" id="retryFailedQueueBtn" style="color:var(--amber-text);border-color:var(--amber);">${getSvgIcon("refresh", 14)} إعادة محاولة الفشل النهائي (${terminalCount})</button>` : ''}
         ${queue.length > 0 ? `<button class="btn btn-ghost" id="exportAllQueueBtn">${getSvgIcon("download", 14)} تصدير الطابور JSON</button>` : ''}
@@ -324,7 +324,7 @@ function renderSyncSettings(main){
       <div class="field" style="margin-bottom:12px;">
         <label style="font-size:12px;font-weight:700;">رابط النشر النشط (Google Apps Script Web App URL):</label>
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
-          <input id="syncApiUrlInp" dir="ltr" style="flex:1;min-width:240px;font-size:12.5px;font-family:monospace;padding:8px 10px;" value="${escapeHtml(activeApiUrl)}" placeholder="https://script.google.com/macros/s/.../exec">
+          <input id="syncApiUrlInp" dir="ltr" style="flex:1;min-width:240px;font-size:12.5px;font-family:monospace;padding:8px 10px;" value="${escapeHtml(activeApiUrl)}" placeholder="https://script.google.com/macros/s/.../exec" ${isAdmin ? '' : 'readonly'}>
           <button type="button" class="btn btn-ghost btn-sm" id="testSyncApiBtn" style="display:inline-flex;align-items:center;gap:6px;">
             ${getSvgIcon('wifi', 13)} فحص الاتصال
           </button>
@@ -333,20 +333,25 @@ function renderSyncSettings(main){
 
       <div id="syncApiTestFeedback" class="sync-feedback-box" style="margin-bottom:12px;"></div>
 
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        <button class="btn btn-primary btn-sm" id="saveSyncApiBtn" style="font-weight:800;">${getSvgIcon('check', 13)} فحص وحفظ وتطبيق الرابط</button>
-        <button class="btn btn-ghost btn-sm" id="resetSyncApiBtn" style="color:var(--ink-secondary);">استعادة الرابط الافتراضي</button>
-        ${isAdmin ? `
+      ${isAdmin ? `
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <button class="btn btn-primary btn-sm" id="saveSyncApiBtn" style="font-weight:800;">${getSvgIcon('check', 13)} فحص وحفظ وتطبيق الرابط</button>
+          <button class="btn btn-ghost btn-sm" id="resetSyncApiBtn" style="color:var(--ink-secondary);">استعادة الرابط الافتراضي</button>
           <button class="btn btn-outline btn-sm" id="upgradeSchemaV3Btn" style="margin-right:auto;font-weight:800;border-color:var(--primary);color:var(--primary);">
             ${getSvgIcon('sliders', 13)} ترقية وتهيئة جداول Google Sheets إلى v3
           </button>
-        ` : ''}
-      </div>
+        </div>
+      ` : `
+        <div style="font-size:12px;color:var(--ink-secondary);padding:8px 10px;border-radius:6px;background:var(--paper3);border:1px solid var(--line);">
+          تعديل رابط الخادم السحابي أو ترقية جداول Google Sheets مقتصر على <b>المدير العام (Admin)</b> فقط.
+        </div>
+      `}
 
       <div id="schemaUpgradeV3Feedback" class="sync-feedback-box" style="margin-top:12px;"></div>
     </div>
 
     <!-- 4. بطاقة ربط جهاز آخر سريعاً (Setup Code MERP3) -->
+    ${isAdmin ? `
     <div class="card" style="border-right:4px solid var(--green, #16a34a);">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;flex-wrap:wrap;gap:8px;">
         <h3 style="margin:0;font-size:15px;display:flex;align-items:center;gap:8px;">
@@ -379,6 +384,7 @@ function renderSyncSettings(main){
 
       <div id="setupCodeFeedback" class="sync-feedback-box" style="margin-top:12px;"></div>
     </div>
+    ` : ''}
 
     <!-- 5. بطاقة استعراض وإدارة طابور المزامنة التفاعلي -->
     <div class="card">
@@ -757,6 +763,9 @@ function renderSyncSettings(main){
   }
 
   async function applyVerifiedGasUrl(url, shopNameOpt) {
+    if (!state.user || (state.user.role !== 'admin' && !state.user.superuser)) {
+      throw new Error('تعديل رابط الخادم السحابي مقتصر على المدير العام فقط');
+    }
     const cleanUrl = String(url || '').trim();
     if (cleanUrl === DEFAULT_API_URL || !cleanUrl) {
       if (typeof setApiUrl === 'function') {
@@ -786,6 +795,10 @@ function renderSyncSettings(main){
 
   if(resetSyncApiBtn && syncApiInp){
     resetSyncApiBtn.onclick = () => {
+      if (!isAdmin) {
+        showToast('تعديل رابط الخادم السحابي مقتصر على المدير العام فقط', 'error');
+        return;
+      }
       syncApiInp.value = DEFAULT_API_URL;
       if(syncApiFeedback) syncApiFeedback.className = 'sync-feedback-box';
     };
@@ -828,6 +841,10 @@ function renderSyncSettings(main){
 
   if(saveSyncApiBtn && syncApiInp){
     saveSyncApiBtn.onclick = async () => {
+      if (!isAdmin) {
+        showToast('تعديل رابط الخادم السحابي مقتصر على المدير العام فقط', 'error');
+        return;
+      }
       const val = syncApiInp.value.trim();
       if (!val) {
         await applyVerifiedGasUrl('');
@@ -943,6 +960,10 @@ function renderSyncSettings(main){
 
   if (applyCodeBtn && pasteCodeInp) {
     applyCodeBtn.onclick = async () => {
+      if (!isAdmin) {
+        showToast('تطبيق كود الربط السريع مقتصر على المدير العام فقط', 'error');
+        return;
+      }
       const raw = pasteCodeInp.value.trim();
       if (!raw) {
         showToast('الصق كود الربط (MERP3:...) أولاً', 'warning');

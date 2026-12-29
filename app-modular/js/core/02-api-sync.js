@@ -899,6 +899,66 @@ function setCache(key, val, opts){
 }
 
 /* Offline Sync Queue */
+const NON_QUEUEABLE_ACTIONS = new Set([
+  'login',
+  'logout',
+  'refreshSession',
+  'adminRecoveryReset',
+  'saveUser',
+  'changeOwnPassword',
+  'resetUserPassword',
+  'setOwnPin',
+  'saveGeminiKey',
+  'verifySupervisorPin',
+  'generateRecoveryCodes',
+  'importBackup',
+  'exportBackup',
+  'setupOrUpgradeSchemaV3'
+]);
+
+const SECRET_SETTING_KEY_REGEX = /gemini|apikey|secret|token/i;
+
+const FORBIDDEN_OUTBOX_SECRET_KEYS = new Set([
+  'Password', 'password',
+  '_cred',
+  'sessionToken', 'refreshToken',
+  'serverHash',
+  'apiKey', 'geminiApiKey',
+  'Pin', 'pin', 'PinHash', 'pinHash',
+  'Salt', 'salt',
+  'AuthVersion',
+  'currentPassword', 'newPassword', 'tempPassword',
+  'recoveryCode'
+]);
+
+function isNonQueueableAction(action, data) {
+  const act = String(action || '').trim();
+  if (NON_QUEUEABLE_ACTIONS.has(act)) return true;
+  if (act === 'saveSetting') {
+    const inner = (data && data.data && typeof data.data === 'object') ? data.data : null;
+    const settingKey = String((data && (data.key || data.Key)) || (inner && (inner.key || inner.Key)) || '').trim();
+    if (settingKey && SECRET_SETTING_KEY_REGEX.test(settingKey)) return true;
+  }
+  return false;
+}
+
+function sanitizeOutboxPayload(value, depth = 0) {
+  if (depth > 12 || value === null || value === undefined || typeof value !== 'object') {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeOutboxPayload(item, depth + 1));
+  }
+  const out = {};
+  const keys = Object.keys(value);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (FORBIDDEN_OUTBOX_SECRET_KEYS.has(k)) continue;
+    out[k] = sanitizeOutboxPayload(value[k], depth + 1);
+  }
+  return out;
+}
+
 function generateUUID() {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) {
     return crypto.randomUUID();
@@ -914,26 +974,13 @@ function saveSyncQueue(q){
   updateSyncStatusPill();
 }
 function addToSyncQueue(action, data){
-  if (action === 'saveSetting' && data && data.key === 'gemini') {
-    console.warn('[addToSyncQueue] Refusing to persist secret setting "gemini" in offline sync queue.');
-    return false;
-  }
-  if (action === 'saveUser') {
-    console.warn('[addToSyncQueue] Refusing to persist user credentials ("saveUser") in offline sync queue.');
+  if (isNonQueueableAction(action, data)) {
+    console.warn(`[addToSyncQueue] Refusing to persist non-queueable/secret action "${action}" in offline sync queue.`);
     return false;
   }
   const q = getSyncQueue();
-  // Strip sessionToken and any plaintext password fields from offline queue storage on disk
-  const itemData = { ...(data || {}) };
-  delete itemData.sessionToken;
-  if (itemData.data && typeof itemData.data === 'object') {
-    const cleanInner = { ...itemData.data };
-    delete cleanInner.Password;
-    delete cleanInner.password;
-    itemData.data = cleanInner;
-  }
-  delete itemData.Password;
-  delete itemData.password;
+  // Deep-scrub all credential/secret fields from offline queue storage on disk
+  const itemData = sanitizeOutboxPayload(data || {});
 
   // U5: Ensure clientRef (idempotency key) is generated AT CREATION TIME
   if (!itemData.clientRef && !itemData.ClientRef) {
@@ -1425,8 +1472,8 @@ async function apiPost(action, data){
   if (!payloadData.clientRef && !payloadData.ClientRef) {
     payloadData.clientRef = generateUUID();
   }
-  // Security & Resilience: login, user credentials, and secret settings must never enter offline queue
-  if (action === 'login' || action === 'saveUser' || (action === 'saveSetting' && data && data.key === 'gemini')) {
+  // Security & Resilience: auth/credential/admin/secret actions must never enter offline queue
+  if (isNonQueueableAction(action, data)) {
     return apiPostDirect(action, data);
   }
   if(!navigator.onLine){

@@ -801,5 +801,86 @@ describe('Sync Engine v3 — Conflict Merger, Tombstones, Causal Outbox & Adapti
       expect(localStorage.getItem('microerp_api_url')).toBeNull();
       expect(localStorage.getItem('microerp_api_url_verified')).toBeNull();
     });
+
+    it('enforces NON_QUEUEABLE_ACTIONS blocklist and deep-scrubs nested secrets in both SyncEngineV3 and 02-api-sync', async () => {
+      const blockedActions = [
+        'login', 'logout', 'refreshSession', 'adminRecoveryReset', 'saveUser',
+        'changeOwnPassword', 'resetUserPassword', 'setOwnPin', 'saveGeminiKey',
+        'verifySupervisorPin', 'generateRecoveryCodes', 'importBackup',
+        'exportBackup', 'setupOrUpgradeSchemaV3'
+      ];
+
+      await SyncEngineV3.init({
+        autoPoll: false,
+        enableLeaderElection: false
+      });
+
+      const { ctx } = createCoreVmHarness({ online: false });
+
+      for (const action of blockedActions) {
+        expect(await SyncEngineV3.enqueue(action, { any: 'val' })).toBeNull();
+        expect(ctx.addToSyncQueue(action, { any: 'val' })).toBe(false);
+        await expect(ctx.apiPost(action, { any: 'val' })).rejects.toThrow();
+      }
+
+      // Case-insensitive secret setting keys blocked
+      for (const secretKey of ['gemini', 'GEMINI_CONFIG', 'myApiKey', 'webhook_secret', 'authToken']) {
+        expect(await SyncEngineV3.enqueue('saveSetting', { key: secretKey, value: 'x' })).toBeNull();
+        expect(ctx.addToSyncQueue('saveSetting', { key: secretKey, value: 'x' })).toBe(false);
+        await expect(ctx.apiPost('saveSetting', { key: secretKey, value: 'x' })).rejects.toThrow();
+      }
+      expect(ctx.getSyncQueue()).toHaveLength(0);
+
+      // Deep recursive secret scrubbing across nested objects & arrays
+      const dirtyPayload = {
+        ID: 'rec_clean_1',
+        sessionToken: 'v2.secret_tok',
+        refreshToken: 'rt_secret',
+        Password: 'p1',
+        password: 'p2',
+        _cred: 'base64cred',
+        serverHash: 'h1',
+        apiKey: 'AIzaSecret',
+        geminiApiKey: 'AIzaGem',
+        Pin: '1234',
+        pin: '5678',
+        PinHash: 'ph1',
+        pinHash: 'ph2',
+        Salt: 's1',
+        salt: 's2',
+        AuthVersion: 2,
+        currentPassword: 'cp',
+        newPassword: 'np',
+        tempPassword: 'tp',
+        recoveryCode: 'RC-9999',
+        data: {
+          ID: 'rec_clean_1',
+          cost: 250,
+          nested: {
+            note: 'safe note',
+            apiKey: 'nested_secret',
+            PinHash: 'nested_pin',
+            items: [{ name: 'part', password: 'leak', recoveryCode: 'rc' }]
+          }
+        }
+      };
+
+      const savedV3 = await SyncEngineV3.enqueue('saveReceipt', dirtyPayload);
+      expect(savedV3).not.toBeNull();
+      const sV3 = JSON.stringify(savedV3.payload);
+      for (const leaked of ['v2.secret_tok', 'rt_secret', 'base64cred', 'AIzaSecret', 'AIzaGem', 'nested_secret', 'nested_pin', 'RC-9999', 'leak']) {
+        expect(sV3).not.toContain(leaked);
+      }
+      expect(savedV3.payload.data.nested.note).toBe('safe note');
+      expect(savedV3.payload.data.nested.items[0].name).toBe('part');
+
+      const savedLegacy = ctx.addToSyncQueue('saveReceipt', dirtyPayload);
+      expect(savedLegacy).toBeTruthy();
+      const sLegacy = JSON.stringify(ctx.getSyncQueue()[0].data);
+      for (const leaked of ['v2.secret_tok', 'rt_secret', 'base64cred', 'AIzaSecret', 'AIzaGem', 'nested_secret', 'nested_pin', 'RC-9999', 'leak']) {
+        expect(sLegacy).not.toContain(leaked);
+      }
+      expect(ctx.getSyncQueue()[0].data.data.nested.note).toBe('safe note');
+    });
   });
 });

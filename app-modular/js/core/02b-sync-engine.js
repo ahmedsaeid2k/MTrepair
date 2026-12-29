@@ -182,6 +182,67 @@
 
   const PROVISIONAL_PATTERN = /-PROV-[A-Z0-9]{4}-\d{4,}$/i;
 
+  const NON_QUEUEABLE_ACTIONS = new Set([
+    'login',
+    'logout',
+    'refreshSession',
+    'adminRecoveryReset',
+    'saveUser',
+    'changeOwnPassword',
+    'resetUserPassword',
+    'setOwnPin',
+    'saveGeminiKey',
+    'verifySupervisorPin',
+    'generateRecoveryCodes',
+    'importBackup',
+    'exportBackup',
+    'setupOrUpgradeSchemaV3'
+  ]);
+
+  const SECRET_SETTING_KEY_PATTERN = /gemini|apikey|secret|token/i;
+
+  const FORBIDDEN_OUTBOX_SECRET_KEYS = new Set([
+    'Password', 'password',
+    '_cred',
+    'sessionToken', 'refreshToken',
+    'serverHash',
+    'apiKey', 'geminiApiKey',
+    'Pin', 'pin', 'PinHash', 'pinHash',
+    'Salt', 'salt',
+    'AuthVersion',
+    'currentPassword', 'newPassword', 'tempPassword',
+    'recoveryCode'
+  ]);
+
+  function isNonQueueableAction(action, payload) {
+    const act = String(action || '').trim();
+    if (NON_QUEUEABLE_ACTIONS.has(act)) return true;
+    if (act === 'saveSetting') {
+      const inner = extractInnerData(payload);
+      const settingKey = String((payload && (payload.key || payload.Key)) || (inner && (inner.key || inner.Key)) || '').trim();
+      if (settingKey && SECRET_SETTING_KEY_PATTERN.test(settingKey)) return true;
+    }
+    return false;
+  }
+
+  function deepScrubSecrets(value, depth) {
+    const level = depth || 0;
+    if (level > 12 || value === null || value === undefined || typeof value !== 'object') {
+      return value;
+    }
+    if (Array.isArray(value)) {
+      return value.map((item) => deepScrubSecrets(item, level + 1));
+    }
+    const out = {};
+    const keys = Object.keys(value);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (FORBIDDEN_OUTBOX_SECRET_KEYS.has(k)) continue;
+      out[k] = deepScrubSecrets(value[k], level + 1);
+    }
+    return out;
+  }
+
   function generateTabId() {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
       return 'tab_' + crypto.randomUUID().slice(0, 12);
@@ -262,18 +323,7 @@
 
   function sanitizeOutboxPayload(payload) {
     if (!payload || typeof payload !== 'object') return {};
-    const copy = Object.assign({}, payload);
-    delete copy.sessionToken;
-    delete copy.Password;
-    delete copy.password;
-    if (copy.data && typeof copy.data === 'object' && !Array.isArray(copy.data)) {
-      const cleanInner = Object.assign({}, copy.data);
-      delete cleanInner.Password;
-      delete cleanInner.password;
-      delete cleanInner.sessionToken;
-      copy.data = cleanInner;
-    }
-    return copy;
+    return deepScrubSecrets(payload, 0);
   }
 
   /**
@@ -1277,12 +1327,8 @@
 
   async function enqueue(action, payload, meta) {
     const opts = meta || {};
-    if (action === 'saveUser') {
-      console.warn('[SyncEngineV3] Refusing to enqueue saveUser credentials.');
-      return null;
-    }
-    if (action === 'saveSetting' && payload && payload.key === 'gemini') {
-      console.warn('[SyncEngineV3] Refusing to enqueue secret gemini setting.');
+    if (isNonQueueableAction(action, payload)) {
+      console.warn('[SyncEngineV3] Refusing to enqueue non-queueable/secret action:', action);
       return null;
     }
 
@@ -2214,6 +2260,9 @@
     sortOutboxCausally,
     inferCollectionForAction,
     remapAliasesFallback,
+    sanitizeOutboxPayload,
+    isNonQueueableAction,
+    NON_QUEUEABLE_ACTIONS,
     MAX_BATCH_OPS,
     ACTIVE_POLL_INTERVAL_MS,
     IDLE_POLL_INTERVAL_MS,

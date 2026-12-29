@@ -14,23 +14,45 @@ function isValidGasWebAppUrl(url){
   return GAS_WEBAPP_URL_REGEX.test(clean);
 }
 
+function _hasVerifiedApiUrlBinding(url){
+  const clean = String(url || '').trim();
+  if (!clean) return false;
+  try {
+    const raw = localStorage.getItem('microerp_api_url_verified');
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    return Boolean(parsed && typeof parsed === 'object' && String(parsed.url || '').trim() === clean && parsed.verifiedAt);
+  } catch (e) {
+    console.warn('[_hasVerifiedApiUrlBinding] parse error:', e);
+    return false;
+  }
+}
+
 function getApiUrl(){
   try {
     const custom = (localStorage.getItem('microerp_api_url') || '').trim();
-    if (custom && isValidGasWebAppUrl(custom)) {
+    if (custom && ALLOWED_API_URLS.includes(custom)) {
+      return custom;
+    }
+    if (custom && isValidGasWebAppUrl(custom) && _hasVerifiedApiUrlBinding(custom)) {
       return custom;
     }
     if (custom) {
       localStorage.removeItem('microerp_api_url');
+      localStorage.removeItem('microerp_api_url_verified');
     }
   } catch(e){ console.warn('[getApiUrl] storage read:', e); }
   return DEFAULT_API_URL;
 }
 
-function setApiUrl(url){
+function setApiUrl(url, options){
+  const opts = options || {};
   const clean = String(url || '').trim();
   if (!clean) {
-    try { localStorage.removeItem('microerp_api_url'); } catch(e){ console.warn('[setApiUrl] clear:', e); }
+    try {
+      localStorage.removeItem('microerp_api_url');
+      localStorage.removeItem('microerp_api_url_verified');
+    } catch(e){ console.warn('[setApiUrl] clear:', e); }
     API_URL = DEFAULT_API_URL;
     if (typeof clearApiMemoryCaches === 'function') clearApiMemoryCaches();
     return { ok: true, url: API_URL, isDefault: true };
@@ -38,10 +60,21 @@ function setApiUrl(url){
   if (!isValidGasWebAppUrl(clean)) {
     return { ok: false, error: 'صيغة رابط Google Apps Script غير صالحة' };
   }
-  try { localStorage.setItem('microerp_api_url', clean); } catch(e){ console.warn('[setApiUrl] save:', e); }
+  if (opts.verified === false && !ALLOWED_API_URLS.includes(clean)) {
+    return { ok: false, error: 'يجب التحقق من رابط Google Apps Script عبر فحص الاتصال قبل الحفظ' };
+  }
+  const verifiedAt = new Date().toISOString();
+  try {
+    localStorage.setItem('microerp_api_url', clean);
+    localStorage.setItem('microerp_api_url_verified', JSON.stringify({
+      url: clean,
+      verifiedAt,
+      source: String(opts.source || 'handshake')
+    }));
+  } catch(e){ console.warn('[setApiUrl] save:', e); }
   API_URL = clean;
   if (typeof clearApiMemoryCaches === 'function') clearApiMemoryCaches();
-  return { ok: true, url: API_URL, isDefault: clean === DEFAULT_API_URL };
+  return { ok: true, url: API_URL, isDefault: clean === DEFAULT_API_URL, verifiedAt };
 }
 
 let API_URL = getApiUrl();
@@ -470,6 +503,7 @@ const PROTECTED_STORAGE_KEYS = [
   'microerp_sync_meta',
   'microerp_sync_queue',
   'microerp_api_url',
+  'microerp_api_url_verified',
   'microerp_auth_vault',
   'microerp_users_permanent',
   'microerp_auth_requests',

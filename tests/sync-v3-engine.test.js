@@ -645,11 +645,17 @@ describe('Sync Engine v3 — Conflict Merger, Tombstones, Causal Outbox & Adapti
       expect(openConflicts).toHaveLength(1);
       expect(openConflicts[0].hasFinancialConflict).toBe(true);
 
+      // 'unresolved' alias returns the same open/non-resolved conflicts
+      const unresolvedAlias = await SyncEngineV3.listConflicts('unresolved');
+      expect(unresolvedAlias).toHaveLength(1);
+      expect(unresolvedAlias[0].id).toBe(openConflicts[0].id);
+
       // Resolve choosing server record
       const resolved = await SyncEngineV3.resolveConflict(openConflicts[0].id, 'server');
       expect(resolved.ok).toBe(true);
       expect(mockState.receipts[0].cost).toBe(600);
       expect(await SyncEngineV3.listConflicts('open')).toHaveLength(0);
+      expect(await SyncEngineV3.listConflicts('unresolved')).toHaveLength(0);
     });
 
     it('resolves conflict via local strategy by re-enqueuing upsert with serverRev as baseRev', async () => {
@@ -761,22 +767,39 @@ describe('Sync Engine v3 — Conflict Merger, Tombstones, Causal Outbox & Adapti
       expect(pill.style.borderColor).toBe('var(--amber)');
     });
 
-    it('allows any valid GAS Web App URL in 02-api-sync.js while rejecting non-GAS URLs', () => {
+    it('rejects raw poisoned microerp_api_url without verified binding and accepts verified setApiUrl GAS URLs', () => {
+      const poisonedGasUrl = 'https://script.google.com/macros/s/AKfycb_ATTACKER_EVIL_DEPLOYMENT_0001/exec';
       const customGasUrl = 'https://script.google.com/macros/s/AKfycbxCustomUserDeploymentId1234567890abcdef/exec';
+
+      // 1. Raw poisoned localStorage key without matching microerp_api_url_verified MUST be rejected & purged
       const { ctx, localStorage } = createCoreVmHarness({
-        initialStorage: { microerp_api_url: customGasUrl }
+        initialStorage: { microerp_api_url: poisonedGasUrl }
       });
+      expect(ctx.getApiUrl()).toBe(ctx.DEFAULT_API_URL);
+      expect(localStorage.getItem('microerp_api_url')).toBeNull();
+      expect(localStorage.getItem('microerp_api_url_verified')).toBeNull();
 
+      // 2. Explicit setApiUrl({ verified: false }) for non-default URL is rejected
+      const unverifiedRes = ctx.setApiUrl(customGasUrl, { verified: false });
+      expect(unverifiedRes.ok).toBe(false);
+      expect(ctx.getApiUrl()).toBe(ctx.DEFAULT_API_URL);
+
+      // 3. Verified setApiUrl(url, { verified: true }) persists matching binding and is honored by getApiUrl()
+      const verifiedRes = ctx.setApiUrl(customGasUrl, { verified: true, source: 'handshake' });
+      expect(verifiedRes.ok).toBe(true);
       expect(ctx.getApiUrl()).toBe(customGasUrl);
+      expect(JSON.parse(localStorage.getItem('microerp_api_url_verified')).url).toBe(customGasUrl);
 
-      const badRes = ctx.setApiUrl('https://evil.example.com/exec');
+      // 4. Non-GAS URL is rejected even with verified: true
+      const badRes = ctx.setApiUrl('https://evil.example.com/exec', { verified: true });
       expect(badRes.ok).toBe(false);
       expect(ctx.getApiUrl()).toBe(customGasUrl);
 
-      // Corrupted URL in storage falls back cleanly to DEFAULT_API_URL
-      localStorage.setItem('microerp_api_url', 'http://insecure.invalid/foo');
+      // 5. Tampering microerp_api_url after verification breaks binding -> falls back to DEFAULT_API_URL and purges both
+      localStorage.setItem('microerp_api_url', poisonedGasUrl);
       expect(ctx.getApiUrl()).toBe(ctx.DEFAULT_API_URL);
       expect(localStorage.getItem('microerp_api_url')).toBeNull();
+      expect(localStorage.getItem('microerp_api_url_verified')).toBeNull();
     });
   });
 });

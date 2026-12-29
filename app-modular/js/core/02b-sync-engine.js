@@ -457,6 +457,9 @@
       async listConflicts(statusFilter) {
         const all = Array.from(conflicts.values());
         if (!statusFilter || statusFilter === 'all') return all;
+        if (statusFilter === 'unresolved' || statusFilter === 'open') {
+          return all.filter((c) => !c.status || c.status === 'open' || c.status !== 'resolved');
+        }
         return all.filter((c) => c.status === statusFilter);
       },
       async resolveConflict(conflictId, resolution) {
@@ -2010,7 +2013,12 @@
 
   async function listConflicts(statusFilter) {
     const store = getStore();
-    return store.listConflicts(statusFilter || 'open');
+    const filter = statusFilter || 'open';
+    if (filter === 'unresolved' || filter === 'open') {
+      const all = await store.listConflicts('all');
+      return (Array.isArray(all) ? all : []).filter((c) => c && (!c.status || c.status === 'open' || c.status !== 'resolved'));
+    }
+    return store.listConflicts(filter);
   }
 
   async function resolveConflict(conflictId, resolutionOrStrategy, customMerged) {

@@ -476,6 +476,78 @@ describe('IDBStore (Sync v3 Storage Engine)', () => {
       const all = await IDBStore.getAllCollections();
       expect(Object.keys(all).sort()).toEqual(['accounts', 'settings', 'technicians']);
     });
+
+    it('deep-scrubs extended auth/credential keys and secret setting keys across entities and outbox', async () => {
+      await IDBStore.initIdbStore({ skipMigration: true });
+
+      await IDBStore.putEntitiesBatch('users', [
+        {
+          ID: 'u_sec',
+          Name: 'supervisor',
+          Role: 'admin',
+          PinHash: 'pin-hash-1',
+          pinHash: 'pin-hash-2',
+          Pin: '1234',
+          pin: '5678',
+          Salt: 'salt-1',
+          salt: 'salt-2',
+          AuthVersion: 7,
+          currentPassword: 'old',
+          newPassword: 'new',
+          tempPassword: 'tmp',
+          recoveryCode: 'RC-999',
+          geminiApiKey: 'AIza-direct'
+        }
+      ]);
+      const users = await IDBStore.getCollection('users');
+      expect(users).toHaveLength(1);
+      expect(users[0]).toEqual({ ID: 'u_sec', Name: 'supervisor', Role: 'admin' });
+
+      await IDBStore.putEntitiesBatch('settings', {
+        shopName: 'Secure Shop',
+        geminiApiKey: 'AIza-top',
+        customApiKey: 'secret-api-key',
+        webhookSecret: 'shhh',
+        syncAccessToken: 'tok-123',
+        gemini: { model: 'gemini-2.5-flash', apiKey: 'AIza-nested' }
+      });
+      const settings = await IDBStore.getCollection('settings');
+      expect(settings.shopName).toBe('Secure Shop');
+      expect(settings.gemini).toEqual({ model: 'gemini-2.5-flash' });
+      expect(settings.geminiApiKey).toBeUndefined();
+      expect(settings.customApiKey).toBeUndefined();
+      expect(settings.webhookSecret).toBeUndefined();
+      expect(settings.syncAccessToken).toBeUndefined();
+
+      // Array-style settings KV rows: drop secret rows, preserve scrubbed gemini row
+      await IDBStore.replaceCollection('settings', [
+        { Key: 'shopName', Value: 'Array Shop' },
+        { Key: 'gemini', Value: JSON.stringify({ model: 'flash', apiKey: 'AIza-kv' }) },
+        { Key: 'external_apikey', Value: 'drop-me' },
+        { Key: 'webhook_secret', Value: 'drop-me-too' }
+      ]);
+      const kvSettings = await IDBStore.getCollection('settings');
+      expect(kvSettings.map((r) => r.Key)).toEqual(['shopName', 'gemini']);
+      expect(JSON.parse(kvSettings[1].Value)).toEqual({ model: 'flash' });
+
+      const op = await IDBStore.enqueueOutboxOp({
+        clientRef: 'sec-op-1',
+        action: 'saveReceipt',
+        payload: {
+          id: 'r_sec',
+          PinHash: 'ph',
+          Pin: '9999',
+          Salt: 'slt',
+          AuthVersion: 2,
+          currentPassword: 'a',
+          newPassword: 'b',
+          tempPassword: 'c',
+          recoveryCode: 'd',
+          geminiApiKey: 'e'
+        }
+      });
+      expect(op.entry.payload).toEqual({ id: 'r_sec' });
+    });
   });
 
   describe('2. High-volume batch write, read, delete, and replace (10,000 records)', () => {
@@ -665,6 +737,8 @@ describe('IDBStore (Sync v3 Storage Engine)', () => {
 
       const openBefore = await IDBStore.listConflicts('open');
       expect(openBefore).toHaveLength(2);
+      const unresolvedBefore = await IDBStore.listConflicts('unresolved');
+      expect(unresolvedBefore).toHaveLength(2);
 
       const resolved = await IDBStore.resolveConflict('conf_1', { strategy: 'keep_server', resolvedBy: 'admin' });
       expect(resolved.ok).toBe(true);
@@ -675,6 +749,9 @@ describe('IDBStore (Sync v3 Storage Engine)', () => {
       const openAfter = await IDBStore.listConflicts('open');
       expect(openAfter).toHaveLength(1);
       expect(openAfter[0].id).toBe('conf_2');
+      const unresolvedAfter = await IDBStore.listConflicts('unresolved');
+      expect(unresolvedAfter).toHaveLength(1);
+      expect(unresolvedAfter[0].id).toBe('conf_2');
 
       const resolvedList = await IDBStore.listConflicts('resolved');
       expect(resolvedList).toHaveLength(1);
@@ -867,9 +944,12 @@ describe('IDBStore (Sync v3 Storage Engine)', () => {
       expect(await IDBStore.isTombstoned('receipts', 'idb_r1')).toBe(true);
 
       await IDBStore.saveConflict({ id: 'ic_1', collection: 'receipts', entityId: 'idb_r2', status: 'open' });
+      expect(await IDBStore.listConflicts('unresolved')).toHaveLength(1);
+      expect(await IDBStore.listConflicts('open')).toHaveLength(1);
       const resolved = await IDBStore.resolveConflict('ic_1', { strategy: 'merge' });
       expect(resolved.ok).toBe(true);
       expect(resolved.conflict.status).toBe('resolved');
+      expect(await IDBStore.listConflicts('unresolved')).toHaveLength(0);
 
       await IDBStore.saveDocAlias('MT-2026-PROV-9999-0001', 'MT-2026-0300', 'Receipt', 'idb_r2');
       const alias = await IDBStore.resolveDocAlias('MT-2026-PROV-9999-0001');

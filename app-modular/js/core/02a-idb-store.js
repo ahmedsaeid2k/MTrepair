@@ -110,8 +110,22 @@
     '_cred',
     'sessionToken',
     'refreshToken',
-    'serverHash'
+    'serverHash',
+    'PinHash',
+    'pinHash',
+    'Pin',
+    'pin',
+    'Salt',
+    'salt',
+    'AuthVersion',
+    'currentPassword',
+    'newPassword',
+    'tempPassword',
+    'recoveryCode',
+    'geminiApiKey'
   ]);
+
+  const SECRET_SETTING_KEY_REGEX = /gemini|apikey|api_key|secret|token/i;
 
   // Internal runtime state
   let _db = null;
@@ -178,9 +192,58 @@
     return val;
   }
 
+  function isSecretSettingKey(key) {
+    if (!key) return false;
+    return SECRET_SETTING_KEY_REGEX.test(String(key));
+  }
+
+  function scrubSettingsPayload(value) {
+    if (value === null || value === undefined) return value;
+    if (Array.isArray(value)) {
+      const filtered = [];
+      for (let i = 0; i < value.length; i++) {
+        const item = value[i];
+        if (item && typeof item === 'object') {
+          const kvKey = item.Key !== undefined ? item.Key : item.key;
+          if (kvKey && isSecretSettingKey(kvKey)) {
+            // Preserve non-secret fields of `gemini` settings row after stripping apiKey,
+            // drop any dedicated apikey/secret/token rows completely.
+            if (String(kvKey).toLowerCase() === 'gemini') {
+              filtered.push(cloneAndScrub(item));
+            }
+            continue;
+          }
+        }
+        filtered.push(cloneAndScrub(item));
+      }
+      return filtered;
+    }
+    if (typeof value === 'object') {
+      const out = {};
+      const keys = Object.keys(value);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (FORBIDDEN_SECRET_KEYS.has(k)) continue;
+        if (k === 'gemini') {
+          const scrubbedGemini = scrubGeminiValue(value[k]);
+          if (scrubbedGemini !== undefined) {
+            out[k] = scrubbedGemini;
+          }
+          continue;
+        }
+        if (isSecretSettingKey(k)) continue;
+        out[k] = cloneAndScrub(value[k]);
+      }
+      return out;
+    }
+    return value;
+  }
+
   /**
    * Deep-clones any plain JSON-compatible value while stripping forbidden secret fields
-   * (`Password`, `password`, `_cred`, `sessionToken`, `refreshToken`, `serverHash`, `gemini.apiKey`).
+   * (`Password`, `password`, `_cred`, `sessionToken`, `refreshToken`, `serverHash`, `PinHash`,
+   * `pinHash`, `Pin`, `pin`, `Salt`, `salt`, `AuthVersion`, `currentPassword`, `newPassword`,
+   * `tempPassword`, `recoveryCode`, `geminiApiKey`, `gemini.apiKey`, and secret setting keys).
    */
   function cloneAndScrub(value, seen) {
     if (value === null || value === undefined) return value;
@@ -202,7 +265,9 @@
 
     const out = {};
     const keys = Object.keys(value);
-    const isGeminiKvRow = (value.Key === 'gemini' || value.key === 'gemini');
+    const kvKey = value.Key !== undefined ? value.Key : value.key;
+    const isGeminiKvRow = String(kvKey || '').toLowerCase() === 'gemini';
+    const isSecretKvRow = Boolean(kvKey && !isGeminiKvRow && isSecretSettingKey(kvKey));
 
     for (let i = 0; i < keys.length; i++) {
       const k = keys[i];
@@ -219,6 +284,9 @@
         if (scrubbedVal !== undefined) {
           out[k] = scrubbedVal;
         }
+        continue;
+      }
+      if (isSecretKvRow && (k === 'Value' || k === 'value')) {
         continue;
       }
       out[k] = cloneAndScrub(value[k], visited);
@@ -317,10 +385,11 @@
     const col = String(collection || '').trim();
     if (!col) return [];
     const nowIso = new Date().toISOString();
+    const isSettingsCollection = (col === 'settings');
 
     // Handle plain key-value singleton objects (e.g., `state.settings`)
     if (records && typeof records === 'object' && !Array.isArray(records)) {
-      const scrubbedSingleton = cloneAndScrub(records);
+      const scrubbedSingleton = isSettingsCollection ? scrubSettingsPayload(records) : cloneAndScrub(records);
       return [{
         _pk: makeCompositePk(col, SINGLETON_ID),
         collection: col,
@@ -334,11 +403,12 @@
 
     if (!Array.isArray(records)) return [];
 
-    const envelopes = new Array(records.length);
-    for (let i = 0; i < records.length; i++) {
-      const raw = records[i];
+    const sourceList = isSettingsCollection ? scrubSettingsPayload(records) : records;
+    const envelopes = new Array(sourceList.length);
+    for (let i = 0; i < sourceList.length; i++) {
+      const raw = sourceList[i];
       const isPrimitive = (raw === null || raw === undefined || typeof raw !== 'object');
-      const scrubbed = isPrimitive ? raw : cloneAndScrub(raw);
+      const scrubbed = isPrimitive ? raw : (isSettingsCollection ? raw : cloneAndScrub(raw));
       const entityId = extractEntityId(col, scrubbed, i);
       envelopes[i] = {
         _pk: makeCompositePk(col, entityId),
@@ -1671,20 +1741,33 @@
 
   async function listConflicts(statusFilter) {
     await ensureReady();
-    const filter = statusFilter && statusFilter !== 'all' ? String(statusFilter) : '';
+    const rawFilter = statusFilter && statusFilter !== 'all' ? String(statusFilter) : '';
+    const wantsOpenOrUnresolved = (rawFilter === 'open' || rawFilter === 'unresolved');
     let rows;
     if (_backend === 'indexeddb' && _db) {
       const tx = _db.transaction([STORES.CONFLICTS], 'readonly');
       const store = tx.objectStore(STORES.CONFLICTS);
-      if (filter) {
-        rows = await indexGetAll(store.index('by_status'), getKeyRangeOnly(filter));
+      if (wantsOpenOrUnresolved) {
+        const allRows = await storeGetAll(store);
+        rows = allRows.filter(function (item) {
+          return item && (!item.status || item.status === 'open' || item.status !== 'resolved');
+        });
+      } else if (rawFilter) {
+        rows = await indexGetAll(store.index('by_status'), getKeyRangeOnly(rawFilter));
       } else {
         rows = await storeGetAll(store);
       }
     } else {
       rows = [];
       _mem.conflicts.forEach(function (item) {
-        if (!filter || (item && item.status === filter)) {
+        if (!item) return;
+        if (!rawFilter) {
+          rows.push(item);
+        } else if (wantsOpenOrUnresolved) {
+          if (!item.status || item.status === 'open' || item.status !== 'resolved') {
+            rows.push(item);
+          }
+        } else if (item.status === rawFilter) {
           rows.push(item);
         }
       });

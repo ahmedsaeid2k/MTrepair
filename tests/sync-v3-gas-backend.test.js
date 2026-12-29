@@ -1082,4 +1082,139 @@ describe('GasV3Transport Client Adapter (02e-transport-gas.js)', () => {
       expect(staleCheck.fullResyncRequired).toBe(true);
     }
   });
+
+  it('enforces security audit remediations (#3a, #3b, #4, #6, #7, #8, #9): authRequest/shift ownership, idempotency formula sanitization, syncBatch allowlist, secret stripping for all roles', () => {
+    const h = createGasV3Harness();
+    const adminAuth = h.loginAs('admin', 'Admin#2026');
+    const cashierAuth = h.loginAs('cashier1', 'Cash#2026');
+    const techAuth = h.loginAs('tech1', 'Tech#2026');
+
+    // (#3a) saveAuthRequest blocks cross-user overwrite AND blocks resetting resolved request
+    const createdReq = h.callPost({
+      action: 'saveAuthRequest',
+      sessionToken: techAuth.sessionToken,
+      data: { id: 'req_owned_1', entityType: 'صيانة', entityId: 'rec_1', entityTitle: 'MT-1', reason: 'سبب تقني' }
+    });
+    expect(createdReq.ok).toBe(true);
+
+    const hijackReq = h.callPost({
+      action: 'saveAuthRequest',
+      sessionToken: cashierAuth.sessionToken,
+      data: { id: 'req_owned_1', entityType: 'صيانة', entityId: 'rec_1', entityTitle: 'MT-1', reason: 'استيلاء' }
+    });
+    expect(hijackReq.ok).toBe(false);
+    expect(hijackReq.statusCode).toBe(403);
+
+    // Admin rejects req_owned_1, then tech1 tries to reopen it -> 403
+    expect(h.callPost({ action: 'resolveAuthRequest', sessionToken: adminAuth.sessionToken, id: 'req_owned_1', status: 'rejected' }).ok).toBe(true);
+    const reopenReq = h.callPost({
+      action: 'saveAuthRequest',
+      sessionToken: techAuth.sessionToken,
+      data: { id: 'req_owned_1', entityType: 'صيانة', entityId: 'rec_1', entityTitle: 'MT-1', reason: 'إعادة فتح' }
+    });
+    expect(reopenReq.ok).toBe(false);
+    expect(reopenReq.statusCode).toBe(403);
+
+    // (#3b) recordIdempotencySuccess sanitizes formula injection in clientRef
+    const formulaBatch = h.callPost({
+      action: 'syncBatch',
+      sessionToken: adminAuth.sessionToken,
+      deviceId: 'dev_sec',
+      sinceRev: 0,
+      ops: [{
+        clientRef: '=CMD("evil")',
+        action: 'saveCustomer',
+        collection: 'customers',
+        entityId: 'عميل سليم',
+        payload: { data: { Name: 'عميل سليم', Phone: '010555' } }
+      }]
+    });
+    expect(formulaBatch.ok).toBe(true);
+    expect(formulaBatch.acks[0].status).toBe('applied');
+    const idemRows = h.sheets.get('Idempotency')._rawData;
+    const lastIdem = idemRows[idemRows.length - 1];
+    expect(String(lastIdem[0]).startsWith("'=")).toBe(true);
+
+    // (#4) syncBatch denies auth/admin/secret/backup actions even for admin
+    const deniedActions = [
+      'saveUser', 'saveGeminiKey', 'changeOwnPassword', 'resetUserPassword',
+      'setOwnPin', 'importBackup', 'exportBackup', 'setupOrUpgradeSchemaV3',
+      'verifySupervisorPin', 'generateRecoveryCodes'
+    ];
+    const deniedRes = h.callPost({
+      action: 'syncBatch',
+      sessionToken: adminAuth.sessionToken,
+      deviceId: 'dev_sec',
+      sinceRev: 0,
+      ops: deniedActions.map((act, idx) => ({ clientRef: `deny_${idx}`, action: act, payload: {} }))
+    });
+    expect(deniedRes.ok).toBe(true);
+    expect(deniedRes.acks).toHaveLength(deniedActions.length);
+    expect(deniedRes.acks.every(a => a.status === 'rejected' && a.statusCode === 403)).toBe(true);
+
+    // (#4b) saveSetting rejects secret keys (must use saveGeminiKey -> PropertiesService)
+    const badSetting = h.callPost({
+      action: 'saveSetting',
+      sessionToken: adminAuth.sessionToken,
+      key: 'geminiApiKey',
+      value: 'AIzaSyLEAKED'
+    });
+    expect(badSetting.ok).toBe(false);
+    expect(badSetting.statusCode).toBe(400);
+
+    // (#6) bootstrapChunk & deltas strip secret Settings keys for ALL roles (including admin!)
+    const adminChunk0 = h.callPost({ action: 'bootstrapChunk', sessionToken: adminAuth.sessionToken, chunkIndex: 0 });
+    expect(adminChunk0.ok).toBe(true);
+    expect(adminChunk0.collections.settings.some(s => String(s.Key).toLowerCase().includes('gemini'))).toBe(false);
+    expect(adminChunk0.collections.settings.some(s => s.Key === 'shopName')).toBe(true);
+
+    // (#7) saveShift enforces cashier ownership on existing shifts (non-privileged cannot overwrite another cashier's shift)
+    const ownShift = h.callPost({
+      action: 'saveShift',
+      sessionToken: cashierAuth.sessionToken,
+      data: { id: 'shift_owner_1', shiftNumber: 1, openingFloat: 200, status: 'open' }
+    });
+    expect(ownShift.ok).toBe(true);
+    expect(ownShift.shift.CashierName).toBe('cashier1');
+
+    // Create a second cashier who tries to overwrite cashier1's shift -> 403
+    expect(h.callPost({
+      action: 'saveUser',
+      sessionToken: adminAuth.sessionToken,
+      data: { ID: 'u_cash2', Name: 'cashier2', Password: 'Cash2#2026', Role: 'cashier', Sections: 'pos' }
+    }).ok).toBe(true);
+    const cashier2Auth = h.loginAs('cashier2', 'Cash2#2026');
+    const hijackShift = h.callPost({
+      action: 'saveShift',
+      sessionToken: cashier2Auth.sessionToken,
+      data: { id: 'shift_owner_1', actualCash: 0, discrepancy: -500, status: 'closed' }
+    });
+    expect(hijackShift.ok).toBe(false);
+    expect(hijackShift.statusCode).toBe(403);
+
+    // Admin CAN update cashier1's shift
+    const adminShiftFix = h.callPost({
+      action: 'saveShift',
+      sessionToken: adminAuth.sessionToken,
+      data: { id: 'shift_owner_1', actualCash: 200, status: 'closed' }
+    });
+    expect(adminShiftFix.ok).toBe(true);
+
+    // (#8) doGet syncRevCheck enforces requireActionRole fail-closed for unknown role
+    const unknownRoleToken = h.ctx.createSession({ ID: 'u_ghost', Name: 'ghost', Role: 'unknown_role', Sections: '' });
+    const revDenied = h.callGet({ action: 'syncRevCheck', sessionToken: unknownRoleToken, sinceRev: '0' });
+    expect(revDenied.ok).toBe(false);
+    expect(revDenied.statusCode).toBe(403);
+
+    // (#9) GasV3Transport always enforces strict GAS URL validation (no skipUrlValidation bypass)
+    const badTransport = GasV3Transport.createTransport({
+      apiUrl: 'https://evil.example.com/exec',
+      skipUrlValidation: true,
+      fetchImpl: vi.fn()
+    });
+    return badTransport.handshake().then((res) => {
+      expect(res.ok).toBe(false);
+      expect(res.status).toBe('invalid_url');
+    });
+  });
 });

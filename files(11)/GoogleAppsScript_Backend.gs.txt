@@ -268,6 +268,23 @@ const ACTION_COLLECTION_MAP = {
   resolveAuthRequest: 'authRequests'
 };
 
+const SYNC_BATCH_DENIED_ACTIONS = new Set([
+  'saveUser',
+  'deleteUser',
+  'saveGeminiKey',
+  'changeOwnPassword',
+  'resetUserPassword',
+  'setOwnPin',
+  'importBackup',
+  'exportBackup',
+  'setupOrUpgradeSchemaV3',
+  'verifySupervisorPin',
+  'generateRecoveryCodes',
+  'revokeUserSessions',
+  'setupDailyBackupTrigger',
+  'runDailyBackupNow'
+]);
+
 // Active write context for automatic _Rev stamping and _ChangeLog recording
 let _syncWriteContext = null;
 let _internalDispatchDepth = 0;
@@ -1801,10 +1818,12 @@ function doGet(e) {
     }
 
     if (action === 'syncRevCheck') {
+      if (!requireActionRole('syncRevCheck', session)) return jsonOut({ error: 'غير مصرح' }, 403);
       return handleSyncRevCheck_(e.parameter);
     }
 
     if (action === 'bootstrapChunk') {
+      if (!requireActionRole('bootstrapChunk', session)) return jsonOut({ error: 'غير مصرح' }, 403);
       return handleBootstrapChunk_(e.parameter, session);
     }
 
@@ -2271,12 +2290,15 @@ function handleDoPost_(e) {
 
   // ⚡ Sync v3 Zero-Read Fast Path & Chunked Bootstrap (OUTSIDE ScriptLock!)
   if (action === 'syncRevCheck') {
+    if (!requireActionRole('syncRevCheck', session)) return jsonOut({ error: 'غير مصرح' }, 403);
     return handleSyncRevCheck_(body);
   }
   if (action === 'bootstrapChunk') {
+    if (!requireActionRole('bootstrapChunk', session)) return jsonOut({ error: 'غير مصرح' }, 403);
     return handleBootstrapChunk_(body, session);
   }
   if (action === 'syncBatch') {
+    if (!requireActionRole('syncBatch', session)) return jsonOut({ error: 'غير مصرح' }, 403);
     return handleSyncBatch_(body, session, session.name);
   }
 
@@ -2816,7 +2838,13 @@ function executeLockedWriteAction_(action, body, session, actorUser) {
     }
     if (action === 'saveSetting') {
       if (!verifyAdminRole(body, session)) return jsonOut({ error: 'تعديل الإعدادات متاح للمدير فقط' }, 403);
-      upsertRow(SHEET_SETTINGS, { Key: body.key, Value: body.value }, 'Key');
+      const settingKey = String(body.key !== undefined ? body.key : (body.data && body.data.Key) || '').trim();
+      const settingVal = body.value !== undefined ? body.value : (body.data && body.data.Value);
+      if (!settingKey) return jsonOut({ ok: false, error: 'مفتاح الإعداد مطلوب' }, 400);
+      if (isSecretSettingKey_(settingKey)) {
+        return jsonOut({ ok: false, error: 'لا يُسمح بحفظ المفاتيح السرية في جدول الإعدادات — استخدم saveGeminiKey لتخزينها بأمان في PropertiesService' }, 400);
+      }
+      upsertRow(SHEET_SETTINGS, { Key: settingKey, Value: settingVal }, 'Key');
       return jsonOut({ ok: true });
     }
     if (action === 'savePayment') {
@@ -5612,12 +5640,28 @@ function executeLockedWriteAction_(action, body, session, actorUser) {
       if (clientRef && checkIdempotency(clientRef, 'saveShift', actorUser, 'Shift ' + (d.ID || d.id || ''))) {
         return jsonOut({ ok: true, duplicateSuppressed: true, clientRef: clientRef });
       }
+      const roleLower = String((session && session.role) || '').toLowerCase();
+      const isPrivilegedCaller = roleLower === 'admin' || roleLower === 'accountant' || !!(session && session.superuser);
+      const reqShiftId = String(d.ID || d.id || generateUniqueId('shift')).trim();
+      const existingShift = findRowByKey_(SHEET_SHIFTS, 'ID', reqShiftId);
+      if (existingShift && !isPrivilegedCaller) {
+        const ownerName = String(existingShift.CashierName || '').trim().toLowerCase();
+        const callerName = String(actorUser || '').trim().toLowerCase();
+        if (ownerName && ownerName !== callerName) {
+          logAudit(reqShiftId, actorUser, 'رفض محاولة تعديل وردية كاشير آخر: ' + existingShift.CashierName, 'Shift');
+          return jsonOut({ ok: false, error: 'غير مصرح لك بتعديل وردية تخص كاشير آخر' }, 403);
+        }
+      }
       const shift = {
-        ID: String(d.ID || d.id || generateUniqueId('shift')),
-        ShiftNumber: safeNumber(d.ShiftNumber !== undefined ? d.ShiftNumber : d.shiftNumber, 1),
-        CashierID: String(d.CashierID || d.cashierId || session.uid || actorUser || ''),
-        CashierName: String(d.CashierName || d.cashierName || actorUser || ''),
-        StartTime: String(d.StartTime || d.startTime || new Date().toISOString()),
+        ID: reqShiftId,
+        ShiftNumber: safeNumber(d.ShiftNumber !== undefined ? d.ShiftNumber : d.shiftNumber, existingShift ? safeNumber(existingShift.ShiftNumber, 1) : 1),
+        CashierID: isPrivilegedCaller
+          ? String(d.CashierID || d.cashierId || (existingShift && existingShift.CashierID) || session.uid || actorUser || '')
+          : String((existingShift && existingShift.CashierID) || session.uid || actorUser || ''),
+        CashierName: isPrivilegedCaller
+          ? String(d.CashierName || d.cashierName || (existingShift && existingShift.CashierName) || actorUser || '')
+          : String((existingShift && existingShift.CashierName) || actorUser || ''),
+        StartTime: String(d.StartTime || d.startTime || (existingShift && existingShift.StartTime) || new Date().toISOString()),
         EndTime: String(d.EndTime || d.endTime || ''),
         OpeningFloat: round2(safeNumber(d.OpeningFloat !== undefined ? d.OpeningFloat : d.openingFloat, 0)),
         ExpectedCash: round2(safeNumber(d.ExpectedCash !== undefined ? d.ExpectedCash : d.expectedCash, 0)),
@@ -5639,8 +5683,19 @@ function executeLockedWriteAction_(action, body, session, actorUser) {
     }
     if (action === 'saveAuthRequest') {
       const d = (body.data && typeof body.data === 'object') ? body.data : body;
+      const reqId = String(d.ID || d.id || generateUniqueId('req')).trim();
+      const existingReq = findRowByKey_(SHEET_AUTH_REQUESTS, 'ID', reqId);
+      if (existingReq) {
+        const isCallerAdmin = verifyAdminRole(body, session);
+        const ownerMatch = String(existingReq.ReqUser || '').trim().toLowerCase() === String(actorUser || '').trim().toLowerCase();
+        const isStillPending = String(existingReq.Status || '').trim().toLowerCase() === 'pending';
+        if (!isCallerAdmin && (!ownerMatch || !isStillPending)) {
+          logAudit(reqId, actorUser, 'رفض محاولة تعديل/إعادة فتح طلب تصريح موجود: ' + reqId, 'AuthRequest');
+          return jsonOut({ ok: false, error: 'غير مصرح بتعديل أو إعادة فتح طلب تصريح مملوك لمستخدم آخر أو تم البت فيه مسبقاً' }, 403);
+        }
+      }
       const reqObj = {
-        ID: String(d.ID || d.id || generateUniqueId('req')),
+        ID: reqId,
         Timestamp: String(d.Timestamp || d.timestamp || new Date().toISOString()),
         ReqUser: actorUser,
         Action: String(d.Action || d.action || 'delete'),
@@ -6484,7 +6539,13 @@ function recordIdempotencySuccess(key, action, user, details) {
     sh = ss.insertSheet(SHEET_IDEMPOTENCY);
     sh.appendRow(['Key', 'Action', 'CreatedAt', 'User', 'Details']);
   }
-  sh.appendRow([cleanKey, action || '', new Date().toISOString(), user || '', details || '']);
+  sh.appendRow([
+    sanitizeCellForSheet(cleanKey),
+    sanitizeCellForSheet(action || ''),
+    new Date().toISOString(),
+    sanitizeCellForSheet(user || ''),
+    sanitizeCellForSheet(details || '')
+  ]);
 
   const lastRow = sh.getLastRow();
   if (lastRow > 300) {
@@ -6907,7 +6968,7 @@ function sanitizeSingleRecordForSession_(collectionKey, row, session) {
     return sanitizeReceiptsForSession([row], session)[0];
   }
   if (collectionKey === 'settings') {
-    if (!perms.isAdmin && isSecretSettingKey_(row.Key)) return null;
+    if (isSecretSettingKey_(row.Key)) return null;
     return Object.assign({}, row);
   }
   if (collectionKey === 'users') {
@@ -6935,9 +6996,7 @@ function readCollectionForSession_(collectionKey, session, filterKeysSet) {
     if (collectionKey === 'receipts') {
       rows = sanitizeReceiptsForSession(rows, session);
     } else if (collectionKey === 'settings') {
-      if (!perms.isAdmin) {
-        rows = rows.filter(function (r) { return !isSecretSettingKey_(r.Key); });
-      }
+      rows = rows.filter(function (r) { return !isSecretSettingKey_(r.Key); });
     } else if (collectionKey === 'authRequests' && !perms.isAdmin) {
       const myName = String((session && session.name) || '').trim().toLowerCase();
       rows = rows.filter(function (r) {
@@ -6981,7 +7040,7 @@ function readDeltasForSession_(sinceRev, maxDeltas, session, currentServerRev) {
     if (!canReadCollection_(colKey, perms)) continue;
     const entId = String(values[i][3] === undefined || values[i][3] === null ? '' : values[i][3]).trim();
     if (!entId) continue;
-    if (colKey === 'settings' && !perms.isAdmin && isSecretSettingKey_(entId)) continue;
+    if (colKey === 'settings' && isSecretSettingKey_(entId)) continue;
 
     if (!revGroupsMap[rowRev]) {
       revGroupsMap[rowRev] = [];
@@ -7271,8 +7330,18 @@ function handleSyncBatch_(body, session, actorUser) {
       const baseRev = (op.baseRev !== null && op.baseRev !== undefined && op.baseRev !== '') ? Number(op.baseRev) : null;
       const rawPayload = (op.payload && typeof op.payload === 'object') ? op.payload : {};
 
-      // 1. Per-op Write RBAC check
-      if (!opAction || !requireActionRole(opAction, session)) {
+      // 1. SyncBatch action allowlist + per-op Write RBAC check
+      if (!opAction || SYNC_BATCH_DENIED_ACTIONS.has(opAction) || !Object.prototype.hasOwnProperty.call(ACTION_COLLECTION_MAP, opAction)) {
+        logAudit(opEntityId, actorUser, 'رفض إجراء غير مسموح داخل syncBatch: ' + opAction, 'Security');
+        acks.push({
+          clientRef: clientRef,
+          status: 'rejected',
+          error: 'هذا الإجراء غير مسموح بتنفيذه عبر دفعات المزامنة (' + opAction + ')',
+          statusCode: 403
+        });
+        continue;
+      }
+      if (!requireActionRole(opAction, session)) {
         logAudit(opEntityId, actorUser, 'محاولة وصول مرفوضة داخل syncBatch: ' + opAction);
         acks.push({
           clientRef: clientRef,

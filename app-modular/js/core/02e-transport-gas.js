@@ -166,7 +166,7 @@
       if (!targetUrl) {
         return { ok: false, status: 'missing_url', error: 'رابط خادم Google Apps Script غير مهيأ' };
       }
-      if (!cfg.skipUrlValidation && !isValidGasUrl(targetUrl)) {
+      if (!isValidGasUrl(targetUrl)) {
         return { ok: false, status: 'invalid_url', error: 'صيغة رابط Google Apps Script غير صالحة' };
       }
 

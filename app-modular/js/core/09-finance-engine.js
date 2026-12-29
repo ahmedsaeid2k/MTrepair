@@ -375,6 +375,150 @@
   }
 
   /**
+   * Safely extract lines array from a journal entry supporting Lines, lines, or LinesJSON.
+   */
+  function extractJournalLines(entry) {
+    if (!entry || typeof entry !== 'object') return [];
+    if (Array.isArray(entry.Lines) && entry.Lines.length) return entry.Lines;
+    if (Array.isArray(entry.lines) && entry.lines.length) return entry.lines;
+    if (typeof entry.LinesJSON === 'string' && entry.LinesJSON.trim()) {
+      return tryParseJsonArray(entry.LinesJSON, []);
+    }
+    if (typeof entry.linesJSON === 'string' && entry.linesJSON.trim()) {
+      return tryParseJsonArray(entry.linesJSON, []);
+    }
+    return Array.isArray(entry.Lines) ? entry.Lines : (Array.isArray(entry.lines) ? entry.lines : []);
+  }
+
+  /**
+   * Build a deterministic canonical fingerprint for a journal entry's debit/credit lines.
+   */
+  function buildJournalLinesFingerprint(lines = []) {
+    if (!Array.isArray(lines) || !lines.length) return '';
+    return lines
+      .map(l => {
+        const code = String((l && (l.AccountCode || l.accountCode)) || '').trim().toUpperCase();
+        const debit = round2(l && (l.Debit != null ? l.Debit : l.debit)).toFixed(2);
+        const credit = round2(l && (l.Credit != null ? l.Credit : l.credit)).toFixed(2);
+        return `${code}:${debit}:${credit}`;
+      })
+      .sort()
+      .join('|');
+  }
+
+  /**
+   * Deterministic normalized idempotency key for a journal entry.
+   * Uses normalizeRefType + cleaned refId (+ optional suffix) to prevent
+   * duplicate journal postings across offline retries and multi-device sync.
+   */
+  function buildJournalIdempotencyKey(refType, refId, suffix) {
+    const normType = normalizeRefType(refType);
+    const cleanRefId = toEngDigits(refId == null ? '' : String(refId))
+      .trim()
+      .replace(/\s+/g, '')
+      .toUpperCase();
+    if (!cleanRefId) return '';
+    const typePart = normType || 'GENERAL';
+    const cleanSuffix = (suffix != null && String(suffix).trim() !== '') ? normalizeRefType(suffix) : '';
+    return cleanSuffix ? `JE::${typePart}::${cleanRefId}::${cleanSuffix}` : `JE::${typePart}::${cleanRefId}`;
+  }
+
+  function _isMultiPostingRefType(normType) {
+    if (!normType) return true;
+    return normType === 'MANUAL' ||
+      normType === 'ADJUSTMENT' ||
+      normType === 'INVOICE_ADJUSTMENT' ||
+      normType === 'RECEIPT_ADJUSTMENT' ||
+      normType === 'STOCKTAKE_ADJUSTMENT' ||
+      normType === 'CORRECTION' ||
+      normType === 'REVERSAL' ||
+      normType === 'OPENING' ||
+      normType === 'CLOSING' ||
+      normType.includes('ADJUSTMENT') ||
+      normType.endsWith('_ADJ');
+  }
+
+  function _isProvisionalRef(val) {
+    return String(val || '').toUpperCase().includes('-PROV-');
+  }
+
+  function _shouldPreferJournalEntry(candidate, existing) {
+    const candDeleted = Boolean(candidate._DeletedAt || candidate._deletedAt);
+    const existDeleted = Boolean(existing._DeletedAt || existing._deletedAt);
+    if (existDeleted && !candDeleted) return true;
+    if (candDeleted && !existDeleted) return false;
+
+    const candRev = Number(candidate._Rev || candidate._rev || 0) || 0;
+    const existRev = Number(existing._Rev || existing._rev || 0) || 0;
+    if (candRev !== existRev) return candRev > existRev;
+
+    const candProv = _isProvisionalRef(candidate.ReferenceID || candidate.referenceId) || _isProvisionalRef(candidate.EntryNumber || candidate.entryNumber);
+    const existProv = _isProvisionalRef(existing.ReferenceID || existing.referenceId) || _isProvisionalRef(existing.EntryNumber || existing.entryNumber);
+    if (existProv && !candProv) return true;
+    if (candProv && !existProv) return false;
+
+    const candTs = Date.parse(candidate._UpdatedAt || candidate.UpdatedAt || candidate.updatedAt || '') || 0;
+    const existTs = Date.parse(existing._UpdatedAt || existing.UpdatedAt || existing.updatedAt || '') || 0;
+    if (candTs !== existTs && candTs > 0 && existTs > 0) return candTs > existTs;
+
+    return false;
+  }
+
+  /**
+   * Safely identifies and removes exact idempotency-key duplicates from a list
+   * of journal entries without dropping valid distinct adjustments or reversals.
+   */
+  function deduplicateJournalEntries(entries = []) {
+    if (!Array.isArray(entries) || entries.length === 0) return [];
+
+    const result = [];
+    const byId = new Map();
+    const byExplicitKey = new Map();
+    const byDerivedAndLines = new Map();
+
+    for (const entry of entries) {
+      if (!entry || typeof entry !== 'object') continue;
+
+      const entryId = String(entry.ID || entry.id || entry.Id || '').trim().toUpperCase();
+      const explicitKey = String(entry.IdempotencyKey || entry.idempotencyKey || '').trim().toUpperCase();
+      const refType = entry.ReferenceType || entry.referenceType || '';
+      const refId = entry.ReferenceID || entry.referenceId || '';
+      const suffix = entry.IdempotencySuffix || entry.idempotencySuffix || entry.Suffix || entry.suffix || '';
+      const derivedKey = buildJournalIdempotencyKey(refType, refId, suffix);
+      const lines = extractJournalLines(entry);
+      const fingerprint = buildJournalLinesFingerprint(lines);
+      const derivedLineKey = (derivedKey && fingerprint) ? `${derivedKey}##${fingerprint}` : '';
+
+      let matchIndex = -1;
+      if (entryId && byId.has(entryId)) {
+        matchIndex = byId.get(entryId);
+      } else if (explicitKey && byExplicitKey.has(explicitKey)) {
+        matchIndex = byExplicitKey.get(explicitKey);
+      } else if (derivedLineKey && byDerivedAndLines.has(derivedLineKey)) {
+        matchIndex = byDerivedAndLines.get(derivedLineKey);
+      }
+
+      if (matchIndex >= 0) {
+        if (_shouldPreferJournalEntry(entry, result[matchIndex])) {
+          result[matchIndex] = entry;
+        }
+        if (entryId && !byId.has(entryId)) byId.set(entryId, matchIndex);
+        if (explicitKey && !byExplicitKey.has(explicitKey)) byExplicitKey.set(explicitKey, matchIndex);
+        if (derivedLineKey && !byDerivedAndLines.has(derivedLineKey)) byDerivedAndLines.set(derivedLineKey, matchIndex);
+        continue;
+      }
+
+      const idx = result.length;
+      result.push(entry);
+      if (entryId) byId.set(entryId, idx);
+      if (explicitKey) byExplicitKey.set(explicitKey, idx);
+      if (derivedLineKey) byDerivedAndLines.set(derivedLineKey, idx);
+    }
+
+    return result;
+  }
+
+  /**
    * Trial Balance aggregator across all accounts and journal entries.
    */
   function computeTrialBalance(accounts = [], journalEntries = []) {
@@ -395,7 +539,9 @@
     });
 
     (journalEntries || []).forEach(entry => {
-      const lines = entry.Lines || entry.lines || [];
+      if (!entry || typeof entry !== 'object') return;
+      if (entry._DeletedAt || entry._deletedAt) return;
+      const lines = extractJournalLines(entry);
       lines.forEach(l => {
         const code = String(l.AccountCode || l.accountCode || '').trim();
         const debit = parseMoney(l.Debit || l.debit || 0);
@@ -439,6 +585,129 @@
       totalCredits,
       difference: round2(Math.abs(totalDebits - totalCredits)),
       isBalanced
+    };
+  }
+
+  /**
+   * Post-sync ledger and inventory WAC integrity verifier.
+   * Checks:
+   * 1. Every active posted journal entry is individually balanced (isBalancedEntry).
+   * 2. Global Trial Balance difference === 0.
+   * 3. Duplicate ReferenceType + ReferenceID (or IdempotencyKey) postings.
+   * 4. Inventory items for corrupted / NaN / non-finite / negative WAC (PurchasePrice).
+   */
+  function verifyLedgerIntegrityAfterSync(appState = {}) {
+    const safeState = (appState && typeof appState === 'object') ? appState : {};
+    const accounts = Array.isArray(safeState.accounts) ? safeState.accounts : [];
+    const rawEntries = Array.isArray(safeState.journalEntries) ? safeState.journalEntries : [];
+    const rawInventory = Array.isArray(safeState.inventory) ? safeState.inventory : [];
+
+    const activeEntries = rawEntries.filter(e => e && typeof e === 'object' && !(e._DeletedAt || e._deletedAt));
+    const activeInventory = rawInventory.filter(it => it && typeof it === 'object' && !(it._DeletedAt || it._deletedAt));
+
+    const unbalancedEntries = [];
+    const refBuckets = new Map();
+
+    activeEntries.forEach((je, idx) => {
+      const lines = extractJournalLines(je);
+      const entryId = String(je.ID || je.id || je.Id || `idx_${idx}`);
+      const entryNumber = String(je.EntryNumber || je.entryNumber || '');
+      const refType = String(je.ReferenceType || je.referenceType || '');
+      const refId = String(je.ReferenceID || je.referenceId || '');
+      const suffix = String(je.IdempotencySuffix || je.idempotencySuffix || je.Suffix || je.suffix || '');
+
+      let totalDebit = 0;
+      let totalCredit = 0;
+      for (const l of lines) {
+        totalDebit = sumMoney(totalDebit, l && (l.Debit != null ? l.Debit : l.debit));
+        totalCredit = sumMoney(totalCredit, l && (l.Credit != null ? l.Credit : l.credit));
+      }
+
+      if (!isBalancedEntry(lines)) {
+        unbalancedEntries.push({
+          id: entryId,
+          entryNumber,
+          referenceType: refType,
+          referenceId: refId,
+          totalDebit,
+          totalCredit,
+          difference: round2(Math.abs(totalDebit - totalCredit)),
+          lineCount: lines.length
+        });
+      }
+
+      const explicitKey = String(je.IdempotencyKey || je.idempotencyKey || '').trim().toUpperCase();
+      const derivedKey = buildJournalIdempotencyKey(refType, refId, suffix);
+      const normType = normalizeRefType(refType);
+      const fingerprint = buildJournalLinesFingerprint(lines);
+
+      let dupKey = '';
+      if (explicitKey) {
+        dupKey = explicitKey;
+      } else if (derivedKey) {
+        dupKey = _isMultiPostingRefType(normType) ? `${derivedKey}##${fingerprint}` : derivedKey;
+      }
+
+      if (dupKey) {
+        let bucket = refBuckets.get(dupKey);
+        if (!bucket) {
+          bucket = {
+            key: derivedKey || explicitKey,
+            referenceType: refType,
+            referenceId: refId,
+            entryIds: []
+          };
+          refBuckets.set(dupKey, bucket);
+        }
+        bucket.entryIds.push(entryId);
+      }
+    });
+
+    const duplicateRefs = [];
+    refBuckets.forEach(bucket => {
+      if (bucket.entryIds.length > 1) {
+        duplicateRefs.push({
+          key: bucket.key,
+          referenceType: bucket.referenceType,
+          referenceId: bucket.referenceId,
+          count: bucket.entryIds.length,
+          entryIds: bucket.entryIds
+        });
+      }
+    });
+
+    const invalidWacItems = [];
+    activeInventory.forEach((item, idx) => {
+      const hasExplicitPrice = item.PurchasePrice !== undefined || item.purchasePrice !== undefined || item.costPrice !== undefined;
+      const rawWac = item.PurchasePrice !== undefined
+        ? item.PurchasePrice
+        : (item.purchasePrice !== undefined ? item.purchasePrice : (item.costPrice !== undefined ? item.costPrice : 0));
+      const wac = (!hasExplicitPrice || rawWac === '')
+        ? 0
+        : (rawWac === null ? NaN : Number(rawWac));
+
+      if (!Number.isFinite(wac) || wac < 0) {
+        invalidWacItems.push({
+          id: String(item.ID || item.id || `inv_${idx}`),
+          name: String(item.Name || item.name || ''),
+          purchasePrice: rawWac,
+          reason: !Number.isFinite(wac) ? 'non_finite_wac' : 'negative_wac'
+        });
+      }
+    });
+
+    const trialBalance = computeTrialBalance(accounts, activeEntries);
+    const difference = round2(trialBalance.difference);
+    const isBalanced = trialBalance.isBalanced && difference === 0 && unbalancedEntries.length === 0;
+    const ok = isBalanced && difference === 0 && unbalancedEntries.length === 0 && duplicateRefs.length === 0 && invalidWacItems.length === 0;
+
+    return {
+      ok,
+      isBalanced,
+      difference,
+      unbalancedEntries,
+      duplicateRefs,
+      invalidWacItems
     };
   }
 
@@ -1204,6 +1473,9 @@
     validateJournalEntryLines,
     computeAccountNetBalance,
     computeTrialBalance,
+    buildJournalIdempotencyKey,
+    deduplicateJournalEntries,
+    verifyLedgerIntegrityAfterSync,
     VALID_APP_SECTIONS,
     checkUserSectionAccess,
     checkActionAuthorization,

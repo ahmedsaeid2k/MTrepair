@@ -882,6 +882,9 @@ function receiptToRow(d){
   const wEnd = d.warrantyEnd || (wMonths > 0 && (d.deliveryDate || d.date) ? computeWarrantyEndDate(d.deliveryDate || d.date, wMonths) : '');
   const approvalJSON = d.customerApproval ? (typeof d.customerApproval === 'string' ? d.customerApproval : JSON.stringify(d.customerApproval)) : '';
 
+  const rawRev = d._Rev != null ? d._Rev : d._rev;
+  const revVal = (rawRev != null && rawRev !== '' && Number.isFinite(Number(rawRev))) ? Number(rawRev) : '';
+
   return {
     ID: d.id, ReceiptNumber: d.receiptNumber, TrackToken: d.trackToken || d.TrackToken || '', Date: d.date, Time: timeStr,
     ReceivedAt: d.receivedAt || d.createdAt || '',
@@ -889,7 +892,10 @@ function receiptToRow(d){
     Category: primaryDev.category || 'لابتوب', Brand: devBrand,
     Model: primaryDev.model || '', Accessories: primaryDev.accessories || '', Password: pass,
     Faults: (d.faults||[]).join('، '), FaultNotes: d.faultNotes || primaryDev.faultNotes || '',
-    Technician: d.technician || primaryDev.technician || '', Cost: d.cost, Deposit: d.deposit, Refunded: d.refunded || 0, PartsCost: d.partsCost || 0, PartsUsed: d.partsUsed || '',
+    Technician: d.technician || primaryDev.technician || '', Cost: d.cost, Deposit: d.deposit, Refunded: d.refunded || 0,
+    RefundMethod: d.refundMethod != null ? d.refundMethod : (d.RefundMethod || ''),
+    RefundReason: d.refundReason != null ? d.refundReason : (d.RefundReason || ''),
+    PartsCost: d.partsCost || 0, PartsUsed: d.partsUsed || '',
     PartsJSON: (Array.isArray(d.partsList) && d.partsList.length) ? JSON.stringify(d.partsList) : (typeof d.partsJSON === 'string' ? d.partsJSON : ''),
     InspectionFee: d.inspectionFee != null ? d.inspectionFee : '',
     EstimateTime: d.estimateTime || '',
@@ -906,7 +912,11 @@ function receiptToRow(d){
     Bonus: d.bonus || '', CreatedBy: d.createdBy, UpdatedBy: d.updatedBy, UpdatedAt: d.updatedAt,
     PreviousReceiptID: d.previousReceiptId || '', PreviousReceiptNumber: d.previousReceiptNumber || '',
     RootReceiptID: d.rootReceiptId || '', ReIntakeReason: d.reIntakeReason || '', ServiceCycle: d.serviceCycle || 1,
-    NextReceiptID: d.nextReceiptId || '', NextReceiptNumber: d.nextReceiptNumber || ''
+    NextReceiptID: d.nextReceiptId || '', NextReceiptNumber: d.nextReceiptNumber || '',
+    _Rev: revVal,
+    _UpdatedAt: d._UpdatedAt || d._updatedAt || d.updatedAt || d.UpdatedAt || '',
+    _DeletedAt: d._DeletedAt || d._deletedAt || '',
+    _DeviceId: d._DeviceId || d._deviceId || ''
   };
 }
 
@@ -929,6 +939,11 @@ function rowToReceipt(row){
   const pass = row.Password || row.password || (row.device && row.device.password) || '';
   const timeStr = row.Time || row.time || row['الوقت'] || row['وقت الاستلام'] || '';
   const recAt = row.ReceivedAt || row.receivedAt || row.CreatedAt || row.createdAt || '';
+
+  const refundMethod = row.RefundMethod != null ? String(row.RefundMethod) : (row.refundMethod != null ? String(row.refundMethod) : '');
+  const refundReason = row.RefundReason != null ? String(row.RefundReason) : (row.refundReason != null ? String(row.refundReason) : '');
+  const rawRev = row._Rev != null ? row._Rev : row._rev;
+  const parsedRev = (rawRev != null && rawRev !== '' && Number.isFinite(Number(rawRev))) ? Number(rawRev) : 0;
 
   return {
     id: row.ID || row.id || row['رقم الجهاز'] || ('rec_' + Date.now() + '_' + Math.floor(Math.random()*1000)),
@@ -958,6 +973,10 @@ function rowToReceipt(row){
     cost: row.Cost != null ? row.Cost : row.cost,
     deposit: row.Deposit != null ? row.Deposit : row.deposit,
     refunded: Number(row.Refunded || row.refunded || 0),
+    refundMethod,
+    RefundMethod: refundMethod,
+    refundReason,
+    RefundReason: refundReason,
     partsCost: Number(row.PartsCost || row.partsCost || 0),
     partsUsed: row.PartsUsed || row.partsUsed || '',
     partsList: (()=>{
@@ -992,6 +1011,10 @@ function rowToReceipt(row){
     createdBy: row.CreatedBy || row.createdBy || '',
     updatedBy: row.UpdatedBy || row.updatedBy || '',
     updatedAt: row.UpdatedAt || row.updatedAt || '',
+    _Rev: parsedRev,
+    _UpdatedAt: row._UpdatedAt || row._updatedAt || row.UpdatedAt || row.updatedAt || '',
+    _DeletedAt: row._DeletedAt || row._deletedAt || '',
+    _DeviceId: row._DeviceId || row._deviceId || '',
     previousReceiptId: row.PreviousReceiptID || row.previousReceiptId || '',
     previousReceiptNumber: row.PreviousReceiptNumber || row.previousReceiptNumber || '',
     rootReceiptId: row.RootReceiptID || row.rootReceiptId || '',
@@ -1152,6 +1175,14 @@ function normalizeReceipt(r){
   r.partsCost = _safeNum(r.partsCost != null ? r.partsCost : r.PartsCost);
   r.deposit = _safeNum(r.deposit != null ? r.deposit : r.Deposit);
   r.refunded = _safeNum(r.refunded != null ? r.refunded : r.Refunded);
+  r.refundMethod = String(r.refundMethod != null ? r.refundMethod : (r.RefundMethod || ''));
+  r.RefundMethod = r.refundMethod;
+  r.refundReason = String(r.refundReason != null ? r.refundReason : (r.RefundReason || ''));
+  r.RefundReason = r.refundReason;
+  if (r._Rev == null && r._rev != null) r._Rev = Number(r._rev) || 0;
+  if (r._UpdatedAt == null && r._updatedAt != null) r._UpdatedAt = String(r._updatedAt);
+  if (r._DeletedAt == null && r._deletedAt != null) r._DeletedAt = String(r._deletedAt);
+  if (r._DeviceId == null && r._deviceId != null) r._DeviceId = String(r._deviceId);
 
   // Normalize Photos (توثيق صور وفيديوهات حالة الجهاز عند الاستلام والتسليم)
   let rawPhotos = r.photos || r.Photos;
@@ -1425,29 +1456,163 @@ function getOptimisticReceiptStatus(key){
   return entry.status;
 }
 
-function mergeCloudReceiptsWithLocal(cloudReceipts, localReceipts){
-  if(!Array.isArray(cloudReceipts)) return localReceipts || [];
-  if(!Array.isArray(localReceipts) || localReceipts.length === 0) return cloudReceipts;
+function _isSetLike(val){
+  return !!val && typeof val === 'object' &&
+    (val instanceof Set || Object.prototype.toString.call(val) === '[object Set]' ||
+      (typeof val.has === 'function' && typeof val.forEach === 'function' && typeof val.get !== 'function'));
+}
+
+function _isMapLike(val){
+  return !!val && typeof val === 'object' &&
+    (val instanceof Map || Object.prototype.toString.call(val) === '[object Map]' ||
+      (typeof val.get === 'function' && typeof val.has === 'function' && typeof val.forEach === 'function'));
+}
+
+function _normalizeTombstoneKey(rawKey){
+  if(rawKey == null) return '';
+  let k = String(rawKey).trim().toLowerCase();
+  if(!k) return '';
+  if(k.startsWith('receipts::')) k = k.slice('receipts::'.length);
+  return k;
+}
+
+function _collectReceiptTombstones(tombstonesOrOpts, syncQueue, cloudReceipts, localReceipts){
+  const tombstoneKeys = new Set();
+  const addKey = (val) => {
+    const k = _normalizeTombstoneKey(val);
+    if(k) tombstoneKeys.add(k);
+  };
+  const ingestCollection = (src) => {
+    if(!src) return;
+    if(_isSetLike(src)){
+      src.forEach(v => {
+        if(v && typeof v === 'object'){
+          addKey(v.entityId || v.id || v.ID || v.receiptNumber || v.ReceiptNumber);
+        } else {
+          addKey(v);
+        }
+      });
+    } else if(_isMapLike(src)){
+      src.forEach((val, key) => {
+        addKey(key);
+        if(val && typeof val === 'object'){
+          addKey(val.entityId || val.id || val.ID || val.receiptNumber || val.ReceiptNumber);
+        }
+      });
+    } else if(Array.isArray(src)){
+      src.forEach(item => {
+        if(typeof item === 'string' || typeof item === 'number'){
+          addKey(item);
+        } else if(item && typeof item === 'object' && !item.action){
+          addKey(item.entityId || item.id || item.ID || item.receiptNumber || item.ReceiptNumber || item._pk);
+        }
+      });
+    } else if(typeof src === 'object'){
+      Object.keys(src).forEach(k => {
+        if(src[k]) addKey(k);
+      });
+    }
+  };
+
+  if(_isSetLike(tombstonesOrOpts) || _isMapLike(tombstonesOrOpts)){
+    ingestCollection(tombstonesOrOpts);
+  } else if(Array.isArray(tombstonesOrOpts)){
+    ingestCollection(tombstonesOrOpts);
+  } else if(tombstonesOrOpts && typeof tombstonesOrOpts === 'object'){
+    ingestCollection(tombstonesOrOpts.tombstones);
+  }
+
+  // Record tombstones from any cloud or local record carrying _DeletedAt
+  const scanDeleted = (list) => {
+    if(!Array.isArray(list)) return;
+    list.forEach(r => {
+      if(!r || typeof r !== 'object') return;
+      const delAt = r._DeletedAt || r._deletedAt || r.deletedAt || '';
+      if(delAt && String(delAt).trim()){
+        addKey(r.id != null ? r.id : r.ID);
+        addKey(r.receiptNumber != null ? r.receiptNumber : r.ReceiptNumber);
+      }
+    });
+  };
+  scanDeleted(cloudReceipts);
+  scanDeleted(localReceipts);
+
+  // Also honor pending offline deleteReceipt ops in syncQueue
+  (syncQueue || []).forEach(qItem => {
+    if(!qItem || qItem.action !== 'deleteReceipt') return;
+    const d = qItem.data && (qItem.data.data || qItem.data);
+    if(!d) return;
+    addKey(d.id != null ? d.id : d.ID);
+    addKey(d.receiptNumber != null ? d.receiptNumber : d.ReceiptNumber);
+  });
+
+  return tombstoneKeys;
+}
+
+function _isReceiptTombstoned(r, tombstoneKeys){
+  if(!r || typeof r !== 'object') return true;
+  const delAt = r._DeletedAt || r._deletedAt || r.deletedAt || '';
+  if(delAt && String(delAt).trim()) return true;
+  const k1 = _normalizeTombstoneKey(r.id != null ? r.id : r.ID);
+  const k2 = _normalizeTombstoneKey(r.receiptNumber != null ? r.receiptNumber : r.ReceiptNumber);
+  return (k1 && tombstoneKeys.has(k1)) || (k2 && tombstoneKeys.has(k2));
+}
+
+function mergeCloudReceiptsWithLocal(cloudReceipts, localReceipts, tombstonesOrOpts){
+  const isOptsObj = tombstonesOrOpts && typeof tombstonesOrOpts === 'object' &&
+    !_isSetLike(tombstonesOrOpts) && !_isMapLike(tombstonesOrOpts) && !Array.isArray(tombstonesOrOpts);
+  const isLegacyQueueArg = Array.isArray(tombstonesOrOpts) && tombstonesOrOpts.some(x => x && typeof x === 'object' && typeof x.action === 'string');
+
+  const syncQueue = isLegacyQueueArg
+    ? tombstonesOrOpts
+    : (isOptsObj && Array.isArray(tombstonesOrOpts.syncQueue))
+      ? tombstonesOrOpts.syncQueue
+      : ((typeof getSyncQueue === 'function') ? getSyncQueue() : []);
+
+  const pendingIds = new Set();
+  if(isOptsObj && tombstonesOrOpts.pendingIds){
+    const rawPending = tombstonesOrOpts.pendingIds;
+    if(_isSetLike(rawPending) || Array.isArray(rawPending)){
+      rawPending.forEach(p => {
+        const k = _normalizeTombstoneKey(p);
+        if(k) pendingIds.add(k);
+      });
+    }
+  }
+
+  const tombstoneKeys = _collectReceiptTombstones(tombstonesOrOpts, syncQueue, cloudReceipts, localReceipts);
+
+  if(!Array.isArray(cloudReceipts)){
+    return Array.isArray(localReceipts) ? localReceipts.filter(r => !_isReceiptTombstoned(r, tombstoneKeys)) : [];
+  }
+  if(!Array.isArray(localReceipts) || localReceipts.length === 0){
+    return cloudReceipts.filter(r => !_isReceiptTombstoned(r, tombstoneKeys));
+  }
 
   const localMap = new Map();
   localReceipts.forEach(r => {
-    if(!r) return;
+    if(!r || _isReceiptTombstoned(r, tombstoneKeys)) return;
     const k1 = r.id != null ? String(r.id).trim().toLowerCase() : '';
     const k2 = r.receiptNumber != null ? String(r.receiptNumber).trim().toLowerCase() : '';
     if(k1) localMap.set(k1, r);
     if(k2) localMap.set(k2, r);
   });
 
-  const syncQueue = (typeof getSyncQueue === 'function') ? getSyncQueue() : [];
   let queueEnriched = false;
 
-  const merged = cloudReceipts.map(cloudR => {
-    if(!cloudR) return cloudR;
+  const merged = [];
+  cloudReceipts.forEach(cloudR => {
+    if(!cloudR) return;
+    if(_isReceiptTombstoned(cloudR, tombstoneKeys)) return;
+
     const k1 = cloudR.id != null ? String(cloudR.id).trim().toLowerCase() : '';
     const k2 = cloudR.receiptNumber != null ? String(cloudR.receiptNumber).trim().toLowerCase() : '';
     const localR = (k1 && localMap.get(k1)) || (k2 && localMap.get(k2));
 
-    if(!localR) return cloudR;
+    if(!localR){
+      merged.push(cloudR);
+      return;
+    }
 
     const cloudPhone = _getRawCustomerPhoneField(cloudR);
     const localPhone = _getRawCustomerPhoneField(localR);
@@ -1459,12 +1624,15 @@ function mergeCloudReceiptsWithLocal(cloudReceipts, localReceipts){
     const localName = _getRawCustomerNameField(localR);
     const bestName = (cloudName && cloudName !== 'عميل') ? cloudName : (localName || 'عميل');
 
+    const bestRefundMethod = localR.refundMethod || localR.RefundMethod || cloudR.refundMethod || cloudR.RefundMethod || '';
+    const bestRefundReason = localR.refundReason || localR.RefundReason || cloudR.refundReason || cloudR.RefundReason || '';
+
     const optStatus = getOptimisticReceiptStatus(k1) || getOptimisticReceiptStatus(k2);
     const isRecentLocal = localR._localModifiedAt && (Date.now() - localR._localModifiedAt < 180000);
 
-    let hasPendingSync = false;
+    let hasPendingSync = (k1 && pendingIds.has(k1)) || (k2 && pendingIds.has(k2));
     syncQueue.forEach(qItem => {
-      if(qItem.action !== 'saveReceipt') return;
+      if(!qItem || qItem.action !== 'saveReceipt') return;
       const d = qItem.data && (qItem.data.data || qItem.data);
       if(!d) return;
       const qId = String(d.ID || d.id || '').trim().toLowerCase();
@@ -1491,7 +1659,13 @@ function mergeCloudReceiptsWithLocal(cloudReceipts, localReceipts){
       }
     });
 
-    if(optStatus || isRecentLocal || hasPendingSync){
+    const cloudRev = Number(cloudR._Rev != null ? cloudR._Rev : (cloudR._rev || 0)) || 0;
+    const localRev = Number(localR._Rev != null ? localR._Rev : (localR._rev || 0)) || 0;
+    const cloudTs = Date.parse(cloudR._UpdatedAt || cloudR.updatedAt || cloudR.UpdatedAt || '') || 0;
+    const localTs = Date.parse(localR._UpdatedAt || localR.updatedAt || localR.UpdatedAt || '') || 0;
+    const localNewerByVersion = (localRev > cloudRev) || (localRev === cloudRev && localTs > cloudTs && cloudTs > 0);
+
+    if(optStatus || isRecentLocal || hasPendingSync || localNewerByVersion){
       const mergedCustomer = {
         ...(cloudR.customer || {}),
         ...(localR.customer || {}),
@@ -1510,7 +1684,8 @@ function mergeCloudReceiptsWithLocal(cloudReceipts, localReceipts){
           ? localR.device.accessories
           : ((cloudR.device && cloudR.device.accessories) || 'بدون ملحقات')
       };
-      return {
+      const bestRev = Math.max(cloudRev, localRev);
+      merged.push({
         ...cloudR,
         ...localR,
         id: (String(localR.id || '').startsWith('r_sync_') && cloudR.id) ? cloudR.id : (localR.id || cloudR.id),
@@ -1526,25 +1701,56 @@ function mergeCloudReceiptsWithLocal(cloudReceipts, localReceipts){
         updatedAt: localR.updatedAt || cloudR.updatedAt,
         cost: localR.cost != null ? localR.cost : cloudR.cost,
         deposit: localR.deposit != null ? localR.deposit : cloudR.deposit,
+        refundMethod: bestRefundMethod,
+        RefundMethod: bestRefundMethod,
+        refundReason: bestRefundReason,
+        RefundReason: bestRefundReason,
+        _Rev: bestRev,
+        _UpdatedAt: localR._UpdatedAt || localR.updatedAt || cloudR._UpdatedAt || cloudR.updatedAt || '',
+        _DeletedAt: '',
+        _DeviceId: localR._DeviceId || cloudR._DeviceId || '',
         _localModifiedAt: localR._localModifiedAt
-      };
+      });
+      return;
     }
 
-    // Even when cloud wins, if local had a recovered phone/title not yet on cloudR, keep it
-    if(bestPhone && (!cloudR.customer || !isCustomerPhoneValid(cloudR.customer.phone))){
-      cloudR.customer = { ...(cloudR.customer || {}), phone: bestPhone, title: bestTitle || (cloudR.customer && cloudR.customer.title) || '' };
-      cloudR.CustomerPhone = bestPhone;
+    // Cloud wins: enrich non-conflicting recovered fields without mutating caller's cloudR
+    const needsPhoneFill = bestPhone && (!cloudR.customer || !isCustomerPhoneValid(cloudR.customer.phone));
+    const needsRefundFill = (bestRefundMethod && !cloudR.refundMethod && !cloudR.RefundMethod) ||
+      (bestRefundReason && !cloudR.refundReason && !cloudR.RefundReason);
+
+    if(needsPhoneFill || needsRefundFill){
+      const enriched = { ...cloudR };
+      if(needsPhoneFill){
+        enriched.customer = {
+          ...(cloudR.customer || {}),
+          phone: bestPhone,
+          title: bestTitle || (cloudR.customer && cloudR.customer.title) || ''
+        };
+        enriched.CustomerPhone = bestPhone;
+      }
+      if(bestRefundMethod && !enriched.refundMethod && !enriched.RefundMethod){
+        enriched.refundMethod = bestRefundMethod;
+        enriched.RefundMethod = bestRefundMethod;
+      }
+      if(bestRefundReason && !enriched.refundReason && !enriched.RefundReason){
+        enriched.refundReason = bestRefundReason;
+        enriched.RefundReason = bestRefundReason;
+      }
+      merged.push(enriched);
+      return;
     }
-    return cloudR;
+
+    merged.push(cloudR);
   });
 
   if(queueEnriched && typeof saveSyncQueue === 'function'){
     saveSyncQueue(syncQueue);
   }
 
-  // Preserve locally created receipts that do not yet exist in cloud (e.g. created offline)
+  // Preserve locally created receipts that do not yet exist in cloud (never resurrect tombstoned ones!)
   localReceipts.forEach(localR => {
-    if(!localR) return;
+    if(!localR || _isReceiptTombstoned(localR, tombstoneKeys)) return;
     const k1 = localR.id != null ? String(localR.id).trim().toLowerCase() : '';
     const k2 = localR.receiptNumber != null ? String(localR.receiptNumber).trim().toLowerCase() : '';
     const inCloud = merged.some(m => {
@@ -1561,10 +1767,396 @@ function mergeCloudReceiptsWithLocal(cloudReceipts, localReceipts){
   return merged;
 }
 
+/**
+ * Atomically remaps provisional offline document numbers (e.g. MT-2026-PROV-A1B2-0001)
+ * to server-assigned canonical numbers across all financial and operational collections
+ * in appState without creating duplicate entries.
+ */
+function remapProvisionalReferencesInState(appState, aliases){
+  const emptyResult = {
+    ok: true,
+    updatedCount: 0,
+    deduplicatedCount: 0,
+    collections: {
+      receipts: 0,
+      invoices: 0,
+      payments: 0,
+      journalEntries: 0,
+      sales: 0,
+      quotations: 0,
+      returns: 0
+    },
+    remapped: []
+  };
+  if(!appState || typeof appState !== 'object' || !aliases) return emptyResult;
+
+  // Normalize aliases input (Array, Map, single alias object, or plain object map)
+  const aliasList = [];
+  const pushAlias = (prov, canon, entityId) => {
+    const p = String(prov || '').trim();
+    const c = String(canon || '').trim();
+    if(!p || !c || p === c) return;
+    aliasList.push({
+      provisionalNumber: p,
+      canonicalNumber: c,
+      entityId: entityId != null ? String(entityId).trim() : ''
+    });
+  };
+
+  if(_isMapLike(aliases)){
+    aliases.forEach((val, key) => {
+      if(val && typeof val === 'object'){
+        pushAlias(val.provisionalNumber || key, val.canonicalNumber || val.canonical, val.entityId || val.id);
+      } else {
+        pushAlias(key, val, '');
+      }
+    });
+  } else if(Array.isArray(aliases)){
+    aliases.forEach(item => {
+      if(item && typeof item === 'object'){
+        pushAlias(item.provisionalNumber || item.provisional, item.canonicalNumber || item.canonical, item.entityId || item.id);
+      }
+    });
+  } else if(typeof aliases === 'object'){
+    if(aliases.provisionalNumber && aliases.canonicalNumber){
+      pushAlias(aliases.provisionalNumber, aliases.canonicalNumber, aliases.entityId || aliases.id);
+    } else {
+      Object.keys(aliases).forEach(k => {
+        const val = aliases[k];
+        if(val && typeof val === 'object'){
+          pushAlias(val.provisionalNumber || k, val.canonicalNumber || val.canonical, val.entityId || val.id);
+        } else {
+          pushAlias(k, val, '');
+        }
+      });
+    }
+  }
+
+  if(aliasList.length === 0) return emptyResult;
+
+  const exactMap = new Map();
+  const entityToAlias = new Map();
+  aliasList.forEach(a => {
+    exactMap.set(a.provisionalNumber, a.canonicalNumber);
+    exactMap.set(a.provisionalNumber.toUpperCase(), a.canonicalNumber);
+    if(a.entityId) entityToAlias.set(a.entityId, a);
+  });
+
+  const remapExactOrSubstring = (val) => {
+    if(typeof val !== 'string' || !val) return { changed: false, value: val };
+    const trimmed = val.trim();
+    if(exactMap.has(trimmed)){
+      return { changed: true, value: exactMap.get(trimmed) };
+    }
+    const upper = trimmed.toUpperCase();
+    if(exactMap.has(upper)){
+      return { changed: true, value: exactMap.get(upper) };
+    }
+    let next = val;
+    for(const a of aliasList){
+      if(next.includes(a.provisionalNumber)){
+        next = next.split(a.provisionalNumber).join(a.canonicalNumber);
+      } else if(next.toUpperCase().includes(a.provisionalNumber.toUpperCase())){
+        const escaped = a.provisionalNumber.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        next = next.replace(new RegExp(escaped, 'gi'), a.canonicalNumber);
+      }
+    }
+    return { changed: next !== val, value: next };
+  };
+
+  const remapFields = (obj, fields) => {
+    let touched = false;
+    for(const f of fields){
+      if(typeof obj[f] === 'string' && obj[f]){
+        const res = remapExactOrSubstring(obj[f]);
+        if(res.changed){
+          obj[f] = res.value;
+          touched = true;
+        }
+      }
+    }
+    return touched;
+  };
+
+  const dedupeByKeys = (list, keyFn) => {
+    if(!Array.isArray(list) || list.length <= 1) return { list, removed: 0 };
+    const seen = new Map();
+    const out = [];
+    let removed = 0;
+    for(const item of list){
+      if(!item || typeof item !== 'object') continue;
+      const keys = keyFn(item).filter(Boolean);
+      let hitIdx = -1;
+      for(const k of keys){
+        if(seen.has(k)){
+          hitIdx = seen.get(k);
+          break;
+        }
+      }
+      if(hitIdx >= 0){
+        removed++;
+        const prev = out[hitIdx];
+        const candRev = Number(item._Rev || item._rev || 0) || 0;
+        const prevRev = Number(prev._Rev || prev._rev || 0) || 0;
+        if(candRev > prevRev){
+          out[hitIdx] = { ...prev, ...item };
+        } else {
+          out[hitIdx] = { ...item, ...prev };
+        }
+        keys.forEach(k => seen.set(k, hitIdx));
+      } else {
+        const idx = out.length;
+        out.push(item);
+        keys.forEach(k => seen.set(k, idx));
+      }
+    }
+    return { list: out, removed };
+  };
+
+  const collections = emptyResult.collections;
+  let updatedCount = 0;
+  let deduplicatedCount = 0;
+
+  // 1. Receipts
+  if(Array.isArray(appState.receipts)){
+    appState.receipts.forEach(r => {
+      if(!r || typeof r !== 'object') return;
+      let changed = remapFields(r, [
+        'receiptNumber', 'ReceiptNumber',
+        'previousReceiptNumber', 'PreviousReceiptNumber',
+        'nextReceiptNumber', 'NextReceiptNumber'
+      ]);
+      const rId = String(r.id != null ? r.id : (r.ID || '')).trim();
+      if(rId && entityToAlias.has(rId)){
+        const al = entityToAlias.get(rId);
+        if(r.receiptNumber !== al.canonicalNumber){
+          r.receiptNumber = al.canonicalNumber;
+          changed = true;
+        }
+        if('ReceiptNumber' in r && r.ReceiptNumber !== al.canonicalNumber){
+          r.ReceiptNumber = al.canonicalNumber;
+          changed = true;
+        }
+      }
+      if(changed){
+        collections.receipts++;
+        updatedCount++;
+      }
+    });
+    const dedup = dedupeByKeys(appState.receipts, (r) => [
+      r.id != null ? ('id:' + String(r.id).trim().toLowerCase()) : '',
+      r.ID != null ? ('id:' + String(r.ID).trim().toLowerCase()) : '',
+      (r.receiptNumber || r.ReceiptNumber) ? ('num:' + String(r.receiptNumber || r.ReceiptNumber).trim().toLowerCase()) : ''
+    ]);
+    appState.receipts = dedup.list;
+    deduplicatedCount += dedup.removed;
+  }
+
+  // 2. Invoices
+  if(Array.isArray(appState.invoices)){
+    appState.invoices.forEach(inv => {
+      if(!inv || typeof inv !== 'object') return;
+      let changed = remapFields(inv, [
+        'InvoiceNumber', 'invoiceNumber',
+        'ReferenceID', 'referenceId',
+        'ReceiptNumber', 'receiptNumber',
+        'Notes', 'Description'
+      ]);
+      const invId = String(inv.ID != null ? inv.ID : (inv.id || '')).trim();
+      if(invId && entityToAlias.has(invId)){
+        const al = entityToAlias.get(invId);
+        if(inv.InvoiceNumber && inv.InvoiceNumber !== al.canonicalNumber){
+          inv.InvoiceNumber = al.canonicalNumber;
+          changed = true;
+        }
+        if(inv.invoiceNumber && inv.invoiceNumber !== al.canonicalNumber){
+          inv.invoiceNumber = al.canonicalNumber;
+          changed = true;
+        }
+      }
+      if(changed){
+        collections.invoices++;
+        updatedCount++;
+      }
+    });
+    const dedup = dedupeByKeys(appState.invoices, (inv) => [
+      (inv.ID || inv.id) ? ('id:' + String(inv.ID || inv.id).trim().toLowerCase()) : '',
+      (inv.InvoiceNumber || inv.invoiceNumber) ? ('num:' + String(inv.InvoiceNumber || inv.invoiceNumber).trim().toLowerCase()) : ''
+    ]);
+    appState.invoices = dedup.list;
+    deduplicatedCount += dedup.removed;
+  }
+
+  // 3. Payments
+  if(Array.isArray(appState.payments)){
+    appState.payments.forEach(p => {
+      if(!p || typeof p !== 'object') return;
+      const changed = remapFields(p, [
+        'ReceiptID', 'receiptId',
+        'ReceiptNumber', 'receiptNumber',
+        'InvoiceNumber', 'invoiceNumber',
+        'Note', 'note'
+      ]);
+      if(changed){
+        collections.payments++;
+        updatedCount++;
+      }
+    });
+    const dedup = dedupeByKeys(appState.payments, (p) => [
+      (p.ID || p.id) ? ('id:' + String(p.ID || p.id).trim().toLowerCase()) : ''
+    ]);
+    appState.payments = dedup.list;
+    deduplicatedCount += dedup.removed;
+  }
+
+  // 4. Journal Entries
+  if(Array.isArray(appState.journalEntries)){
+    appState.journalEntries.forEach(je => {
+      if(!je || typeof je !== 'object') return;
+      let changed = remapFields(je, [
+        'ReferenceID', 'referenceId',
+        'EntryNumber', 'entryNumber',
+        'IdempotencyKey', 'idempotencyKey',
+        'Description', 'description'
+      ]);
+
+      let linesChanged = false;
+      if(Array.isArray(je.Lines)){
+        je.Lines.forEach(l => {
+          if(l && typeof l === 'object' && remapFields(l, ['Notes', 'notes', 'Description', 'description'])){
+            linesChanged = true;
+          }
+        });
+      }
+      if(Array.isArray(je.lines)){
+        je.lines.forEach(l => {
+          if(l && typeof l === 'object' && remapFields(l, ['Notes', 'notes', 'Description', 'description'])){
+            linesChanged = true;
+          }
+        });
+      }
+      if(linesChanged){
+        changed = true;
+        if(typeof je.LinesJSON === 'string'){
+          je.LinesJSON = JSON.stringify(Array.isArray(je.Lines) ? je.Lines : je.lines);
+        }
+      } else if(typeof je.LinesJSON === 'string' && je.LinesJSON){
+        const ljRes = remapExactOrSubstring(je.LinesJSON);
+        if(ljRes.changed){
+          je.LinesJSON = ljRes.value;
+          changed = true;
+        }
+      }
+
+      if(changed){
+        collections.journalEntries++;
+        updatedCount++;
+      }
+    });
+
+    const beforeLen = appState.journalEntries.length;
+    if(typeof FinanceEngine !== 'undefined' && typeof FinanceEngine.deduplicateJournalEntries === 'function'){
+      appState.journalEntries = FinanceEngine.deduplicateJournalEntries(appState.journalEntries);
+    } else {
+      const dedup = dedupeByKeys(appState.journalEntries, (je) => [
+        (je.ID || je.id || je.Id) ? ('id:' + String(je.ID || je.id || je.Id).trim().toLowerCase()) : '',
+        (je.IdempotencyKey || je.idempotencyKey) ? ('ik:' + String(je.IdempotencyKey || je.idempotencyKey).trim().toUpperCase()) : ''
+      ]);
+      appState.journalEntries = dedup.list;
+    }
+    deduplicatedCount += Math.max(0, beforeLen - appState.journalEntries.length);
+  }
+
+  // 5. Sales
+  if(Array.isArray(appState.sales)){
+    appState.sales.forEach(s => {
+      if(!s || typeof s !== 'object') return;
+      const changed = remapFields(s, [
+        'SaleNumber', 'saleNumber',
+        'InvoiceNumber', 'invoiceNumber',
+        'ReceiptNumber', 'receiptNumber',
+        'ReferenceID', 'referenceId',
+        'Notes', 'ItemsSummary'
+      ]);
+      if(changed){
+        collections.sales++;
+        updatedCount++;
+      }
+    });
+    const dedup = dedupeByKeys(appState.sales, (s) => [
+      (s.ID || s.id) ? ('id:' + String(s.ID || s.id).trim().toLowerCase()) : '',
+      (s.SaleNumber || s.saleNumber) ? ('num:' + String(s.SaleNumber || s.saleNumber).trim().toLowerCase()) : ''
+    ]);
+    appState.sales = dedup.list;
+    deduplicatedCount += dedup.removed;
+  }
+
+  // 6. Quotations
+  if(Array.isArray(appState.quotations)){
+    appState.quotations.forEach(q => {
+      if(!q || typeof q !== 'object') return;
+      const changed = remapFields(q, [
+        'QuotationNumber', 'quotationNumber',
+        'InvoiceNumber', 'invoiceNumber',
+        'ReceiptNumber', 'receiptNumber',
+        'ReferenceID', 'referenceId',
+        'Notes'
+      ]);
+      if(changed){
+        collections.quotations++;
+        updatedCount++;
+      }
+    });
+    const dedup = dedupeByKeys(appState.quotations, (q) => [
+      (q.ID || q.id) ? ('id:' + String(q.ID || q.id).trim().toLowerCase()) : '',
+      (q.QuotationNumber || q.quotationNumber) ? ('num:' + String(q.QuotationNumber || q.quotationNumber).trim().toLowerCase()) : ''
+    ]);
+    appState.quotations = dedup.list;
+    deduplicatedCount += dedup.removed;
+  }
+
+  // 7. Returns
+  if(Array.isArray(appState.returns)){
+    appState.returns.forEach(ret => {
+      if(!ret || typeof ret !== 'object') return;
+      const changed = remapFields(ret, [
+        'ReturnNumber', 'returnNumber',
+        'SaleID', 'saleId',
+        'SaleNumber', 'saleNumber',
+        'ReceiptNumber', 'receiptNumber',
+        'InvoiceNumber', 'invoiceNumber',
+        'ReferenceID', 'referenceId',
+        'Notes', 'Reason'
+      ]);
+      if(changed){
+        collections.returns++;
+        updatedCount++;
+      }
+    });
+    const dedup = dedupeByKeys(appState.returns, (ret) => [
+      (ret.ID || ret.id) ? ('id:' + String(ret.ID || ret.id).trim().toLowerCase()) : '',
+      (ret.ReturnNumber || ret.returnNumber) ? ('num:' + String(ret.ReturnNumber || ret.returnNumber).trim().toLowerCase()) : ''
+    ]);
+    appState.returns = dedup.list;
+    deduplicatedCount += dedup.removed;
+  }
+
+  return {
+    ok: true,
+    updatedCount,
+    deduplicatedCount,
+    collections,
+    remapped: aliasList
+  };
+}
+
 if(typeof window !== 'undefined'){
+  window.receiptToRow = receiptToRow;
+  window.rowToReceipt = rowToReceipt;
   window.markReceiptOptimisticallyUpdated = markReceiptOptimisticallyUpdated;
   window.getOptimisticReceiptStatus = getOptimisticReceiptStatus;
   window.mergeCloudReceiptsWithLocal = mergeCloudReceiptsWithLocal;
+  window.remapProvisionalReferencesInState = remapProvisionalReferencesInState;
 }
 
 

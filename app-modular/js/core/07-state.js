@@ -16,6 +16,9 @@ let state = {
         lastPingMs: null,
         serverVersion: '',
         protocolVersion: 1,
+        syncProtocolVersion: 0,
+        lastServerRev: 0,
+        syncMode: 'unknown',
         schemaStatus: 'unknown',
         missingSheets: [],
         usersSchemaStatus: 'unknown',
@@ -88,6 +91,7 @@ let state = {
   payments: getCache('payments', []),
   inventory: getCache('inventory', []),
   sales: getCache('sales', []),
+  returns: getCache('returns', []),
   quotations: getCache('quotations', []),
   cctvSites: getCache('cctv_sites', []),
   cctvProjects: getCache('cctv_projects', []),
@@ -101,6 +105,7 @@ let state = {
   purchases: getCache('purchases', []),
   purchaseReturns: getCache('purchase_returns', []),
   suppliers: getCache('suppliers', []),
+  supplierPayments: getCache('supplierPayments', []),
   serials: getCache('serials', []),
   bundleItems: getCache('bundle_items', []),
   stocktakeSessions: getCache('stocktake_sessions', []),
@@ -157,7 +162,7 @@ window.render = function(...args){
 function applyThemeAndAppearance(){
   const t = state.theme || 'light';
   document.documentElement.setAttribute('data-theme', t);
-  try { localStorage.setItem('microerp_theme', t); } catch(e){}
+  try { localStorage.setItem('microerp_theme', t); } catch(e){ console.warn('[theme] save failed:', e); }
 
   // Apply custom app theme (odoo, apple, glass, win11) via data-app-theme attribute
   const appTheme = (state.settings && state.settings.appTheme) || 'light';
@@ -302,7 +307,103 @@ function newDraft(){
   return draft;
 }
 
-/* ---------------- U3: Server & Local Document Numbering ---------------- */
+/* ---------------- U3 + Sync v3: Server, Local & Offline Provisional Document Numbering ---------------- */
+
+const PROVISIONAL_DOC_PREFIXES = {
+  Receipt: 'MT',
+  Invoice: 'INV',
+  CreditNote: 'CN',
+  Quotation: 'QUO',
+  Sale: 'SAL'
+};
+
+function isProvisionalDocNumber(docNum){
+  return /-PROV-[A-Z0-9]{4}-\d{4,}$/i.test(String(docNum || '').trim());
+}
+
+function _getDeviceShortTag(){
+  let raw = '';
+  try {
+    if (typeof getDeviceId === 'function') {
+      raw = String(getDeviceId() || '');
+    } else if (typeof localStorage !== 'undefined') {
+      raw = String(localStorage.getItem('microerp_device_id') || '');
+    }
+  } catch (e) {
+    console.warn('[_getDeviceShortTag] read warning:', e);
+  }
+  const stripped = raw.replace(/^dev_/i, '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+  if (stripped.length >= 4) return stripped.slice(-4);
+  return (stripped + '0000').slice(0, 4);
+}
+
+/**
+ * Generates a collision-free offline provisional document number:
+ * e.g. `MT-2026-PROV-A1B2-0001` or `INV-2026-PROV-A1B2-0001`.
+ * When synced to Google Sheets v3, the server atomically assigns the canonical
+ * sequence number and returns `{ provisionalNumber, canonicalNumber }` for remapping.
+ */
+function generateProvisionalDocNumber(docType = 'Receipt'){
+  const cleanType = String(docType || 'Receipt').trim();
+  const prefix = PROVISIONAL_DOC_PREFIXES[cleanType] || cleanType.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 4) || 'DOC';
+  const y = new Date().getFullYear();
+  const dev4 = _getDeviceShortTag();
+  const head = `${prefix}-${y}-PROV-${dev4}-`;
+  const storageKey = `microerp_prov_seq_${prefix}_${y}_${dev4}`;
+
+  let maxSeq = 0;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const saved = parseInt(localStorage.getItem(storageKey) || '0', 10);
+      if (!isNaN(saved) && saved > maxSeq) maxSeq = saved;
+    }
+  } catch (e) {
+    console.warn('[generateProvisionalDocNumber] storage read warning:', e);
+  }
+
+  // Cross-check existing in-memory records to guarantee zero collisions across reloads
+  const scanCollections = [
+    ...(Array.isArray(state.receipts) ? state.receipts : []),
+    ...(Array.isArray(state.invoices) ? state.invoices : []),
+    ...(Array.isArray(state.quotations) ? state.quotations : []),
+    ...(Array.isArray(state.sales) ? state.sales : [])
+  ];
+  for (let i = 0; i < scanCollections.length; i++) {
+    const rec = scanCollections[i];
+    if (!rec || typeof rec !== 'object') continue;
+    const candidate = String(
+      rec.receiptNumber || rec.ReceiptNumber ||
+      rec.invoiceNumber || rec.InvoiceNumber ||
+      rec.QuotationNumber || rec.Number || rec.number || rec.ID || rec.id || ''
+    ).trim();
+    if (candidate.startsWith(head)) {
+      const part = parseInt(candidate.slice(head.length), 10);
+      if (!isNaN(part) && part > maxSeq) maxSeq = part;
+    }
+  }
+
+  const nextSeq = maxSeq + 1;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(storageKey, String(nextSeq));
+    }
+  } catch (e) {
+    console.warn('[generateProvisionalDocNumber] storage write warning:', e);
+  }
+
+  return head + String(nextSeq).padStart(4, '0');
+}
+
+function _shouldUseProvisionalOfflineNumber(){
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (!isOffline) return false;
+  return Boolean(
+    typeof window !== 'undefined' &&
+    window.SyncEngineV3 &&
+    typeof window.SyncEngineV3.isSyncV3Supported === 'function' &&
+    window.SyncEngineV3.isSyncV3Supported()
+  );
+}
 
 async function fetchServerNextDocNumber(docType = 'Receipt'){
   if(typeof apiPost === 'function' && typeof navigator !== 'undefined' && navigator.onLine){
@@ -326,7 +427,7 @@ function nextReceiptNumberLocal(){
   for(const r of list){
     if(!r) continue;
     const rn = String(r.receiptNumber || r.ReceiptNumber || '').trim();
-    if(rn.startsWith(prefix)){
+    if(rn.startsWith(prefix) && !isProvisionalDocNumber(rn)){
       const numPart = parseInt(rn.slice(prefix.length), 10);
       if(!isNaN(numPart) && numPart > maxSeq){
         maxSeq = numPart;
@@ -337,6 +438,9 @@ function nextReceiptNumberLocal(){
 }
 
 async function nextReceiptNumber(){
+  if(_shouldUseProvisionalOfflineNumber()){
+    return generateProvisionalDocNumber('Receipt');
+  }
   const localNext = nextReceiptNumberLocal();
   const srvNum = await fetchServerNextDocNumber('Receipt');
   if(srvNum){
@@ -372,7 +476,7 @@ function nextInvoiceNumber(){
   let maxSeq = 0;
   for(const inv of list){
     const num = String(inv.InvoiceNumber || inv.invoiceNumber || inv.Number || inv.number || '');
-    if(num.startsWith(prefix)){
+    if(num.startsWith(prefix) && !isProvisionalDocNumber(num)){
       const part = parseInt(num.slice(prefix.length), 10);
       if(!isNaN(part) && part > maxSeq){
         maxSeq = part;
@@ -383,6 +487,9 @@ function nextInvoiceNumber(){
 }
 
 async function nextInvoiceNumberAsync(){
+  if(_shouldUseProvisionalOfflineNumber()){
+    return generateProvisionalDocNumber('Invoice');
+  }
   const srvNum = await fetchServerNextDocNumber('Invoice');
   if(srvNum) return srvNum;
   return nextInvoiceNumber();
@@ -395,7 +502,7 @@ function nextCreditNoteNumber(){
   let maxSeq = 0;
   for(const inv of list){
     const num = String(inv.InvoiceNumber || inv.invoiceNumber || inv.Number || inv.number || '');
-    if(num.startsWith(prefix)){
+    if(num.startsWith(prefix) && !isProvisionalDocNumber(num)){
       const part = parseInt(num.slice(prefix.length), 10);
       if(!isNaN(part) && part > maxSeq){
         maxSeq = part;
@@ -406,6 +513,9 @@ function nextCreditNoteNumber(){
 }
 
 async function nextCreditNoteNumberAsync(){
+  if(_shouldUseProvisionalOfflineNumber()){
+    return generateProvisionalDocNumber('CreditNote');
+  }
   const srvNum = await fetchServerNextDocNumber('CreditNote');
   if(srvNum) return srvNum;
   return nextCreditNoteNumber();
@@ -418,7 +528,7 @@ function nextQuotationNumber(){
   let maxSeq = 0;
   for(const q of list){
     const num = String(q.ID || q.id || q.QuotationNumber || '');
-    if(num.startsWith(prefix)){
+    if(num.startsWith(prefix) && !isProvisionalDocNumber(num)){
       const part = parseInt(num.slice(prefix.length), 10);
       if(!isNaN(part) && part > maxSeq){
         maxSeq = part;
@@ -429,6 +539,9 @@ function nextQuotationNumber(){
 }
 
 async function nextQuotationNumberAsync(){
+  if(_shouldUseProvisionalOfflineNumber()){
+    return generateProvisionalDocNumber('Quotation');
+  }
   const srvNum = await fetchServerNextDocNumber('Quotation');
   if(srvNum) return srvNum;
   return nextQuotationNumber();

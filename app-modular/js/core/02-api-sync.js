@@ -1,15 +1,23 @@
 const DEFAULT_API_URL = 'https://script.google.com/macros/s/AKfycbzSJpD2jKfkitaYOezTzLU_ejcxpSR6zmB-F-Axd9d3Rb22v4JPSkbfdMIzx08huKu0/exec';
+// Backward-compatible default URL list; Sync v3 allows any URL passing strict GAS Web App validation.
 const ALLOWED_API_URLS = [DEFAULT_API_URL];
 const GAS_WEBAPP_URL_REGEX = /^https:\/\/script\.google\.com\/macros\/(?:u\/\d+\/)?s\/[A-Za-z0-9_-]{20,}\/exec$/;
 
 function isValidGasWebAppUrl(url){
-  return GAS_WEBAPP_URL_REGEX.test(String(url || '').trim());
+  const clean = String(url || '').trim();
+  if (typeof window !== 'undefined' && typeof window.isValidGasWebAppUrlStrict === 'function') {
+    return window.isValidGasWebAppUrlStrict(clean);
+  }
+  if (typeof window !== 'undefined' && window.SyncTransportRegistry && typeof window.SyncTransportRegistry.isValidGasWebAppUrlStrict === 'function') {
+    return window.SyncTransportRegistry.isValidGasWebAppUrlStrict(clean);
+  }
+  return GAS_WEBAPP_URL_REGEX.test(clean);
 }
 
 function getApiUrl(){
   try {
     const custom = (localStorage.getItem('microerp_api_url') || '').trim();
-    if (custom && ALLOWED_API_URLS.includes(custom)) {
+    if (custom && isValidGasWebAppUrl(custom)) {
       return custom;
     }
     if (custom) {
@@ -17,6 +25,23 @@ function getApiUrl(){
     }
   } catch(e){ console.warn('[getApiUrl] storage read:', e); }
   return DEFAULT_API_URL;
+}
+
+function setApiUrl(url){
+  const clean = String(url || '').trim();
+  if (!clean) {
+    try { localStorage.removeItem('microerp_api_url'); } catch(e){ console.warn('[setApiUrl] clear:', e); }
+    API_URL = DEFAULT_API_URL;
+    if (typeof clearApiMemoryCaches === 'function') clearApiMemoryCaches();
+    return { ok: true, url: API_URL, isDefault: true };
+  }
+  if (!isValidGasWebAppUrl(clean)) {
+    return { ok: false, error: 'صيغة رابط Google Apps Script غير صالحة' };
+  }
+  try { localStorage.setItem('microerp_api_url', clean); } catch(e){ console.warn('[setApiUrl] save:', e); }
+  API_URL = clean;
+  if (typeof clearApiMemoryCaches === 'function') clearApiMemoryCaches();
+  return { ok: true, url: API_URL, isDefault: clean === DEFAULT_API_URL };
 }
 
 let API_URL = getApiUrl();
@@ -265,12 +290,20 @@ async function probeServerConnection(urlOverride, { checkSchema = true } = {}) {
     }
 
     if (json.capabilities) setServerCapabilities(json.capabilities);
+    const hasSyncV3 = Boolean(
+      (json.capabilities && (json.capabilities.syncV3 || json.capabilities.deltaSync)) ||
+      Number(json.syncProtocolVersion || 0) >= 3 ||
+      Number(json.protocolVersion || 0) >= 3
+    );
     const meta = updateSyncMeta({
       urlStatus: 'connected',
       lastPingAt: new Date().toISOString(),
       lastPingMs: latencyMs,
-      serverVersion: String(json.apiVersion || '1.1.0'),
+      serverVersion: String(json.syncApiVersion || json.apiVersion || '1.1.0'),
       protocolVersion: Number(json.protocolVersion || 1),
+      syncProtocolVersion: Number(json.syncProtocolVersion || (hasSyncV3 ? 3 : json.protocolVersion || 1)),
+      syncMode: hasSyncV3 ? 'v3-delta' : 'v2-legacy',
+      lastServerRev: typeof json.serverRev === 'number' ? json.serverRev : (getSyncMeta().lastServerRev || 0),
       schemaStatus: json.schemaOk === false ? 'missing' : 'ok',
       missingSheets: Array.isArray(json.missingSheets) ? json.missingSheets : [],
       usersSchemaStatus: String(json.usersSchemaStatus || 'unknown')
@@ -467,7 +500,10 @@ const PROTECTED_STORAGE_KEYS = [
   'microerp_cache_expenses',
   'microerp_cache_accounts',
   'microerp_cache_users',
-  'microerp_cache_settings'
+  'microerp_cache_settings',
+  'microerp_cache_shifts',
+  'microerp_cache_warehouse_transfers',
+  'microerp_cache_supplierPayments'
 ];
 
 /**
@@ -497,7 +533,7 @@ function getLocalStorageUsage(){
         breakdown.other += chars;
       }
     }
-  } catch(e){}
+  } catch(e){ console.warn('[getLocalStorageUsage] read error:', e); }
 
   // Standard browser quota is 5MB in UTF-16 (~2,621,440 chars = 5,242,880 bytes)
   const maxQuotaChars = 2621440;
@@ -582,7 +618,7 @@ function pruneNonEssentialCaches(forceAll = false){
           localStorage.setItem('microerp_audit_logs', trStr);
         }
       }
-    } catch(e){}
+    } catch(e){ console.warn('[pruneNonEssentialCaches] audit trim error:', e); }
 
   } catch(err){
     console.warn('[pruneNonEssentialCaches] Error during cache pruning:', err);
@@ -722,7 +758,7 @@ function safePurgeLocalCache(){
     for (const k of keysToRemove) {
       localStorage.removeItem(k);
     }
-  } catch(e){}
+  } catch(e){ console.warn('[safePurgeLocalCache] purge error:', e); }
   checkStorageQuotaStatus();
   return { preservedQueueCount: queue.length, removedKeysCount: keysToRemove.length };
 }
@@ -772,12 +808,60 @@ function sanitizeCachePayload(key, val) {
   return val;
 }
 
-function setCache(key, val){
+const CACHE_KEY_TO_COLLECTION = {
+  receipts: 'receipts',
+  customers: 'customers',
+  technicians: 'technicians',
+  payments: 'payments',
+  inventory: 'inventory',
+  sales: 'sales',
+  returns: 'returns',
+  quotations: 'quotations',
+  services: 'services',
+  purchases: 'purchases',
+  purchase_returns: 'purchaseReturns',
+  suppliers: 'suppliers',
+  serials: 'serials',
+  bundle_items: 'bundleItems',
+  stocktake_sessions: 'stocktakeSessions',
+  stocktake_lines: 'stocktakeLines',
+  warehouse_transfers: 'warehouseTransfers',
+  supplierPayments: 'supplierPayments',
+  expenses: 'expenses',
+  accounts: 'accounts',
+  journal: 'journalEntries',
+  invoices: 'invoices',
+  users: 'users',
+  cctv_sites: 'cctvSites',
+  cctv_projects: 'cctvProjects',
+  cctv_devices: 'cctvDevices',
+  cctv_visits: 'cctvVisits',
+  cctv_contracts: 'cctvContracts',
+  cctv_milestones: 'cctvMilestones',
+  employee_advances: 'employeeAdvances',
+  employee_advance_repayments: 'employeeAdvanceRepayments',
+  payroll_runs: 'payrollRuns',
+  shifts: 'shifts',
+  auth_requests: 'authRequests'
+};
+
+function setCache(key, val, opts){
+  const sanitized = sanitizeCachePayload(key, val);
   const cacheObj = {
     _cacheTimestamp: Date.now(),
-    data: sanitizeCachePayload(key, val)
+    data: sanitized
   };
-  return safeLocalStorageSet('microerp_cache_' + key, cacheObj);
+  const ok = safeLocalStorageSet('microerp_cache_' + key, cacheObj);
+  // Mirror entity collections asynchronously to IndexedDB v3 store when available
+  if (!(opts && opts._fromSyncEngine) && typeof window !== 'undefined' && window.IDBStore && typeof window.IDBStore.replaceCollection === 'function') {
+    const col = CACHE_KEY_TO_COLLECTION[key];
+    if (col && Array.isArray(sanitized)) {
+      window.IDBStore.replaceCollection(col, sanitized).catch((err) => {
+        console.warn('[setCache] IDB mirror warning for ' + col + ':', err);
+      });
+    }
+  }
+  return ok;
 }
 
 /* Offline Sync Queue */
@@ -835,7 +919,7 @@ function addToSyncQueue(action, data){
     return;
   }
   const curUser = (typeof state !== 'undefined' && state && state.user) ? state.user : null;
-  q.push({
+  const entry = {
     id: 'sync_' + Date.now() + '_' + Math.random().toString(36).slice(2,7),
     clientRef: clientRef,
     ownerUserId: curUser ? String(curUser.id || curUser.ID || curUser.name || '') : '',
@@ -849,8 +933,22 @@ function addToSyncQueue(action, data){
     lastError: null,
     nextRetryAt: 0,
     timestamp: new Date().toISOString()
-  });
+  };
+  q.push(entry);
   saveSyncQueue(q);
+
+  // Delegate/mirror into SyncEngineV3 causal outbox when loaded
+  if (typeof window !== 'undefined' && window.SyncEngineV3 && typeof window.SyncEngineV3.enqueue === 'function') {
+    window.SyncEngineV3.enqueue(action, itemData, {
+      id: entry.id,
+      clientRef: entry.clientRef,
+      actorUser: entry.queuedBy,
+      actorRole: entry.queuedByRole
+    }).catch((err) => {
+      console.warn('[addToSyncQueue] SyncEngineV3 enqueue mirror warning:', err);
+    });
+  }
+  return entry;
 }
 
 function enqueueOfflineTask(task, maybeData){
@@ -890,7 +988,28 @@ class ClientRequestThrottler {
 }
 const networkThrottler = new ClientRequestThrottler(3);
 
-async function fetchBootstrapData(forceOverwrite = false){
+async function fetchBootstrapData(forceOverwrite = false, opts = {}){
+  // Delegate to SyncEngineV3 chunked bootstrap when backend supports v3 (unless forced legacy v2)
+  if (
+    !(opts && opts._forceLegacyV2) &&
+    typeof window !== 'undefined' &&
+    window.SyncEngineV3 &&
+    typeof window.SyncEngineV3.runChunkedBootstrap === 'function' &&
+    typeof window.SyncEngineV3.isSyncV3Supported === 'function' &&
+    window.SyncEngineV3.isSyncV3Supported()
+  ) {
+    try {
+      const v3Res = await window.SyncEngineV3.runChunkedBootstrap({ forceOverwrite });
+      if (v3Res && v3Res.ok) {
+        if (typeof _extractCustomersFromReceipts === 'function') _extractCustomersFromReceipts();
+        if (typeof recoverAndSyncAllCustomerPhones === 'function') recoverAndSyncAllCustomerPhones(false, true);
+        return true;
+      }
+    } catch (v3Err) {
+      console.warn('[fetchBootstrapData] SyncEngineV3 chunked bootstrap failed, falling back to v2:', v3Err);
+    }
+  }
+
   const pendingQueue = getSyncQueue().filter(i => i.status !== 'failed_terminal');
   const pendingActions = new Set(pendingQueue.map(i => i.action));
   const hasPending = (...actions) => !forceOverwrite && actions.some(a => pendingActions.has(a));
@@ -990,6 +1109,9 @@ async function fetchBootstrapData(forceOverwrite = false){
       if(Array.isArray(res.employeeAdvances) && !hasPending('saveEmployeeAdvance', 'saveEmployeeAdvanceRepayment', 'savePayrollRun')) { state.employeeAdvances = res.employeeAdvances; setCache('employee_advances', state.employeeAdvances); }
       if(Array.isArray(res.employeeAdvanceRepayments) && !hasPending('saveEmployeeAdvanceRepayment', 'savePayrollRun')) { state.employeeAdvanceRepayments = res.employeeAdvanceRepayments; setCache('employee_advance_repayments', state.employeeAdvanceRepayments); }
       if(Array.isArray(res.payrollRuns) && !hasPending('savePayrollRun')) { state.payrollRuns = res.payrollRuns; setCache('payroll_runs', state.payrollRuns); }
+      if(Array.isArray(res.shifts) && !hasPending('saveShift')) { state.shifts = res.shifts; setCache('shifts', state.shifts); }
+      if(Array.isArray(res.authRequests) && !hasPending('saveAuthRequest', 'resolveAuthRequest')) { state.authRequests = res.authRequests; setCache('auth_requests', state.authRequests); }
+      if(Array.isArray(res.warehouseTransfers) && !hasPending('transferWarehouseStock')) { state.warehouseTransfers = res.warehouseTransfers; setCache('warehouse_transfers', state.warehouseTransfers); }
 
       // 3. Cross-pollinate customer phones across receipts, customers, sales, invoices, and quotations
       if (typeof _extractCustomersFromReceipts === 'function') {
@@ -1409,9 +1531,76 @@ async function apiPostDirect(action, data, timeoutMs = 45000) {
   });
 }
 
-/* Background Synchronization */
+/* Background Synchronization (Facade over SyncEngineV3 with full v2 fallback) */
 let isSyncingNow = false;
 async function syncOfflineQueue(isManual = false){
+  if(!navigator.onLine || isSyncingNow) return;
+
+  // Delegate to SyncEngineV3 when available and backend supports Sync v3
+  if (
+    typeof window !== 'undefined' &&
+    window.SyncEngineV3 &&
+    typeof window.SyncEngineV3.syncNow === 'function' &&
+    typeof window.SyncEngineV3.isSyncV3Supported === 'function' &&
+    window.SyncEngineV3.isSyncV3Supported()
+  ) {
+    isSyncingNow = true;
+    updateSyncStatusPill();
+    try {
+      if (isManual && typeof showToast === 'function') {
+        showToast('🔄 جاري المزامنة السريعة (Delta v3) مع Google Sheets...', 'info', 2200);
+      }
+      const res = await window.SyncEngineV3.syncNow({
+        manual: Boolean(isManual),
+        reason: isManual ? 'manual_sync' : 'auto_sync'
+      });
+      // Synchronize legacy localStorage queue mirror with IDB outbox if available
+      if (window.IDBStore && typeof window.IDBStore.getAllOutbox === 'function') {
+        try {
+          const remainingOutbox = await window.IDBStore.getAllOutbox();
+          safeLocalStorageSet('microerp_sync_queue', remainingOutbox.map(o => ({
+            id: o.id,
+            clientRef: o.clientRef,
+            queuedBy: o.actorUser || '',
+            queuedByRole: o.actorRole || '',
+            originDeviceId: o.originDeviceId || getDeviceId(),
+            action: o.action,
+            data: o.payload || {},
+            retryCount: o.retryCount || 0,
+            status: o.status || 'pending',
+            lastError: o.lastError || null,
+            nextRetryAt: o.nextRetryAt || 0,
+            timestamp: o.createdAt || new Date().toISOString()
+          })));
+        } catch (syncMirrorErr) {
+          console.warn('[syncOfflineQueue] Legacy mirror sync warning:', syncMirrorErr);
+        }
+      }
+      if (isManual && typeof showToast === 'function') {
+        if (res && res.ok) {
+          const msg = res.appliedCount > 0
+            ? `✅ تمت مزامنة ${res.appliedCount} عملية وتحديث التغييرات بنجاح (Rev #${res.serverRev || 0})`
+            : `✅ البيانات محدثة بالكامل (Rev #${res.serverRev || 0})`;
+          showToast(msg, 'success', 3000);
+        } else if (res && res.mode === 'v2-legacy') {
+          // Already handled by v2 fallback inside syncNow
+        } else if (res && res.error) {
+          showToast('تعذرت المزامنة: ' + res.error, 'warning', 4000);
+        }
+      }
+      return res;
+    } catch (v3Err) {
+      console.warn('[syncOfflineQueue] SyncEngineV3 error, falling back to legacy v2:', v3Err);
+    } finally {
+      isSyncingNow = false;
+      updateSyncStatusPill();
+    }
+  }
+
+  return syncOfflineQueueLegacy(isManual);
+}
+
+async function syncOfflineQueueLegacy(isManual = false){
   if(!navigator.onLine || isSyncingNow) return;
   const q = getSyncQueue();
   if(!q.length) { 
@@ -1601,7 +1790,7 @@ async function syncOfflineQueue(isManual = false){
           renderMain();
         }
       }
-    } catch(e){}
+    } catch(e){ console.warn('[syncOfflineQueueLegacy] post-sync refresh warning:', e); }
   } else {
     if(isManual && typeof showToast === 'function') {
       let msg = `تبقى ${remaining.length} عمليات في الطابور.`;
@@ -1696,7 +1885,10 @@ function exportAllQueueItems(){
 function clearOfflineSyncQueue(){
   try {
     localStorage.removeItem('microerp_sync_queue');
-  } catch(e){}
+  } catch(e){ console.warn('[clearOfflineSyncQueue] remove error:', e); }
+  if (typeof window !== 'undefined' && window.IDBStore && typeof window.IDBStore.clearOutbox === 'function') {
+    window.IDBStore.clearOutbox().catch((err) => console.warn('[clearOfflineSyncQueue] IDB clear error:', err));
+  }
   updateSyncStatusPill();
   if (typeof showToast === 'function') {
     showToast('تم تفريغ طابور المزامنة المعلق بنجاح', 'success');
@@ -1712,8 +1904,12 @@ window.addEventListener('offline', ()=>{
   updateSyncStatusPill();
 });
 
-// Periodic backoff check: retry pending eligible items every 30s
+// Periodic backoff check: retry pending eligible items every 30s (skipped when SyncEngineV3 adaptive polling is active)
 setInterval(() => {
+  if (typeof window !== 'undefined' && window.SyncEngineV3 && typeof window.SyncEngineV3.getStatus === 'function') {
+    const v3st = window.SyncEngineV3.getStatus();
+    if (v3st && v3st.initialized && v3st.mode === 'v3-delta') return;
+  }
   if (navigator.onLine && !document.hidden && !isSyncingNow) {
     const q = getSyncQueue();
     const now = Date.now();
@@ -1727,25 +1923,48 @@ function updateSyncStatusPill(){
   const pills = Array.from(document.querySelectorAll('#networkSyncPill, #unifiedSyncPill, .sync-pill[data-sync-pill="unified"]'));
   if(!pills.length) return;
   const q = getSyncQueue();
-  const terminalCount = q.filter(i => i.status === 'failed_terminal').length;
-  const pendingCount = q.filter(i => i.status !== 'failed_terminal').length;
+  const v3Status = (typeof window !== 'undefined' && window.SyncEngineV3 && typeof window.SyncEngineV3.getStatus === 'function')
+    ? window.SyncEngineV3.getStatus()
+    : null;
+  const terminalCount = Math.max(
+    q.filter(i => i.status === 'failed_terminal').length,
+    v3Status ? Number(v3Status.failedCount || 0) : 0
+  );
+  const pendingCount = Math.max(
+    q.filter(i => i.status !== 'failed_terminal').length,
+    v3Status ? Number(v3Status.pendingCount || 0) : 0
+  );
+  const conflictCount = v3Status ? Number(v3Status.conflictCount || 0) : 0;
+  const syncingNow = Boolean(isSyncingNow || (v3Status && v3Status.syncing));
+  const isV3Delta = Boolean(v3Status && v3Status.mode === 'v3-delta');
+  const serverRev = v3Status ? Number(v3Status.serverRev || 0) : Number(getSyncMeta().lastServerRev || 0);
   const activeTok = getSessionToken();
   const isOfflineToken = !activeTok || String(activeTok).startsWith('offline_token_');
 
   let cls = 'sync-pill online synced';
   let borderColor = '';
   let textColor = '';
-  let html = `<span class="sync-dot"></span><span>متصل ومتزامن</span>`;
-  let title = 'النظام متصل بالسحابة ومتزامن بالكامل (انقر للتحديث الفوري)';
+  let html = isV3Delta
+    ? `<span class="sync-dot"></span><span>متصل • Delta</span>${serverRev > 0 ? `<span class="mono" style="opacity:.75;font-size:10.5px;">#${serverRev}</span>` : ''}`
+    : `<span class="sync-dot"></span><span>متصل ومتزامن</span>`;
+  let title = isV3Delta
+    ? `مزامنة فورية GAS v3 Delta (Rev #${serverRev}) — انقر لعرض التفاصيل`
+    : 'النظام متصل بالسحابة ومتزامن بالكامل (انقر للتحديث الفوري)';
 
   if(!navigator.onLine){
     cls = 'sync-pill offline error';
-    html = `<span class="sync-dot"></span><span>غير متصل</span>${q.length ? `<span class="mono">(${q.length} معلقة)</span>` : ''}`;
+    html = `<span class="sync-dot"></span><span>غير متصل</span>${pendingCount ? `<span class="mono">(${pendingCount} معلقة)</span>` : ''}${conflictCount ? `<span class="mono" style="background:var(--amber);color:#fff;padding:0 5px;border-radius:999px;font-size:10px;margin-right:4px;">${conflictCount} تعارض</span>` : ''}`;
     title = 'أنت تعمل حالياً في الوضع المحلي (أوفلاين)، وسيتم حفظ وتطبيق كل العمليات تلقائياً.';
-  } else if(isSyncingNow){
+  } else if(syncingNow){
     cls = 'sync-pill syncing pending';
     html = `<span class="sync-dot"></span><span>جاري المزامنة...</span>`;
     title = 'جاري مزامنة وسحب البيانات مع السحابة...';
+  } else if(conflictCount > 0){
+    cls = 'sync-pill pending';
+    borderColor = terminalCount > 0 ? 'var(--red)' : 'var(--amber)';
+    textColor = terminalCount > 0 ? 'var(--red-text)' : 'var(--amber-text)';
+    html = `<span class="sync-dot" style="background:${terminalCount > 0 ? 'var(--red)' : 'var(--amber)'};"></span><span>${conflictCount} تعارض للمراجعة</span>${pendingCount > 0 ? `<span class="mono">(${pendingCount})</span>` : ''}`;
+    title = `يوجد ${conflictCount} تعارض تزامن بحاجة لمراجعة — انقر لفتح مركز حل التعارضات`;
   } else if(terminalCount > 0){
     cls = 'sync-pill offline error';
     borderColor = 'var(--red)';
@@ -1767,7 +1986,9 @@ function updateSyncStatusPill(){
   pills.forEach(pill => {
     pill.onclick = (e) => {
       e.stopPropagation();
-      if (typeof openSyncHealthDrawer === 'function') {
+      if (conflictCount > 0 && typeof window !== 'undefined' && typeof window.openConflictResolutionModal === 'function') {
+        window.openConflictResolutionModal();
+      } else if (typeof openSyncHealthDrawer === 'function') {
         openSyncHealthDrawer();
       } else {
         syncOfflineQueue(true);

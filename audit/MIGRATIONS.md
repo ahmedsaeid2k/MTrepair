@@ -30,6 +30,11 @@
 | 2026-10-06 | المرحلة 3 | U5 | `Idempotency` | `Key`, `Action`, `CreatedAt`, `User`, `Details` | جدول التحصين ضد تكرار المعاملات المالية والسحابية (Idempotency Engine)، محرك التراجع الأسي لطابور المزامنة، وحماية التعارض |
 | 2026-10-06 | المرحلة 3 | U8 | Google Drive / IndexedDB / Receipts | صور الأجهزة خارج خلايا الشيت | رفع صور الأجهزة الموثقة إلى Google Drive وتخزين روابط العرض فقط بالشيت، وتوفير كاش IndexedDB محلي، وتقييد حجم الخلية بـ 40 ألف حرف بحد أقصى 6 صور |
 | 2026-10-06 | المرحلة 3 | U14 | `Warehouse_Transfers` | `ID`, `Date`, `ItemID`, `ItemName`, `Barcode`, `FromWarehouse`, `ToWarehouse`, `Qty`, `User`, `Notes`, `Timestamp` | إجراء `transferWarehouseStock` السيرفري للتحويل المخزني الذري تحت LockService وتوثيق تاريخ حركات التحويل |
+| 2026-12-29 | المرحلة 4 (Sync v3) | V3-01 | كافة أوراق الكيانات (35 ورقة) | `_Rev`, `_UpdatedAt`, `_DeletedAt`, `_DeviceId` | أعمدة المزامنة التفاضلية والتعارض التفاؤلي (OCC) والحذف الآمن (Tombstones) دون المساس بالبيانات التاريخية |
+| 2026-12-29 | المرحلة 4 (Sync v3) | V3-02 | `_ChangeLog` (ورقة مخفية) | `Rev`, `Timestamp`, `Collection`, `EntityID`, `Op`, `Actor`, `DeviceID`, `PayloadHash` | سجل التغييرات التفاضلي المتسلسل لدعم Delta Sync مع تعقيم الصيغ والتنظيف التلقائي (>5000 صف أو 30 يوماً) |
+| 2026-12-29 | المرحلة 4 (Sync v3) | V3-03 | `Shifts`, `AuthRequests` | أعمدة الورديات وطلبات التفويض بالكامل + `_Rev`, `_UpdatedAt`, `_DeletedAt`, `_DeviceId` | سد فجوة مزامنة الورديات وطلبات الاعتماد الإداري سحابياً وتضمينها في النسخ الاحتياطي |
+| 2026-12-29 | المرحلة 4 (Sync v3) | V3-04 | `Customers`, `Receipts` | `Customers.Title` وتثبيت تمرير `Receipts.RefundMethod`, `Receipts.RefundReason` | توحيد مطابقة لقب العميل وتفاصيل استرداد الصيانة بين العميل والخادم دون فقدان حقول |
+| 2026-12-29 | المرحلة 4 (Sync v3) | V3-05 | GAS v3.0.0 / IndexedDB (`microerp_sync_v3`) | `syncRevCheck`, `syncBatch`, `bootstrapChunk`, `setupOrUpgradeSchemaV3` + 6 مخازن IndexedDB | محرك المزامنة v3 المجاني بالكامل على Google Sheets مع طبقة النقل القابلة للتبديل `SyncTransportRegistry` وأكواد الربط `MERP3:` |
 
 ---
 
@@ -241,4 +246,26 @@
   - ترقية دالة `openWarehouseTransferModal` لاستدعاء `apiPost('transferWarehouseStock', ...)` ذرياً مع دعم التراجع للكاش المحلي عند العمل دون اتصال.
   - ترقية نافذة استيراد المخزن `openInventoryImportModal` للاعتماد على محلل `parseCSV(text)` القياسي، وفحص ازدواجية الباركود تلقائياً ضد قاعدة البيانات القائمة وضمن الدفعة مع توليد لاحقة فريدة وإظهار تنبيهات مخصصة، والتحقق الصارم من صحة وموجبية القيم الرقمية والكميات.
   - توحيد تسمية أزرار التصدير إلى "تصدير CSV (Excel)" وإتاحة إمكانية الوصول `aria-label="إغلاق"` على كافة أزرار الإغلاق.
+
+### الترحيل 16 [Sync v3] — محرك المزامنة التفاضلي السحابي v3.0.0 (100% Free Google Sheets + IndexedDB + Pluggable Transport)
+- **التاريخ:** 2026-12-29
+- **المرجع المواصفاتي:** [SYNC_PROTOCOL_SPEC.md](../docs/sync-v3/SYNC_PROTOCOL_SPEC.md)
+- **الهدف:** الارتقاء ببنية المزامنة من التحميل الكامل عبر `localStorage` (سقف 5 ميجابايت) إلى محرك مزامنة تفاضلي محلي-أولاً (Local-First Delta Sync) يعمل مجاناً 100% على Google Sheets و Google Apps Script مع الحفاظ الكامل على التوافق الرجعي وسلامة القيد المزدوج (0.00 فرق ميزان مراجعة)، وتجريد طبقة الاتصال عبر سجل نقل قابل للتبديل (`SyncTransportRegistry`) دون إعادة كتابة وحدات الـ ERP مستقبلاً.
+- **التغييرات الإضافية في مخطط Google Sheets (`ALLOWED_HEADERS`):**
+  - إضافة أعمدة المزامنة الأربعة `_Rev` (رقم مراجعة تصاعدي `>= 1`)، `_UpdatedAt` (طابع ISO-8601)، `_DeletedAt` (طابع الحذف الناعم Tombstone أو فراغ)، `_DeviceId` (معرف الجهاز) إلى أوراق الكيانات الـ 35 المتزامنة.
+  - إضافة عمود `Title` لورقة `Customers`، وضمان حفظ واسترجاع `RefundMethod` و `RefundReason` مع أعمدة المزامنة في `Receipts` (`receiptToRow` / `rowToReceipt`).
+  - إضافة الورقتين الجديدتين `Shifts` (الورديات) و `AuthRequests` (طلبات الاعتماد الإداري) إلى `ALLOWED_HEADERS` وإجراءات القراءة والكتابة والنسخ الاحتياطي.
+  - إنشاء الورقة المخفية `_ChangeLog` بالأعمدة الثمانية: `['Rev', 'Timestamp', 'Collection', 'EntityID', 'Op', 'Actor', 'DeviceID', 'PayloadHash']` مع تعقيم الخلايا ضد حقن الصيغ (`sanitizeCellForSheet`)، وتنظيف تلقائي لما يتجاوز 5,000 صف أو 30 يوماً مع تتبع `MIN_SYNC_REV`.
+- **إجراءات الخادم الجديدة في `GoogleAppsScript_Backend.gs.txt` (`GAS v3.0.0`):**
+  - `syncRevCheck`: مسار سريع (Fast Path) خارج `ScriptLock` يقرأ `sync_rev` من `CacheService` بـ **0 استدعاءات لـ `SpreadsheetApp`** عند عدم وجود تغييرات.
+  - `syncBatch`: مسار ذري يرفع حتى 50 عملية مرتبة سببياً (Causal DAG) تحت قفل `ScriptLock` واحد مع التحقق من الصلاحيات لكل عملية، فحص التكرار ثنائي المرحلة (`checkIdempotency` / `recordIdempotencySuccess`)، كشف التعارض التفاؤلي عبر `_Rev` (OCC)، استبدال أرقام المستندات المؤقتة `PROV-` بأرقام رسمية متسلسلة، تسجيل الـ Tombstones، وإرجاع التغييرات التفاضلية (`deltas.upserts` و `deltas.tombstones`) مفلترة حسب صلاحيات القراءة (Read RBAC).
+  - `bootstrapChunk`: تهيئة مجزأة خارج `ScriptLock` تقسم المجموعات الـ 35 إلى 6 أجزاء حتمية (`chunkIndex` من 0 إلى 5) مع حجب الأسرار ومفاتيح Gemini.
+  - `setupOrUpgradeSchemaV3`: إجراء إداري (Admin) لترقية وتهيئة الأوراق والأعمدة المفقودة إضافياً دون المساس بالبيانات القائمة، مصحوباً بقائمة `⚡ ميكروERP — المزامنة v3` في `onOpen()`.
+  - تعزيز السلامة المحاسبية: قيود عكسية متوازنة تلقائياً عند `deletePayment` (`Receipt_Payment_Void`) و `deleteExpense` (`Expense_Void`)، إضافة `OtherAccountAmount` في `handleTrackReceipt`، تحصين `settlePurchaseDebt` بـ Idempotency، وإزالة حلقات `setValue` المتكررة بعمليات كتابة مجمّعة `setValues`.
+- **تحديثات العميل والتخزين المحلي (`app-modular/js/core/02a..02e`):**
+  - `02a-idb-store.js`: قاعدة `IndexedDB` باسم `microerp_sync_v3` (6 مخازن: `entities`, `outbox`, `tombstones`, `conflicts`, `meta`, `doc_aliases`) مع ترحيل تلقائي آمن لمرة واحدة من `localStorage` وحذف كامل لأي أسرار أو كلمات مرور.
+  - `02c-sync-conflicts.js`: محرك الدمج ثلاثي الاتجاه (`mergeRecordThreeWay`)، حماية 22 حقلاً مالياً ومخزنياً من الاستبدال الصامت، ومنع إحياء السجلات المحذوفة (Zero Zombie Resurrection).
+  - `02d-sync-transport.js`: سجل النقل القابل للتبديل (`SyncTransportRegistry`)، خريطة المجموعات الـ 35 (`SYNC_V3_COLLECTIONS`)، التحقق الصارم من روابط GAS (`isValidGasWebAppUrlStrict`)، وأكواد ربط الأجهزة الخالية من الأسرار (`MERP3:`).
+  - `02e-transport-gas.js` و `02b-sync-engine.js`: محول `gas-v3` مع تراجع سلس للخوادم v2 القديمة، الاستطلاع التكيفي، انتخاب التبويب القائد (`navigator.locks` + `BroadcastChannel`)، وربط الأرقام المؤقتة `PROV-` بالأرقام الرسمية.
+- **آلية الترحيل:** إضافية 100%؛ يمكن للمدير تشغيل زر **"ترقية وتهيئة جداول Google Sheets إلى v3"** من واجهة الإعدادات أو من قائمة الشيت `⚡ ميكروERP — المزامنة v3`، بينما يرحّل العميل بيانات `localStorage` إلى `IndexedDB` تلقائياً عند أول إقلاع دون فقدان أي سجل.
 

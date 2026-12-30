@@ -1744,3 +1744,261 @@ mark.odoo-hl {
 .odoo-cal-side-card:hover {
   border-color: var(--primary);
 }
+
+/* ============================================================
+   Maintenance Pro & Odoo 20 Workshop UI Components
+   ============================================================ */
+.st-outsourced {
+  background: #ffedd5;
+  color: #9a3412;
+  border: 1px solid #fdba74;
+}
+[data-theme="dark"] .st-outsourced {
+  background: rgba(234, 88, 12, 0.22);
+  color: #fdba74;
+  border-color: rgba(251, 146, 60, 0.45);
+}
+
+.mpro-pattern-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px;
+  background: var(--paper2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+
+.mpro-sig-box {
+  background: var(--paper2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px;
+}
+
+.mpro-qa-panel {
+  background: var(--paper2);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.mpro-qa-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(175px, 1fr));
+  gap: 6px;
+}
+.mpro-qa-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 8px;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 11.5px;
+}
+.mpro-qa-lbl {
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mpro-qa-btns {
+  display: inline-flex;
+  gap: 3px;
+  flex-shrink: 0;
+}
+.mpro-qa-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid var(--line-strong);
+  background: var(--paper2);
+  color: var(--ink-secondary);
+  font-size: 11px;
+  font-weight: 900;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.mpro-qa-btn.sel-pass { background: #059669; border-color: #059669; color: #fff; }
+.mpro-qa-btn.sel-fail { background: #dc2626; border-color: #dc2626; color: #fff; }
+.mpro-qa-btn.sel-na { background: #64748b; border-color: #64748b; color: #fff; }
+
+.mpro-pinned-banner {
+  background: rgba(245, 158, 11, 0.11);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+}
+
+.mpro-timer-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid #10b981;
+  background: rgba(16, 185, 129, 0.14);
+  color: #047857;
+  font-size: 11.5px;
+  font-weight: 800;
+  cursor: pointer;
+  white-space: nowrap;
+}
+[data-theme="dark"] .mpro-timer-pill {
+  color: #6ee7b7;
+  background: rgba(16, 185, 129, 0.22);
+}
+.mpro-timer-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ef4444;
+  display: inline-block;
+  animation: pulse 1.2s infinite;
+}
+
+.mpro-kanban-state-dot {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 1.5px solid #94a3b8;
+  background: #e2e8f0;
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.mpro-kanban-state-dot.ks-ready { background: #10b981; border-color: #059669; }
+.mpro-kanban-state-dot.ks-blocked { background: #ef4444; border-color: #dc2626; }
+
+.mpro-activity-dot {
+  border: 1px solid var(--line);
+  background: var(--paper2);
+  color: var(--ink-secondary);
+  border-radius: 999px;
+  padding: 0 5px;
+  font-size: 10px;
+  font-weight: 800;
+  cursor: pointer;
+  line-height: 1.5;
+}
+.mpro-activity-dot.act-overdue { background: #fee2e2; border-color: #fca5a5; color: #b91c1c; }
+.mpro-activity-dot.act-today { background: #fef3c7; border-color: #fcd34d; color: #92400e; }
+.mpro-activity-dot.act-planned { background: #dcfce7; border-color: #86efac; color: #166534; }
+
+/* Odoo 20 Technician Capacity Gantt Planner */
+.mpro-gantt-wrap {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.mpro-gantt-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 14px;
+  background: var(--paper2);
+  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mpro-gantt-scroll {
+  overflow-x: auto;
+  width: 100%;
+}
+.mpro-gantt-table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 780px;
+}
+.mpro-gantt-lane-head {
+  width: 165px;
+  min-width: 155px;
+  text-align: right;
+  padding: 8px 10px;
+  background: var(--paper3);
+  border-bottom: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  font-size: 11.5px;
+}
+.mpro-gantt-day-head {
+  padding: 6px;
+  text-align: center;
+  background: var(--paper3);
+  border-bottom: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  font-size: 11px;
+  min-width: 105px;
+}
+.mpro-gantt-day-head.is-today {
+  background: var(--primary-light);
+  color: var(--primary-text);
+}
+.mpro-gantt-lane-cell {
+  padding: 8px 10px;
+  background: var(--paper2);
+  border-bottom: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  vertical-align: top;
+}
+.mpro-gantt-lane-cell.is-unassigned {
+  background: rgba(245, 158, 11, 0.08);
+}
+.mpro-gantt-cell {
+  padding: 5px;
+  border-bottom: 1px solid var(--line);
+  border-left: 1px solid var(--line);
+  vertical-align: top;
+  min-height: 70px;
+  background: var(--paper);
+  transition: background-color 0.12s ease;
+}
+.mpro-gantt-cell.is-today {
+  background: rgba(113, 75, 103, 0.04);
+}
+.mpro-gantt-cell.drag-over {
+  background: var(--primary-light);
+  outline: 2px dashed var(--primary);
+  outline-offset: -2px;
+}
+.mpro-gantt-cap-bar {
+  height: 5px;
+  background: var(--paper3);
+  border-radius: 3px;
+  overflow: hidden;
+  margin-bottom: 5px;
+}
+.mpro-gantt-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.mpro-gantt-bar {
+  background: linear-gradient(135deg, #714B67, #5b3a53);
+  color: #fff;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: grab;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  transition: transform 0.1s ease, opacity 0.1s ease;
+}
+.mpro-gantt-bar:hover {
+  transform: translateY(-1px);
+}
+.mpro-gantt-bar.dragging {
+  opacity: 0.45;
+}
+.mpro-gantt-bar.prio-urgent {
+  background: linear-gradient(135deg, #dc2626, #b91c1c);
+}
+.mpro-gantt-bar.prio-vip {
+  background: linear-gradient(135deg, #d97706, #b45309);
+}

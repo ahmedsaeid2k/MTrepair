@@ -419,11 +419,13 @@ function getUnifiedTopbarSubtitle(){
   if(sec === 'maintenance'){
     const tabLabels = {
       dashboard: 'قسم الصيانة • لوحة التحكم',
+      bench: 'قسم الصيانة • طاولة الفني (My Bench)',
       new: 'قسم الصيانة • استلام جهاز',
       archive: 'قسم الصيانة • الأرشيف',
       customers: 'قسم الصيانة • العملاء',
       invoices: 'الفواتير وعروض الأسعار',
-      analytics: 'قسم الصيانة • التقارير',
+      analytics: 'قسم الصيانة • تحليلات CMMS والربحية',
+      equipment: 'قسم الصيانة • معدات الورشة CMMS',
       inventory: 'قطع غيار الصيانة',
       audit: 'الرقابة وسجل العمليات',
       users: 'المستخدمين والصلاحيات',
@@ -608,6 +610,7 @@ function attachUnifiedTopbarHandlers(scopeEl){
   if(notifBtn) notifBtn.onclick = () => openNotificationCenterModal();
 
   if(typeof syncFocusModeUI === 'function') syncFocusModeUI();
+  if(typeof syncBenchTimerTopbarPill === 'function') syncBenchTimerTopbarPill();
 
   const themeBtn = bar.querySelector('#unifiedThemeBtn');
   if(themeBtn){
@@ -1976,6 +1979,7 @@ function renderMaintenanceApp(app){
       <div class="sidebar-nav-wrap">
         <div class="nav-section">العمليات الأساسية</div>
         ${navItem('dashboard','dashboard','لوحة التحكم')}
+        ${navItem('bench','tool','طاولة الفني (My Bench)')}
         ${navItem('new','plus','إيصال استلام جديد')}
         ${navItem('archive','maintenance','أرشيف الصيانة')}
         ${navItem('customers','users','دليل وسجل العملاء')}
@@ -2007,7 +2011,8 @@ function renderMaintenanceApp(app){
             <span class="nav-item-icon">${getSvgIcon('barcode', 16)}</span><span>استوديو طباعة الباركود</span>
           </div>
         ` : ''}
-        ${navItem('analytics','trendUp','التقارير والإحصائيات')}
+        ${navItem('equipment','settings','معدات الورشة CMMS')}
+        ${navItem('analytics','trendUp','تحليلات CMMS والربحية')}
 
         ${hasAdminNav ? `
           <div class="nav-section">الإدارة والتهيئة والرقابة</div>
@@ -2109,10 +2114,12 @@ function renderMain(){
   }
 
   if(state.tab==='dashboard') return renderDashboard(main);
+  if(state.tab==='bench') return (typeof renderMyBenchView === 'function' ? renderMyBenchView(main) : renderDashboard(main));
   if(state.tab==='new') return renderForm(main);
   if(state.tab==='archive') return renderArchive(main);
   if(state.tab==='customers') return renderCustomersPage(main);
   if(state.tab==='invoices') return renderInvoicesPage(main);
+  if(state.tab==='equipment') return (typeof renderWorkshopEquipmentCmms === 'function' ? renderWorkshopEquipmentCmms(main) : renderDashboard(main));
   if(state.tab==='analytics') return renderMaintenanceAnalytics(main);
   if(state.tab==='inventory') return renderInventory(main, 'صيانة', 'مخزن قطع الغيار');
   if(state.tab==='audit') return renderAuditCenterPage(main);
@@ -2331,6 +2338,9 @@ function renderDashboard(main){
 
 /* ---------------- Analytics & Charts ---------------- */
 function renderMaintenanceAnalytics(main){
+  if(typeof renderMaintenanceAnalyticsPro === 'function'){
+    return renderMaintenanceAnalyticsPro(main);
+  }
   const r = Array.isArray(state.receipts) ? state.receipts : [];
   const totalCost = r.reduce((s,x)=>s+Number(x.cost||0),0);
   const totalParts = r.reduce((s,x)=>s+Number(x.partsCost||0),0);

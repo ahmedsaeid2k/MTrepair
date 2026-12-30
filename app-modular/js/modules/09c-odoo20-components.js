@@ -515,17 +515,27 @@
         const devLabel = r.device ? [r.device.category, r.device.brand === 'أخرى' ? r.device.brandOther : r.device.brand, r.device.model].filter(Boolean).join(' ') : 'جهاز';
         const stages = ['قيد الفحص', 'بانتظار موافقة العميل', 'بانتظار قطعة غيار', 'الصيانة', 'مكتمل', 'تم التسليم'];
         const curStageIdx = stages.indexOf(r.status);
+        const pinned = (Array.isArray(r.chatterEvents) ? r.chatterEvents : []).filter(ev => ev && ev.pinned);
+        const openActs = (Array.isArray(r.activities) ? r.activities : []).filter(a => a && !a.done);
+        const activeT = (typeof getActiveBenchTimer === 'function') ? getActiveBenchTimer() : null;
+        const timerHere = Boolean(activeT && String(activeT.receiptId) === String(r.id || r.receiptNumber));
 
         return {
           title: `إيصال #${r.receiptNumber || r.id}`,
-          subtitle: `${cName} • ${cleanDate(r.receivedAt || r.date)}`,
-          badgeHtml: `<span class="status-badge ${escapeHtml(st.cls)}">${escapeHtml(r.status || 'قيد الفحص')}</span>`,
+          subtitle: `${cName} • ${cleanDate(r.receivedAt || r.date)}${r.binLocation ? ' • رف: ' + r.binLocation : ''}`,
+          badgeHtml: `<span class="status-badge ${escapeHtml(st.cls)}">${escapeHtml(r.status || 'قيد الفحص')}</span>${r.qcReport && r.qcReport.passed ? ' <span class="badge" style="background:#dcfce7;color:#166534;font-size:10px;">QC ✓</span>' : ''}`,
           fullOpenLabel: 'البطاقة الكاملة',
           onFullOpen: () => { if (typeof openReceiptDetail === 'function') openReceiptDetail(r); },
           bodyHtml: `
             <div class="odoo-chevron-bar" style="margin-bottom:12px;">
               ${stages.map((sName, si) => `<button type="button" class="odoo-chevron-step ${si === curStageIdx ? 'active' : (curStageIdx > si ? 'done' : '')}" data-sp-stage="${escapeHtml(sName)}">${escapeHtml(sName)}</button>`).join('')}
             </div>
+
+            ${pinned.length ? `
+              <div class="mpro-pinned-banner" style="margin-bottom:10px;">
+                <b style="font-size:11px;color:#92400e;">📌 مثبت:</b> ${pinned.map(p => escapeHtml(p.text)).join(' • ')}
+              </div>
+            ` : ''}
 
             <div class="odoo-split-fin-grid">
               <div class="odoo-split-fin-cell"><span>الإجمالي</span><b class="mono">${totalDue.toLocaleString()} ج.م</b></div>
@@ -540,7 +550,21 @@
               <div class="odoo-split-kv"><span>الجهاز:</span><b>${escapeHtml(devLabel)}</b></div>
               <div class="odoo-split-kv"><span>الأعطال:</span><b>${escapeHtml((r.faults || []).join('، ') || '-')}</b></div>
               <div class="odoo-split-kv"><span>الفني المسؤول:</span><b>${escapeHtml(r.technician || 'غير محدد')}</b></div>
+              <div class="odoo-split-kv"><span>الرف / الأولوية:</span><b>${escapeHtml(r.binLocation || '-')} / ${r.priority === 'vip' ? 'VIP ⭐' : (r.priority === 'urgent' ? 'مستعجل ⚡' : 'عادي')}</b></div>
               <div class="odoo-split-kv"><span>موعد التسليم المتوقع:</span><b class="mono">${escapeHtml(cleanDate(r.deliveryDate) || 'غير مجدول')}</b></div>
+            </div>
+
+            <div class="odoo-split-section">
+              <div class="odoo-split-sec-title" style="display:flex;justify-content:space-between;align-items:center;">
+                <span>الأنشطة القادمة (${openActs.length})</span>
+                <button type="button" class="btn btn-xs btn-ghost" id="splitAddActBtn" style="padding:1px 7px;font-size:10.5px;">+ نشاط</button>
+              </div>
+              ${openActs.length === 0 ? '<div style="font-size:11.5px;color:var(--ink-secondary);">لا توجد أنشطة مجدولة.</div>' : openActs.map(a => `
+                <div style="font-size:11.5px;padding:4px 0;border-bottom:1px dashed var(--line);display:flex;justify-content:space-between;">
+                  <span>⏰ ${escapeHtml(a.title)}</span>
+                  <span class="mono" style="font-size:10.5px;color:var(--ink-secondary);">${escapeHtml(a.dueDate)}</span>
+                </div>
+              `).join('')}
             </div>
 
             <div class="odoo-split-section">
@@ -554,6 +578,7 @@
           `,
           footerHtml: `
             <div style="display:flex;gap:6px;flex-wrap:wrap;width:100%;">
+              <button type="button" class="btn ${timerHere ? 'btn-red' : 'btn-green'} btn-xs" id="splitTimerBtn">${timerHere ? '⏸ إيقاف المؤقت' : '▶ مؤقت'}</button>
               ${cPhone ? `<button type="button" class="btn btn-whatsapp btn-xs" id="splitWaBtn">${WA_ICON} واتساب</button>` : ''}
               <button type="button" class="btn btn-ghost btn-xs" id="splitPrintBtn">${getSvgIcon('printer', 12)} طباعة</button>
               <button type="button" class="btn btn-ghost btn-xs" id="splitStickerBtn">${getSvgIcon('tag', 12)} ملصق</button>
@@ -571,6 +596,18 @@
                     return;
                   }
                 }
+                if (target === 'مكتمل' && (!rec.qcReport || !rec.qcReport.passed) && typeof openPostRepairQcModal === 'function') {
+                  openPostRepairQcModal(rec, async () => {
+                    rec.status = 'مكتمل';
+                    if (!rec.completedAt) rec.completedAt = new Date().toISOString();
+                    if (typeof recordReceiptStageTransition === 'function') recordReceiptStageTransition(rec, 'مكتمل', (state.user && state.user.name) || 'نظام');
+                    await saveReceiptRemote(rec);
+                    refreshDrawer();
+                    if (typeof window.updateArchiveListOnly === 'function') window.updateArchiveListOnly();
+                    showToast('تم اجتياز فحص الجودة وتحديث المرحلة إلى مكتمل', 'success');
+                  });
+                  return;
+                }
                 if (target === 'تم التسليم' && typeof openDeliverDeviceModalDirect === 'function') {
                   closeDrawer();
                   openDeliverDeviceModalDirect(rec.id || rec.receiptNumber, rec.receiptNumber);
@@ -578,6 +615,7 @@
                 }
                 const prev = rec.status;
                 rec.status = target;
+                if (typeof recordReceiptStageTransition === 'function') recordReceiptStageTransition(rec, target, (state.user && state.user.name) || 'نظام');
                 rec.updatedAt = new Date().toISOString();
                 rec.updatedBy = state.user ? state.user.name : 'نظام';
                 refreshDrawer();
@@ -604,6 +642,14 @@
                 refreshDrawer();
                 showToast('تمت إضافة الملاحظة بنجاح', 'success', 1800);
               };
+            }
+            const splitTimerBtn = panelEl.querySelector('#splitTimerBtn');
+            if (splitTimerBtn && typeof toggleBenchTimer === 'function') {
+              splitTimerBtn.onclick = () => toggleBenchTimer(rec, refreshDrawer);
+            }
+            const splitAddActBtn = panelEl.querySelector('#splitAddActBtn');
+            if (splitAddActBtn && typeof openActivitySchedulerModal === 'function') {
+              splitAddActBtn.onclick = () => openActivitySchedulerModal(rec, refreshDrawer);
             }
             const waBtn = panelEl.querySelector('#splitWaBtn');
             if (waBtn) waBtn.onclick = () => { if (typeof openWhatsapp === 'function') openWhatsapp(rec); };

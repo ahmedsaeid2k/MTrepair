@@ -913,6 +913,7 @@ function receiptToRow(d){
     PreviousReceiptID: d.previousReceiptId || '', PreviousReceiptNumber: d.previousReceiptNumber || '',
     RootReceiptID: d.rootReceiptId || '', ReIntakeReason: d.reIntakeReason || '', ServiceCycle: d.serviceCycle || 1,
     NextReceiptID: d.nextReceiptId || '', NextReceiptNumber: d.nextReceiptNumber || '',
+    OdooExtJSON: (typeof packReceiptExtJson === 'function') ? packReceiptExtJson(d) : '',
     _Rev: revVal,
     _UpdatedAt: d._UpdatedAt || d._updatedAt || d.updatedAt || d.UpdatedAt || '',
     _DeletedAt: d._DeletedAt || d._deletedAt || '',
@@ -1038,7 +1039,8 @@ function rowToReceipt(row){
         try { const p = JSON.parse(rawP); if(Array.isArray(p)) return p; } catch(e){}
       }
       return [];
-    })()
+    })(),
+    OdooExtJSON: row.OdooExtJSON || row.odooExtJSON || ''
   };
 }
 
@@ -1238,6 +1240,12 @@ function normalizeReceipt(r){
       brand: String(d.brand != null && d.brand !== '' ? d.brand : (idx === 0 && r.device ? (r.device.brand || '') : '')),
       brandOther: String(d.brandOther != null ? d.brandOther : ''),
       model: String(d.model != null ? d.model : ''),
+      imei: String(d.imei != null ? d.imei : ''),
+      lockType: String(d.lockType || 'بدون'),
+      lockPattern: String(d.lockPattern || ''),
+      specs: (d.specs && typeof d.specs === 'object') ? d.specs : { ram: '', storage: '', gpuCpu: '', charger: '' },
+      qaChecklist: (d.qaChecklist && typeof d.qaChecklist === 'object') ? d.qaChecklist : {},
+      benchLog: (d.benchLog && typeof d.benchLog === 'object') ? d.benchLog : {},
       accessories: String(d.accessories != null ? d.accessories : ''),
       password: String(d.password != null ? d.password : (idx === 0 ? pass : '')),
       faults: Array.isArray(d.faults) ? d.faults.map(String) : (typeof d.faults === 'string' ? d.faults.split('، ').filter(Boolean) : []),
@@ -1324,18 +1332,24 @@ function normalizeReceipt(r){
     r.customerApproval.notes = String(r.customerApproval.notes || '');
   }
 
+  // Unpack Odoo 20 & Maintenance Pro extended fields (backward compatible)
+  if(typeof unpackReceiptExtJson === 'function'){
+    unpackReceiptExtJson(r.OdooExtJSON || r.odooExtJSON || null, r);
+  }
+
   r._isNormalized = true;
   return r;
 }
 
 /**
  * Computes the unified total cost/due for a maintenance receipt.
- * Formula: Cost + PartsCost + OtherAccountAmount
+ * Formula: Cost + PartsCost + OtherAccountAmount (0 for customer when Under Warranty)
  * @param {object} rawR - Receipt object
  * @returns {number} Total due in EGP
  */
 function getReceiptTotalDue(rawR){
   if(!rawR) return 0;
+  if(rawR.isUnderWarranty) return 0;
   const cost = Number(rawR.cost != null ? rawR.cost : (rawR.Cost || 0));
   const partsCost = Number(rawR.partsCost != null ? rawR.partsCost : (rawR.PartsCost || 0));
   const otherAccountAmount = Number(rawR.otherAccountAmount != null ? rawR.otherAccountAmount : (rawR.OtherAccountAmount || 0));

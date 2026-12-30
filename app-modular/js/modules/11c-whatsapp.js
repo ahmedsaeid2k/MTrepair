@@ -12,6 +12,7 @@ const WA_TEMPLATE_TITLES = {
   check: 'قيد الفحص',
   await_approval: 'بانتظار موافقة العميل',
   await_parts: 'بانتظار قطعة غيار',
+  outsourced: 'لدى ورشة خارجية',
   repair: 'الصيانة',
   done: 'جاهز للاستلام',
   partial_delivery: 'تسليم جزئي',

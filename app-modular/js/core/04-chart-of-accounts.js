@@ -44,6 +44,7 @@ const DEFAULT_ACCOUNTS = [
   {Code:'51', Name:'تكلفة النشاط والمبيعات', Type:'المصروفات', ParentCode:'5', Nature:'مدين', Description:'تكلفة البضاعة المباعة وقطع الغيار', Balance:0},
   {Code:'5101', Name:'تكلفة قطع الغيار المستخدمة بالصيانة', Type:'المصروفات', ParentCode:'51', Nature:'مدين', Description:'تكلفة القطع المسحوبة للأجهزة', Balance:0},
   {Code:'5102', Name:'تكلفة البضاعة المباعة (POS)', Type:'المصروفات', ParentCode:'51', Nature:'مدين', Description:'سعر تكلفة الأصناف المباعة', Balance:0},
+  {Code:'5103', Name:'تكلفة صيانة وضمان مجاني', Type:'المصروفات', ParentCode:'51', Nature:'مدين', Description:'تكلفة قطع الغيار والعمالة المستهلكة في إصلاحات الضمان المجاني', Balance:0},
   {Code:'52', Name:'المصروفات التشغيلية والعمومية', Type:'المصروفات', ParentCode:'5', Nature:'مدين', Description:'مصاريف إدارة وتشغيل مركز الصيانة', Balance:0},
   {Code:'5201', Name:'إيجار المقر ومركز الصيانة', Type:'المصروفات', ParentCode:'52', Nature:'مدين', Description:'إيجار المحل أو مركز الصيانة', Balance:0},
   {Code:'5202', Name:'الكهرباء والمياه والإنترنت والمرافق', Type:'المصروفات', ParentCode:'52', Nature:'مدين', Description:'فواتير المرافق الشهرية', Balance:0},
@@ -1512,6 +1513,29 @@ async function postReceiptDeliveryRevenue(receipt, forcedDeposit, forcedRemainin
     return null;
   }
 
+  if (receipt.isUnderWarranty) {
+    // Under warranty: zero customer revenue; record internal warranty cost (5103) if not already posted
+    const wCost = round2(Number(receipt.partsBuyCost || 0) + Number((receipt.outsource && receipt.outsource.outsourceCost) || 0));
+    const alreadyWarPosted = state.journalEntries.some(e =>
+      (e.ReferenceType === 'Receipt_Warranty_Cost' || e.ReferenceType === 'Receipt_Parts') &&
+      (String(e.ReferenceID) === String(receipt.id) || String(e.ReferenceID).startsWith(String(receipt.id) + '_'))
+    );
+    if (wCost > 0 && !alreadyWarPosted) {
+      const rNumW = receipt.receiptNumber || receipt.id;
+      const custNameW = (receipt.customer && receipt.customer.name) ? receipt.customer.name : (receipt.CustomerName || 'عميل');
+      return recordAutoJournalEntry(
+        `تكلفة صيانة تحت الضمان المجاني إيصال #${rNumW} - ${custNameW}`,
+        'Receipt_Warranty_Cost',
+        String(receipt.id),
+        [
+          { AccountCode: '5103', AccountName: 'تكلفة صيانة وضمان مجاني', Debit: wCost, Credit: 0, Notes: `تحمل تكلفة ضمان إيصال #${rNumW}` },
+          { AccountCode: '1104', AccountName: 'مخزون البضائع وقطع الغيار', Debit: 0, Credit: wCost, Notes: `صرف قطع ضمان إيصال #${rNumW}` }
+        ]
+      );
+    }
+    return null;
+  }
+
   const cost = Number(receipt.cost || 0);
   const partsCost = Number(receipt.partsCost || 0);
   const otherCost = Number(receipt.otherAccountAmount || 0);
@@ -1593,11 +1617,50 @@ async function deductReceiptPartsDelta(receipt){
   }
   const newlyDeducted = [];
   let totalCost = 0;
+  let totalRecycledVal = 0;
   for (const p of receipt.partsList) {
     if (!p || p.isStockDeducted) continue;
-    const itemId = p.itemId || p.id;
+    const opType = String(p.opType || 'add').toLowerCase();
     const qty = Math.max(0, Number(p.qty || 1));
-    if (!itemId || qty <= 0) continue;
+    if (qty <= 0) continue;
+
+    if (opType === 'remove') {
+      p.isStockDeducted = true;
+      continue;
+    }
+
+    if (opType === 'recycle') {
+      const valCost = Number(p.valuationCost != null ? p.valuationCost : (p.costPrice || 0)) || 0;
+      const itemId = p.itemId || p.id;
+      let invItem = itemId ? (state.inventory || []).find(x => String(x.ID) === String(itemId)) : null;
+      if (invItem) {
+        invItem.Quantity = round2(Number(invItem.Quantity || 0) + qty);
+      } else if (Array.isArray(state.inventory)) {
+        const newId = 'recyc_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+        invItem = {
+          ID: newId,
+          Name: p.name || 'قطعة تدوير / تقطيع',
+          Category: 'صيانة',
+          SubCategory: 'تقطيع / Donor',
+          Warehouse: 'قطع مستعملة / تدوير',
+          Quantity: qty,
+          MinStock: 1,
+          PurchasePrice: valCost,
+          SellPrice: round2(valCost * 1.5),
+          Unit: 'قطعة',
+          CompatibleModels: (receipt.device && receipt.device.model) || '',
+          Notes: `مستخلصة من إيصال #${receipt.receiptNumber || receipt.id}`
+        };
+        state.inventory.push(invItem);
+        p.itemId = newId;
+      }
+      p.isStockDeducted = true;
+      totalRecycledVal = round2(totalRecycledVal + (valCost * qty));
+      continue;
+    }
+
+    const itemId = p.itemId || p.id;
+    if (!itemId) continue;
     const invItem = (state.inventory || []).find(x => String(x.ID) === String(itemId));
     const unitCost = Number(p.costPrice != null ? p.costPrice : (p.purchasePrice != null ? p.purchasePrice : (invItem ? invItem.PurchasePrice : 0))) || 0;
     if (invItem) {
@@ -1608,23 +1671,37 @@ async function deductReceiptPartsDelta(receipt){
     newlyDeducted.push({ itemId, qty, costPrice: unitCost, name: p.name || (invItem ? invItem.Name : '') });
     totalCost = round2(totalCost + (unitCost * qty));
   }
-  if (newlyDeducted.length > 0) {
+  if (newlyDeducted.length > 0 || totalRecycledVal > 0) {
     setCache('inventory', state.inventory);
+    const rNum = receipt.receiptNumber || receipt.id;
     if (totalCost > 0) {
-      const rNum = receipt.receiptNumber || receipt.id;
       const refId = `${receipt.id}_parts_${Date.now()}`;
+      const isWar = Boolean(receipt.isUnderWarranty);
+      const debitCode = isWar ? '5103' : '5101';
+      const debitName = isWar ? 'تكلفة صيانة وضمان مجاني' : 'تكلفة قطع الغيار المستخدمة بالصيانة';
       await recordAutoJournalEntry(
-        `تكلفة قطع غيار صيانة (إيصال #${rNum})`,
-        'Receipt_Parts',
+        `${isWar ? 'تكلفة قطع غيار تحت الضمان' : 'تكلفة قطع غيار صيانة'} (إيصال #${rNum})`,
+        isWar ? 'Receipt_Warranty_Cost' : 'Receipt_Parts',
         refId,
         [
-          { AccountCode: '5101', AccountName: 'تكلفة قطع الغيار المستخدمة بالصيانة', Debit: totalCost, Credit: 0, Notes: `تكلفة قطع غيار إيصال #${rNum}` },
+          { AccountCode: debitCode, AccountName: debitName, Debit: totalCost, Credit: 0, Notes: `تكلفة قطع غيار إيصال #${rNum}` },
           { AccountCode: '1104', AccountName: 'مخزون البضائع وقطع الغيار', Debit: 0, Credit: totalCost, Notes: `صرف قطع صيانة إيصال #${rNum}` }
         ]
       ).catch(e => { console.warn('[deductReceiptPartsDelta] COGS journal error:', e.message); });
     }
+    if (totalRecycledVal > 0) {
+      await recordAutoJournalEntry(
+        `إضافة قطع تدوير/تقطيع للمخزن (إيصال #${rNum})`,
+        'Receipt_Recycle',
+        `${receipt.id}_recycle_${Date.now()}`,
+        [
+          { AccountCode: '1104', AccountName: 'مخزون البضائع وقطع الغيار', Debit: totalRecycledVal, Credit: 0, Notes: `تقييم قطع تدوير إيصال #${rNum}` },
+          { AccountCode: '5101', AccountName: 'تكلفة قطع الغيار المستخدمة بالصيانة', Debit: 0, Credit: totalRecycledVal, Notes: `تخفيض تكلفة بتدوير قطع إيصال #${rNum}` }
+        ]
+      ).catch(e => { console.warn('[deductReceiptPartsDelta] Recycle journal error:', e.message); });
+    }
   }
-  return { deducted: newlyDeducted, totalCost };
+  return { deducted: newlyDeducted, totalCost, totalRecycledVal };
 }
 if (typeof window !== 'undefined') window.deductReceiptPartsDelta = deductReceiptPartsDelta;
 

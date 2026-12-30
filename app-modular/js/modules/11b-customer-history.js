@@ -210,6 +210,25 @@ function openReIntakeDeviceModal(previousReceipt){
         </div>
       </div>
 
+      <!-- Comeback Root Cause Classifier (for FTFR & Commission Clawback) -->
+      <div class="field" id="reIntakeComebackBox" style="margin-bottom:12px;background:rgba(239,68,68,0.05);border:1px solid rgba(239,68,68,0.25);border-radius:var(--radius-sm);padding:10px 12px;">
+        <label style="font-weight:800;font-size:12px;color:#b91c1c;margin-bottom:6px;display:block;">تصنيف سبب العودة الإلزامي (لمؤشر الجودة FTFR وحساب العمولات):</label>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));gap:6px;font-size:11.5px;">
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;margin:0;background:var(--paper2);padding:6px 8px;border-radius:6px;border:1px solid var(--line);">
+            <input type="radio" name="reIntakeComebackType" value="tech_fault" checked style="width:auto;margin:0;">
+            <span><b>عيب شغل فني</b> (يؤثر على FTFR)</span>
+          </label>
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;margin:0;background:var(--paper2);padding:6px 8px;border-radius:6px;border:1px solid var(--line);">
+            <input type="radio" name="reIntakeComebackType" value="part_defect" style="width:auto;margin:0;">
+            <span><b>عيب قطعة غيار مورد</b> (ضمان مورد)</span>
+          </label>
+          <label style="display:flex;align-items:center;gap:5px;cursor:pointer;margin:0;background:var(--paper2);padding:6px 8px;border-radius:6px;border:1px solid var(--line);">
+            <input type="radio" name="reIntakeComebackType" value="new_fault_or_misuse" style="width:auto;margin:0;">
+            <span><b>عطل جديد / سوء استخدام</b></span>
+          </label>
+        </div>
+      </div>
+
       <!-- Faults Selection -->
       <div class="field" style="margin-bottom:12px;">
         <label style="font-weight:800;">الأعطال المرصودة في هذه الدورة</label>
@@ -314,6 +333,12 @@ function openReIntakeDeviceModal(previousReceipt){
     const cost = Number(costInp.value || 0);
     const deposit = Number(overlay.querySelector('#reIntakeDeposit').value || 0);
 
+    const comebackRadio = overlay.querySelector('input[name="reIntakeComebackType"]:checked');
+    const comebackType = (reason === 'ضمان / صيانة راجعة')
+      ? (comebackRadio ? comebackRadio.value : 'tech_fault')
+      : 'new_fault_or_misuse';
+    const isWarrantyReturn = (reason === 'ضمان / صيانة راجعة');
+
     const selectedFaults = [];
     overlay.querySelectorAll('#reIntakeFaultChips .chip.sel').forEach(c => selectedFaults.push(c.dataset.f));
 
@@ -353,7 +378,11 @@ function openReIntakeDeviceModal(previousReceipt){
         previousReceiptNumber: previousReceipt.receiptNumber,
         rootReceiptId: rootId,
         reIntakeReason: reason,
+        comebackType: comebackType,
+        isUnderWarranty: isWarrantyReturn,
+        priority: isWarrantyReturn ? 'urgent' : 'normal',
         serviceCycle: cycleCount,
+        stageHistory: [{ stage: 'قيد الفحص', at: now.toISOString(), by: (state.user && state.user.name) || 'نظام' }],
         nextReceiptId: '',
         nextReceiptNumber: '',
         maintenanceHistory: [],

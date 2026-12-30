@@ -1440,12 +1440,16 @@ function openMonthlyPayrollModal(onDone = null){
 
     const suggestedPurDeduct = balances.purchasesBalance; // Default: deduct unpaid purchases
     const baseSal = Number(u.Salary || 0);
+    const pendingCommMap = (state.pendingTechCommissions && Object.keys(state.pendingTechCommissions).length)
+      ? state.pendingTechCommissions
+      : (typeof getCache === 'function' ? (getCache('pending_tech_commissions', {}) || {}) : {});
+    const pendingComm = Number(pendingCommMap[u.Name] || 0);
 
     return {
       name: u.Name,
       role: u.Role,
       baseSalary: baseSal,
-      bonus: 0,
+      bonus: pendingComm,
       penalties: 0,
       advDeduct: suggestedAdvDeduct,
       purDeduct: suggestedPurDeduct,

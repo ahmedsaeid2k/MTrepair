@@ -657,8 +657,52 @@ function stepDevice(body,d){
             <input id="devPassword" type="password" placeholder="باسورد الجهاز للفحص..." value="${escapeHtml(currDev.password||'')}" style="flex:1;">
             <button type="button" class="btn btn-ghost btn-xs" id="toggleDevPassBtn" title="إظهار/إخفاء" aria-label="إظهار أو إخفاء كلمة المرور">${getSvgIcon('eye', 14)}</button>
           </div>
-          <div style="font-size:10px;color:var(--ink-secondary);margin-top:3px;">لا يُخزَّن حساب iCloud/Google — يُنصح بإزالة القفل مؤقتاً</div>
+          <div style="font-size:10px;color:var(--ink-secondary);margin-top:3px;">لا يُخزَّن حساب iCloud/Google — يُمسح تلقائياً فور التسليم حمايةً للخصوصية</div>
         </div>
+      </div>
+
+      <!-- 3x3 Interactive Pattern Lock Canvas (shown when lockType === 'نمط') -->
+      <div id="devPatternWrap" style="display:${currDev.lockType === 'نمط' ? 'block' : 'none'};margin-top:8px;padding:10px 12px;background:var(--paper2);border:1.5px solid var(--primary);border-radius:var(--radius-sm);">
+        <div id="devPatternCanvasSlot"></div>
+      </div>
+
+      <!-- Hardware Specs Fingerprint (Laptop / Desktop) + Workshop Bin & Priority -->
+      <div id="devHwSpecsBox" style="display:${(currDev.category === 'لابتوب' || currDev.category === 'كمبيوتر مكتبي') ? 'block' : 'none'};margin-top:10px;padding:10px 12px;background:var(--paper2);border:1px solid var(--line);border-radius:var(--radius-sm);">
+        <div style="font-size:11.5px;font-weight:800;color:var(--ink);margin-bottom:6px;display:flex;align-items:center;gap:5px;">
+          ${getSvgIcon('laptop', 14)} <span>بصمة مواصفات الهاردوير (لمنع نزاعات تبديل الرامات والهارد والشاحن)</span>
+        </div>
+        <div class="grid4" style="gap:8px;">
+          <div class="field" style="margin:0;"><label style="font-size:10.5px;">الرامات (RAM)</label><input id="devSpecRam" value="${escapeHtml((currDev.specs && currDev.specs.ram) || '')}" placeholder="مثال: 16GB DDR4"></div>
+          <div class="field" style="margin:0;"><label style="font-size:10.5px;">التخزين / SSD + السيريال</label><input id="devSpecStorage" value="${escapeHtml((currDev.specs && currDev.specs.storage) || '')}" placeholder="مثال: 512GB NVMe Samsung"></div>
+          <div class="field" style="margin:0;"><label style="font-size:10.5px;">المعالج / كارت الشاشة</label><input id="devSpecCpu" value="${escapeHtml((currDev.specs && currDev.specs.gpuCpu) || '')}" placeholder="مثال: i7-11800H / RTX 3050"></div>
+          <div class="field" style="margin:0;"><label style="font-size:10.5px;">الشاحن (القدرة/السيريال)</label><input id="devSpecCharger" value="${escapeHtml((currDev.specs && currDev.specs.charger) || '')}" placeholder="مثال: أصلي 130W"></div>
+        </div>
+      </div>
+
+      <div class="grid3" style="margin-top:10px;gap:8px;">
+        <div class="field" style="margin:0;">
+          <label>موقع التخزين / رقم الرف أو الدرج (Bin)</label>
+          <input id="devBinLocation" value="${escapeHtml(d.binLocation || '')}" placeholder="مثال: B-12 أو درج-3" class="mono">
+        </div>
+        <div class="field" style="margin:0;">
+          <label>الأولوية بالورشة</label>
+          <select id="devPriority">
+            <option value="normal" ${(d.priority || 'normal') === 'normal' ? 'selected' : ''}>عادي</option>
+            <option value="urgent" ${d.priority === 'urgent' ? 'selected' : ''}>مستعجل (أولوية عالية)</option>
+            <option value="vip" ${d.priority === 'vip' ? 'selected' : ''}>VIP / عميل مميز</option>
+          </select>
+        </div>
+        <div class="field" style="margin:0;">
+          <label>فريق التخصص (Odoo 20 Team)</label>
+          <select id="devRepairTeam">
+            ${(typeof DEFAULT_REPAIR_TEAMS !== 'undefined' ? DEFAULT_REPAIR_TEAMS : []).map(tm => `<option value="${escapeHtml(tm.id)}" ${(d.team || (typeof inferRepairTeam === 'function' ? inferRepairTeam(currDev, currDev.faults, d.status) : 'board_hw')) === tm.id ? 'selected' : ''}>${escapeHtml(tm.label)}</option>`).join('')}
+          </select>
+        </div>
+      </div>
+
+      <!-- Pre-Intake Functional QA Checklist -->
+      <div id="devPreQaChecklistSlot" style="margin-top:12px;">
+        ${typeof renderPreIntakeChecklistHtml === 'function' ? renderPreIntakeChecklistHtml(currDev.category, currDev.qaChecklist || d.qaChecklist) : ''}
       </div>
 
       <!-- Device Intake Photos & Visual Condition Inspection -->
@@ -673,12 +717,15 @@ function stepDevice(body,d){
               </span>
             </div>
             <div style="font-size:11px;color:var(--ink-secondary);margin-top:2px;">
-              وثق حالة الشاشة، الخدوش السابقة، والكسور لحماية المركز والعميل قبل الفتح والإصلاح.
+              وثق حالة الشاشة، الخدوش السابقة، والكسور — أو استخدم الذكاء الاصطناعي لقراءة الموديل والسيريال/IMEI من صورة ظهر الجهاز.
             </div>
           </div>
           <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
             <input type="file" id="intakeCameraInput" accept="image/*" capture="environment" style="display:none;">
             <input type="file" id="intakeGalleryInput" accept="image/*" multiple style="display:none;">
+            <button type="button" class="btn btn-xs" id="intakeAiOcrBtn" style="background:linear-gradient(135deg,#7c3aed,#6d28d9);color:#fff;border:none;font-weight:800;" title="قراءة الماركة والموديل والسيريال/IMEI تلقائياً من صورة الجهاز (Approval-Before-Apply)">
+              ${getSvgIcon("chart", 13)} قراءة السيريال/IMEI (AI)
+            </button>
             <button type="button" class="btn btn-primary btn-xs" id="triggerIntakeCameraBtn" style="font-weight:700;">
               ${getSvgIcon("camera", 14)} فتح الكاميرا
             </button>
@@ -751,6 +798,21 @@ function stepDevice(body,d){
         currDev.brand = '';
       }
       fillBrands();
+      const specsBox = document.getElementById('devHwSpecsBox');
+      if(specsBox) specsBox.style.display = (currDev.category === 'لابتوب' || currDev.category === 'كمبيوتر مكتبي') ? 'block' : 'none';
+      const qaSlot = document.getElementById('devPreQaChecklistSlot');
+      if(qaSlot && typeof renderPreIntakeChecklistHtml === 'function'){
+        if(!currDev.qaChecklist || typeof currDev.qaChecklist !== 'object') currDev.qaChecklist = {};
+        qaSlot.innerHTML = renderPreIntakeChecklistHtml(currDev.category, currDev.qaChecklist);
+        if(typeof bindPreIntakeChecklist === 'function'){
+          bindPreIntakeChecklist(qaSlot, currDev.qaChecklist, () => { d.qaChecklist = currDev.qaChecklist; triggerDraftAutosave(false); });
+        }
+      }
+      const teamSel = document.getElementById('devRepairTeam');
+      if(teamSel && typeof inferRepairTeam === 'function'){
+        teamSel.value = inferRepairTeam(currDev, currDev.faults, d.status);
+        d.team = teamSel.value;
+      }
       triggerDraftAutosave(false);
     };
   }
@@ -815,6 +877,7 @@ function stepDevice(body,d){
             d.cost = 0;
             d.deposit = 0;
             d.inspectionFee = 0;
+            d.isUnderWarranty = true;
             d.reIntakeReason = 'صيانة تحت ضمان مبيعات المركز';
             d.warrantyNotes = `جهاز تحت الضمان من مبيعات المركز (سيريال: ${serialMatch.Serial})`;
             showToast('تم تعيين الإيصال تحت الضمان وتصفير رسوم الفحص', 'success');
@@ -1002,6 +1065,72 @@ function stepDevice(body,d){
     };
   });
 
+  // Bind Pre-Intake Functional QA Checklist & Pattern Lock 3x3 Canvas & AI Vision OCR
+  if(!currDev.qaChecklist || typeof currDev.qaChecklist !== 'object') currDev.qaChecklist = {};
+  const qaSlotInit = document.getElementById('devPreQaChecklistSlot');
+  if(qaSlotInit && typeof bindPreIntakeChecklist === 'function'){
+    bindPreIntakeChecklist(qaSlotInit, currDev.qaChecklist, () => {
+      if(activeIdx === 0) d.qaChecklist = currDev.qaChecklist;
+      triggerDraftAutosave(false);
+    });
+  }
+
+  const lockTypeEl = document.getElementById('devLockType');
+  const patWrap = document.getElementById('devPatternWrap');
+  const patSlot = document.getElementById('devPatternCanvasSlot');
+  const refreshPatternCanvas = () => {
+    if(!lockTypeEl || !patWrap || !patSlot) return;
+    const isPat = lockTypeEl.value === 'نمط';
+    patWrap.style.display = isPat ? 'block' : 'none';
+    if(isPat && typeof mountPatternLockCanvas === 'function'){
+      mountPatternLockCanvas(patSlot, currDev.lockPattern || '', (seqStr) => {
+        currDev.lockPattern = seqStr;
+        triggerDraftAutosave(false);
+      });
+    }
+  };
+  if(lockTypeEl){ lockTypeEl.onchange = () => { currDev.lockType = lockTypeEl.value; refreshPatternCanvas(); triggerDraftAutosave(false); }; }
+  refreshPatternCanvas();
+
+  const ocrBtn = document.getElementById('intakeAiOcrBtn');
+  if(ocrBtn){
+    ocrBtn.onclick = () => {
+      const photos = Array.isArray(currDev.photos) ? currDev.photos : [];
+      if(!photos.length){
+        showToast('التقط أو ارفع صورة لظهر الجهاز أو السيريال أولاً ثم اضغط قراءة بالذكاء الاصطناعي', 'info');
+        return;
+      }
+      const targetPhoto = photos.find(p => p.angle === 'ظهر وسيريال الجهاز') || photos[photos.length - 1];
+      if(typeof openAiIntakeOcrApprovalModal === 'function'){
+        openAiIntakeOcrApprovalModal(targetPhoto.thumb || targetPhoto.url, (extracted) => {
+          if(extracted.category && devCatEl){
+            devCatEl.value = extracted.category;
+            devCatEl.dispatchEvent(new Event('change'));
+          }
+          if(extracted.brand && devBrandEl){
+            const opts = Array.from(devBrandEl.options).map(o => o.value);
+            if(opts.includes(extracted.brand)){
+              devBrandEl.value = extracted.brand;
+            } else {
+              devBrandEl.value = 'أخرى';
+              if(devBrandOtherEl) devBrandOtherEl.value = extracted.brand;
+            }
+            devBrandEl.dispatchEvent(new Event('change'));
+          }
+          if(extracted.model && devModelInp){
+            devModelInp.value = extracted.model + (extracted.serial && !String(extracted.model).includes(extracted.serial) ? (' — SN:' + extracted.serial) : '');
+            checkWarranty();
+          }
+          if(extracted.imei && imeiInp){
+            imeiInp.value = String(extracted.imei).replace(/\D/g, '').slice(0, 15);
+            validateImeiHint();
+          }
+          triggerDraftAutosave(true);
+        });
+      }
+    };
+  }
+
   function collectActiveDeviceFromDom(){
     const catEl = document.getElementById('devCat');
     const brandEl = document.getElementById('devBrand');
@@ -1011,6 +1140,9 @@ function stepDevice(body,d){
     const passEl = document.getElementById('devPassword');
     const imeiEl = document.getElementById('devImei');
     const lockEl = document.getElementById('devLockType');
+    const binEl = document.getElementById('devBinLocation');
+    const prioEl = document.getElementById('devPriority');
+    const teamEl = document.getElementById('devRepairTeam');
 
     if(catEl) currDev.category = catEl.value;
     if(brandEl) currDev.brand = brandEl.value;
@@ -1020,7 +1152,17 @@ function stepDevice(body,d){
     if(passEl) currDev.password = passEl.value.trim();
     if(imeiEl) currDev.imei = imeiEl.value.replace(/\D/g, '').slice(0, 15);
     if(lockEl) currDev.lockType = lockEl.value;
+    currDev.specs = {
+      ram: (document.getElementById('devSpecRam')?.value || '').trim(),
+      storage: (document.getElementById('devSpecStorage')?.value || '').trim(),
+      gpuCpu: (document.getElementById('devSpecCpu')?.value || '').trim(),
+      charger: (document.getElementById('devSpecCharger')?.value || '').trim()
+    };
+    if(binEl) d.binLocation = binEl.value.trim();
+    if(prioEl) d.priority = prioEl.value;
+    if(teamEl) d.team = teamEl.value;
     currDev.photos = currDev.photos || [];
+    if(activeIdx === 0) d.qaChecklist = currDev.qaChecklist || {};
 
     // Sync global summary fields safely without clobbering other devices
     d.password = (d.devices[0] && d.devices[0].password) || '';
@@ -1242,12 +1384,23 @@ function stepFaults(body,d){
         <textarea id="faultNotes" placeholder="اكتب شكوى العميل بالتفصيل أو أي ملاحظات ظاهرية خاصة بهذا الجهاز...">${escapeHtml(currDev.faultNotes||'')}</textarea>
       </div>
 
-      <div class="field">
-        <label>الفني المسؤول عن الصيانة</label>
-        <select id="techSelect">
-          <option value="">-- اختر فني متخصص --</option>
-          ${state.technicians.map(t=>`<option value="${escapeHtml(t)}" ${t===(currDev.technician||d.technician)?'selected':''}>${escapeHtml(t)}</option>`).join('')}
-        </select>
+      <div class="grid2" style="gap:10px;">
+        <div class="field">
+          <label>الفني المسؤول عن الصيانة (مع مؤشر ضغط العمل اللحظي)</label>
+          <select id="techSelect">
+            <option value="">-- اختر فني متخصص --</option>
+            ${state.technicians.map(t=>{
+              const activeJobs = (state.receipts || []).filter(r => r && r.technician === t && r.status !== 'تم التسليم' && r.status !== 'مكتمل' && r.status !== 'ملغي' && r.status !== 'رفض العميل' && r.status !== 'تعذرت الصيانة');
+              const hrs = activeJobs.reduce((s, x) => s + Number(x.estimatedHours || 2), 0);
+              const loadTag = activeJobs.length > 0 ? ` — ${activeJobs.length} أجهزة (${hrs} س)` : ' — متاح';
+              return `<option value="${escapeHtml(t)}" ${t===(currDev.technician||d.technician)?'selected':''}>${escapeHtml(t)}${escapeHtml(loadTag)}</option>`;
+            }).join('')}
+          </select>
+        </div>
+        <div class="field">
+          <label>الساعات التقديرية للإصلاح (لجدولة السعة Gantt)</label>
+          <input id="draftEstHours" type="number" min="0.5" max="40" step="0.5" class="mono" value="${Number(d.estimatedHours || (typeof estimateRepairHours === 'function' ? estimateRepairHours(currDev, currDev.faults) : 2))}">
+        </div>
       </div>
     </div>
   `;
@@ -1256,6 +1409,11 @@ function stepFaults(body,d){
     currDev.faultNotes = document.getElementById('faultNotes').value.trim();
     const tech = document.getElementById('techSelect').value;
     currDev.technician = tech;
+    const estH = document.getElementById('draftEstHours');
+    if(estH) d.estimatedHours = Math.max(0.5, Number(estH.value) || 2);
+    if(typeof inferRepairTeam === 'function' && !d.team){
+      d.team = inferRepairTeam(currDev, currDev.faults, d.status);
+    }
     // Only sync root summary technician from device #0 so switching tabs never clobbers device #0's tech
     if(activeIdx === 0 || !d.technician){
       d.technician = tech;
@@ -1786,12 +1944,19 @@ function stepReview(body,d){
           </div>
         </div>
       ` : ''}
-      <!-- Reception Anti-Dispute Disclaimer Check -->
+      <!-- Reception Anti-Dispute Disclaimer, High-Risk Waiver & Digital Signature -->
       <div style="margin-top:12px;background:rgba(245,158,11,0.06);border:1px solid rgba(245,158,11,0.3);border-radius:var(--radius-sm);padding:10px 12px;">
         <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:12px;line-height:1.5;color:var(--ink);margin:0;">
           <input type="checkbox" id="intakeDisclaimerChk" ${d.disclaimerAcceptedAt ? 'checked' : ''} style="margin-top:3px;width:16px;height:16px;flex-shrink:0;">
           <span>اطّلع العميل ووافق على شروط الفحص وإخلاء المسؤولية عن البيانات وحسابات iCloud/Google ومدة الاحتفاظ بالجهاز (+30 يوماً بعد الإخطار بالجاهزية).</span>
         </label>
+        ${(typeof isHighRiskIntake === 'function' && isHighRiskIntake(d.faults, d.faultNotes, d.qaChecklist)) ? `
+          <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:12px;line-height:1.5;color:#991b1b;background:#fef2f2;border:1px solid #fca5a5;border-radius:6px;padding:8px 10px;margin:8px 0 0 0;font-weight:700;">
+            <input type="checkbox" id="intakeHighRiskWaiverChk" ${d.highRiskWaiverAccepted ? 'checked' : ''} style="margin-top:3px;width:16px;height:16px;flex-shrink:0;">
+            <span>إقرار مخاطرة فتح جهاز حساس (فاصل باور / سوائل / مفتوح سابقاً): أُقر بعلمي أن الجهاز قد يتأثر أو يتعذر إرجاعه لحالته السابقة بمجرد فك البوردة أو تنظيف الأكسدة دون مسؤولية على المركز.</span>
+          </label>
+        ` : ''}
+        <div id="intakeCustomerSigSlot" style="margin-top:10px;"></div>
       </div>
     </div>
     <div class="actions-row" style="flex-wrap:wrap;margin-top:20px;gap:10px;">
@@ -1808,6 +1973,14 @@ function stepReview(body,d){
   const revPhotosGrid = document.getElementById('reviewPhotosGrid');
   if(revPhotosGrid && d.photos && d.photos.length > 0){
     renderDevicePhotosThumbnails(d.photos, revPhotosGrid, { canDelete: false });
+  }
+
+  const sigSlot = document.getElementById('intakeCustomerSigSlot');
+  if(sigSlot && typeof mountSignaturePad === 'function'){
+    mountSignaturePad(sigSlot, d.customerSignature || '', (dataUrl) => {
+      d.customerSignature = dataUrl;
+      triggerDraftAutosave(false);
+    }, { label: 'توقيع العميل الرقمي على الإيصال والشروط (يُطبع على نسخة المركز)', height: 95 });
   }
 
   const addDevRevBtn = document.getElementById('addDeviceFromReviewBtn');
@@ -1878,6 +2051,10 @@ function stepReview(body,d){
     if(discChk && discChk.checked){
       if(!d.disclaimerAcceptedAt) d.disclaimerAcceptedAt = new Date().toISOString();
       d.disclaimerBy = (state.user && state.user.name) || 'نظام';
+    }
+    const riskChk = document.getElementById('intakeHighRiskWaiverChk');
+    if(riskChk){
+      d.highRiskWaiverAccepted = !!riskChk.checked;
     }
     saveReceipt(d, printA5, sendWa, printSticker);
   };

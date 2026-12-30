@@ -1,7 +1,10 @@
-/* ---------------- Print A5 Single Sheet Guarantee ---------------- */
+/* ---------------- Print A5 Single Sheet Guarantee + Dedicated Technical Work Order (Fixes Bug #2) ---------------- */
 function openReceiptPrint(rawR, kind){
   if(!rawR) return;
   const r = (typeof normalizeReceipt === 'function') ? (normalizeReceipt(rawR) || rawR) : rawR;
+  if(kind === 'workorder'){
+    return openTechnicalWorkOrderPrint(r);
+  }
   // 1. Clean previous print styles and mounts
   const oldMount = document.getElementById('printMount');
   if(oldMount) oldMount.remove();
@@ -169,6 +172,15 @@ function openReceiptPrint(rawR, kind){
             <td style="width:14%;padding:1px 2px;background:#f1f5f9;font-weight:bold;border:1px solid #cbd5e1;">الهاتف</td>
             <td class="mono" style="padding:1px 2px;border:1px solid #cbd5e1;font-weight:900;font-size:9px;direction:ltr;text-align:right;">${phoneVal}</td>
           </tr>
+          ${(!isCust && (r.binLocation || (r.device && r.device.specs && Object.values(r.device.specs).some(Boolean)))) ? `
+          <tr>
+            <td style="padding:1px 2px;background:#f1f5f9;font-weight:bold;border:1px solid #cbd5e1;">الرف / مواصفات</td>
+            <td colspan="3" style="padding:1px 2px;border:1px solid #cbd5e1;font-size:6.8px;">
+              ${r.binLocation ? `<b>رف: ${escapeHtml(r.binLocation)}</b> ` : ''}
+              ${(r.device && r.device.specs) ? [r.device.specs.ram ? 'RAM:' + r.device.specs.ram : '', r.device.specs.storage ? 'SSD:' + r.device.specs.storage : '', r.device.specs.cpuGpu ? 'CPU:' + r.device.specs.cpuGpu : '', r.device.specs.charger ? 'شاحن:' + r.device.specs.charger : ''].filter(Boolean).map(escapeHtml).join(' | ') : ''}
+            </td>
+          </tr>
+          ` : ''}
         </table>
 
         <!-- Device & Fault Info -->
@@ -243,9 +255,9 @@ function openReceiptPrint(rawR, kind){
         `}
 
         <!-- Spare Parts Info if any -->
-        ${(Array.isArray(r.partsList) && r.partsList.length > 0) ? `
+        ${(Array.isArray(r.partsList) && r.partsList.filter(p => (p.opType || 'add') === 'add').length > 0) ? `
           <div style="font-size:6.5px;background:#f5f3ff;border:1px solid #ddd6fe;border-radius:2px;padding:1.5px 3px;margin-bottom:1.5px;color:#5b21b6;">
-            <b>قطع الغيار المستبدلة:</b> ${r.partsList.map(p => `${escapeHtml(p.name||'قطعة')} (${Number(p.qty||1)}) [${escapeHtml(p.qualityTier||'فرز أول')} • ${p.warrantyDays ? p.warrantyDays+' يوم' : 'بدون ضمان'}]`).join(' • ')}
+            <b>قطع الغيار المستبدلة:</b> ${r.partsList.filter(p => (p.opType || 'add') === 'add').map(p => `${escapeHtml(p.name||'قطعة')} (${Number(p.qty||1)})${p.partSerial ? ' [S/N:' + escapeHtml(p.partSerial) + ']' : ''} [${escapeHtml(p.qualityTier||'فرز أول')} • ${p.warrantyDays ? p.warrantyDays+' يوم' : 'بدون ضمان'}]`).join(' • ')}
           </div>
         ` : ''}
 
@@ -291,7 +303,12 @@ function openReceiptPrint(rawR, kind){
             <div>توقيع المستلم: <b>${escapeHtml(r.updatedBy || r.createdBy || state.user?.name || 'الموظف')}</b></div>
             <div>ختم المركز: [ .................... ]</div>
           ` : `
-            <div>إقرار وتوقيع العميل: ..........................</div>
+            <div style="display:flex;align-items:center;gap:4px;">
+              <span>إقرار وتوقيع العميل:</span>
+              ${(r.customerSignature && String(r.customerSignature).startsWith('data:image/'))
+                ? `<img src="${r.customerSignature}" alt="توقيع العميل" style="height:18px;max-width:65px;object-fit:contain;border-bottom:1px solid #94a3b8;">`
+                : '..........................'}
+            </div>
             <div>التاريخ: ${cleanDate(r.date)}</div>
           `}
         </div>
@@ -347,6 +364,122 @@ function openReceiptPrint(rawR, kind){
       return;
     }
     setTimeout(cleanupA5, 15000);
+  }, 150);
+}
+
+/* ---------------- Dedicated Technical Workshop Work Order Print (No Prices / Shows Pattern & QA) ---------------- */
+function openTechnicalWorkOrderPrint(r){
+  const oldMount = document.getElementById('printMount');
+  if(oldMount) oldMount.remove();
+  const oldStyle = document.getElementById('dynamicA5ReceiptStyle');
+  if(oldStyle) oldStyle.remove();
+
+  document.body.classList.remove('printing-sticker','printing-pos-receipt','printing-quotation-doc','printing-voucher','printing-barcode-studio');
+  document.body.classList.add('printing-a5-receipt');
+
+  const woStyle = document.createElement('style');
+  woStyle.id = 'dynamicA5ReceiptStyle';
+  woStyle.innerHTML = `
+    @media print {
+      @page { size: A5 portrait !important; margin: 5mm !important; }
+      body.printing-a5-receipt #app, body.printing-a5-receipt .sidebar, body.printing-a5-receipt .top-header, body.printing-a5-receipt #toastContainer, body.printing-a5-receipt .modal-overlay { display:none !important; }
+      body.printing-a5-receipt #printMount { display:block !important; width:100% !important; background:#fff !important; color:#000 !important; }
+    }
+  `;
+  document.head.appendChild(woStyle);
+
+  const dev = r.device || {};
+  const specs = dev.specs || {};
+  const bl = dev.benchLog || {};
+  const qa = dev.qaChecklist || {};
+  const qaEntries = Object.entries(qa).map(([k, v]) => `${k}: ${v === 'pass' ? '✓' : (v === 'fail' ? '✗' : '?')}`).join(' • ');
+  const patternSvg = (dev.lockPattern && typeof renderPatternLockSvg === 'function') ? renderPatternLockSvg(dev.lockPattern, 78) : '';
+
+  const mount = document.createElement('div');
+  mount.id = 'printMount';
+  mount.innerHTML = `
+    <div style="width:100%;max-width:138mm;margin:0 auto;border:2px solid #0f172a;border-radius:6px;padding:10px;background:#fff;color:#000;direction:rtl;font-family:'Tajawal',sans-serif;font-size:11px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f172a;padding-bottom:6px;margin-bottom:8px;">
+        <div>
+          <b style="font-size:15px;">أمر شغل فني داخلي (WORK ORDER)</b>
+          <div style="font-size:10px;color:#475569;">${escapeHtml((state.settings && state.settings.shopName) || 'ميكروتك')} — للاستخدام الداخلي بالورشة فقط (بدون أسعار)</div>
+        </div>
+        <div style="text-align:left;">
+          <b class="mono" style="font-size:16px;">#${escapeHtml(String(r.receiptNumber || r.id))}</b>
+          ${r.binLocation ? `<div class="mono" style="font-size:11px;font-weight:900;background:#0f172a;color:#fff;padding:1px 6px;border-radius:3px;margin-top:2px;">رف: ${escapeHtml(r.binLocation)}</div>` : ''}
+        </div>
+      </div>
+
+      <table style="width:100%;border-collapse:collapse;margin-bottom:8px;font-size:11px;">
+        <tr>
+          <td style="border:1px solid #94a3b8;padding:4px;background:#f1f5f9;font-weight:bold;width:22%;">الجهاز</td>
+          <td style="border:1px solid #94a3b8;padding:4px;font-weight:900;">${escapeHtml(dev.category || '')} ${escapeHtml(dev.brand === 'أخرى' ? dev.brandOther : (dev.brand || ''))} ${escapeHtml(dev.model || '')}</td>
+          <td style="border:1px solid #94a3b8;padding:4px;background:#f1f5f9;font-weight:bold;width:18%;">الأولوية</td>
+          <td style="border:1px solid #94a3b8;padding:4px;font-weight:900;">${r.priority === 'vip' ? 'VIP ⭐' : (r.priority === 'urgent' ? 'مستعجل ⚡' : 'عادي')}</td>
+        </tr>
+        <tr>
+          <td style="border:1px solid #94a3b8;padding:4px;background:#f1f5f9;font-weight:bold;">الفني / الفريق</td>
+          <td style="border:1px solid #94a3b8;padding:4px;">${escapeHtml(r.technician || 'غير مسند')} ${r.team ? `(${escapeHtml(r.team)})` : ''}</td>
+          <td style="border:1px solid #94a3b8;padding:4px;background:#f1f5f9;font-weight:bold;">التسليم المتوقع</td>
+          <td class="mono" style="border:1px solid #94a3b8;padding:4px;">${escapeHtml(cleanDate(r.deliveryDate) || '-')}</td>
+        </tr>
+        <tr>
+          <td style="border:1px solid #94a3b8;padding:4px;background:#f1f5f9;font-weight:bold;">السيريال / IMEI</td>
+          <td class="mono" style="border:1px solid #94a3b8;padding:4px;">${escapeHtml(dev.imei || dev.serial || '-')}</td>
+          <td style="border:1px solid #94a3b8;padding:4px;background:#f1f5f9;font-weight:bold;">كلمة المرور</td>
+          <td class="mono" style="border:1px solid #94a3b8;padding:4px;font-weight:900;">${escapeHtml(dev.password || r.password || 'بدون')}</td>
+        </tr>
+        <tr>
+          <td style="border:1px solid #94a3b8;padding:4px;background:#f1f5f9;font-weight:bold;">الملحقات والمواصفات</td>
+          <td colspan="3" style="border:1px solid #94a3b8;padding:4px;">
+            ${escapeHtml(dev.accessories || 'بدون')}
+            ${(specs.ram || specs.storage || specs.cpuGpu) ? ` • [${[specs.ram, specs.storage, specs.cpuGpu].filter(Boolean).map(escapeHtml).join(' / ')}]` : ''}
+          </td>
+        </tr>
+      </table>
+
+      <div style="display:flex;gap:10px;align-items:flex-start;margin-bottom:8px;">
+        <div style="flex:1;border:1px solid #94a3b8;border-radius:4px;padding:6px;">
+          <b>شكوى العميل والأعطال:</b>
+          <div style="margin-top:3px;">${escapeHtml((Array.isArray(r.faults) ? r.faults.join('، ') : String(r.faults || '-')) || '-')}</div>
+          ${r.faultNotes ? `<div style="margin-top:4px;font-size:10px;color:#334155;"><b>ملاحظات:</b> ${escapeHtml(r.faultNotes)}</div>` : ''}
+          ${qaEntries ? `<div style="margin-top:5px;border-top:1px dashed #cbd5e1;padding-top:4px;font-size:9.5px;"><b>فحص الاستلام QA:</b> ${escapeHtml(qaEntries)}</div>` : ''}
+        </div>
+        ${patternSvg ? `<div style="text-align:center;flex-shrink:0;">${patternSvg}<div class="mono" style="font-size:9px;margin-top:2px;">${escapeHtml(dev.lockPattern)}</div></div>` : ''}
+      </div>
+
+      <div style="border:1.5px solid #0f172a;border-radius:4px;padding:6px;margin-bottom:8px;">
+        <b style="display:block;border-bottom:1px solid #cbd5e1;padding-bottom:3px;margin-bottom:5px;">سجل قياسات طاولة الفحص (Bench Log — يعبأ بواسطة الفني):</b>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:10.5px;">
+          <div>كود البوردة: <span class="mono">${escapeHtml(bl.boardCode || '........................')}</span></div>
+          <div>سحب PSU قبل/بعد: <span class="mono">${escapeHtml((bl.psuBefore || '.....') + ' / ' + (bl.psuAfter || '.....'))}</span></div>
+          <div>الخط / الشورت: <span class="mono">${escapeHtml(bl.shortedRail || '........................')}</span></div>
+          <div>IC / القطع المستبدلة: <span>${escapeHtml(bl.icReplaced || '........................')}</span></div>
+        </div>
+        <div style="margin-top:8px;">التقرير الفني الداخلي: ${escapeHtml(bl.actionTaken || '................................................................................')}</div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;font-size:10px;border-top:1px dashed #94a3b8;padding-top:6px;">
+        <span>توقيع الفني المنفّذ: ....................</span>
+        <span>توقيع فحص الجودة QC: ....................</span>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(mount);
+
+  let cleaned = false;
+  const cleanup = () => {
+    if(cleaned) return;
+    cleaned = true;
+    if(mount.parentNode) mount.remove();
+    if(woStyle.parentNode) woStyle.remove();
+    document.body.classList.remove('printing-a5-receipt');
+    window.removeEventListener('afterprint', cleanup);
+  };
+  window.addEventListener('afterprint', cleanup);
+  setTimeout(() => {
+    try { window.print(); } catch(err) { cleanup(); }
+    setTimeout(cleanup, 15000);
   }, 150);
 }
 
@@ -646,7 +779,7 @@ function generateReceiptStickerHTML(r, dim, svgId, customOpts){
           <!-- Row 1: Shop & Receipt # -->
           <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1.2px solid #000;padding-bottom:0.2mm;flex-shrink:0;">
             ${opts.showShopName ? `<span style="font-size:8px;font-weight:900;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:55%;color:#000;letter-spacing:-0.2px;">${shopName}</span>` : '<span></span>'}
-            <b class="mono" style="font-size:9.5px;font-weight:900;direction:ltr;display:inline-block;white-space:nowrap;color:#000;letter-spacing:0.2px;">#${rNum}</b>
+            <b class="mono" style="font-size:9.5px;font-weight:900;direction:ltr;display:inline-block;white-space:nowrap;color:#000;letter-spacing:0.2px;">#${rNum}${r.binLocation ? ` [${escapeHtml(r.binLocation)}]` : ''}</b>
           </div>
           <!-- Row 2: Customer Name -->
           ${opts.showCustomerName ? `

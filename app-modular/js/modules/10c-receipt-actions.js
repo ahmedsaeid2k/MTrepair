@@ -2472,9 +2472,17 @@ function openDeliverDeviceModal(receiptId, receiptNum, initialDevIdx){
         r.updatedAt = new Date().toISOString();
         r._localModifiedAt = Date.now();
 
-        // If whole receipt delivered and has deliveryDate
-        if(r.status === 'تم التسليم' && !r.deliveryDate){
-          r.deliveryDate = (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0, 10);
+        // If whole receipt delivered: wipe passwords/patterns, anchor warranty from actual delivery, and log stage
+        if(r.status === 'تم التسليم'){
+          if(!r.deliveryDate){
+            r.deliveryDate = (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0, 10);
+          }
+          if(typeof wipeReceiptCredentialsOnDelivery === 'function') wipeReceiptCredentialsOnDelivery(r);
+          if(typeof anchorWarrantyFromDelivery === 'function') anchorWarrantyFromDelivery(r);
+          if(typeof recordReceiptStageTransition === 'function') recordReceiptStageTransition(r, 'تم التسليم', (state.user && state.user.name) || 'نظام');
+        } else if(targetDev.password || targetDev.lockPattern){
+          targetDev.password = '';
+          targetDev.lockPattern = '';
         }
 
         // If cash collected at delivery

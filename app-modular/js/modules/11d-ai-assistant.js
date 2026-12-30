@@ -51,7 +51,14 @@ async function callGeminiAI(options = {}){
   if(Array.isArray(options.contents) && options.contents.length > 0){
     contents = options.contents;
   } else if(options.prompt){
-    contents = [{ role: 'user', parts: [{ text: options.prompt }] }];
+    const parts = [{ text: options.prompt }];
+    if(options.inlineImage && typeof options.inlineImage === 'string'){
+      const m = options.inlineImage.match(/^data:([^;]+);base64,(.+)$/);
+      if(m){
+        parts.push({ inlineData: { mimeType: m[1], data: m[2] } });
+      }
+    }
+    contents = [{ role: 'user', parts }];
   } else {
     throw new Error('لم يتم تحديد نص للطلب (prompt is missing)');
   }
@@ -63,6 +70,9 @@ async function callGeminiAI(options = {}){
       maxOutputTokens: maxTokens
     }
   };
+  if(options.responseMimeType){
+    requestBody.generationConfig.responseMimeType = options.responseMimeType;
+  }
 
   if(systemPrompt){
     requestBody.systemInstruction = {
@@ -276,6 +286,18 @@ async function generateAiDiagnosis(rawR, additionalNotes = ''){
   const dModel = (r.device && r.device.model) || '';
   const faults = Array.isArray(r.faults) ? r.faults.join('، ') : String(r.faults || 'غير محدد');
   const existingNotes = r.notes || r.faultNotes || '';
+  const bl = (r.device && r.device.benchLog) || {};
+  const benchLines = [
+    bl.boardCode ? `كود البوردة: ${bl.boardCode}` : '',
+    bl.psuBefore ? `سحب الباور قبل: ${bl.psuBefore}` : '',
+    bl.psuAfter ? `سحب الباور بعد: ${bl.psuAfter}` : '',
+    bl.shortedRail ? `الخط/الشورت: ${bl.shortedRail}` : '',
+    bl.icReplaced ? `الـ IC المستبدل: ${bl.icReplaced}` : '',
+    bl.biosFirmware ? `إصدار BIOS/FW: ${bl.biosFirmware}` : ''
+  ].filter(Boolean).join(' | ');
+  const qaMap = (r.device && r.device.qaChecklist) || {};
+  const qaFailed = Object.keys(qaMap).filter(k => qaMap[k] === 'fail');
+  const qaNote = qaFailed.length ? `فحوصات مبدئية تالفة عند الاستلام: ${qaFailed.join(', ')}` : '';
 
   const prompt = `أنت الخبير الفني وكبير مهندسي الصيانة والإلكترونيات لمركز ميكروتك (MicroTech).
 قم بإجراء تحليل تشخيصي فني دقيق لجهاز الصيانة التالي وقدم دليلاً عملياً يساعد فني الصيانة على طاولة الفحص:
@@ -286,6 +308,8 @@ async function generateAiDiagnosis(rawR, additionalNotes = ''){
 - الموديل: ${dModel}
 - الأعطال والشكوى المسجلة: ${faults}
 - ملاحظات الاستلام: ${existingNotes || 'لا توجد'}
+${benchLines ? `- قياسات طاولة الفحص (Bench Log): ${benchLines}` : ''}
+${qaNote ? `- ${qaNote}` : ''}
 ${additionalNotes ? `- ملاحظات وقياسات إضافية من الفني: ${additionalNotes}` : ''}
 
 المطلوب تقديم تحليل فني غني ومنظم يشمل الأقسام التالية بوضوح:
@@ -355,12 +379,48 @@ function openAiDiagnosisModal(rawR){
       </div>
 
       <!-- Device Summary Bar -->
-      <div style="background:var(--paper2);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-bottom:14px;font-size:12.5px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+      <div style="background:var(--paper2);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-bottom:10px;font-size:12.5px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
         <div><b>الإيصال:</b> <span class="mono font-bold" style="color:var(--primary);direction:ltr;unicode-bidi:isolate;">#${escapeHtml(rNum)}</span> • <b>العميل:</b> ${escapeHtml(cName)}</div>
         <div><b>الجهاز:</b> <span style="font-weight:700;color:var(--ink);">${escapeHtml(dCat)} - ${escapeHtml(dBrand)} ${escapeHtml(dModel)}</span></div>
         <div style="width:100%;background:var(--paper);padding:6px 10px;border-radius:6px;border:1px dashed var(--line);font-size:12px;margin-top:2px;">
           <b style="color:var(--amber-text);">العطل المسجل:</b> ${escapeHtml(faults)}
         </div>
+      </div>
+
+      <!-- Odoo 20 Action-Oriented AI Agent + Historical Workshop Memory (Works Online & Offline) -->
+      <div id="aiAgentMemoryPanel" style="background:linear-gradient(135deg,rgba(113,75,103,0.06),rgba(124,58,237,0.05));border:1px solid rgba(113,75,103,0.25);border-radius:10px;padding:10px 12px;margin-bottom:12px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:8px;">
+          <b style="font-size:12.5px;color:#5b21b6;display:inline-flex;align-items:center;gap:5px;">✨ وكيل الصيانة الذكي (ذاكرة الورشة + توليد مقايسة باعتماد مسبق)</b>
+          <button type="button" class="btn btn-xs btn-primary" id="aiAgentDraftQuoteBtn" style="background:linear-gradient(135deg,#714B67,#7c3aed);border:none;font-weight:800;">
+            ⚡ تجهيز مسودة مقايسة وقطع (اعتماد قبل التطبيق)
+          </button>
+        </div>
+        ${(() => {
+          const similar = (typeof findSimilarSolvedReceipts === 'function') ? findSimilarSolvedReceipts(r, state.receipts || [], 3) : [];
+          const compat = (typeof findCompatibleInventoryParts === 'function') ? findCompatibleInventoryParts(r, state.inventory || [], 4) : [];
+          return `
+            <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px;font-size:11.5px;">
+              <div style="background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:8px 10px;">
+                <div style="font-weight:800;color:var(--ink);margin-bottom:4px;">🧠 حالات مشابهة تم حلها سابقاً (${similar.length}):</div>
+                ${similar.length === 0 ? '<div style="color:var(--ink-secondary);font-size:11px;">لا توجد حالات مطابقة مسجلة بعد لهذا الموديل/العطل.</div>' : similar.map(s => `
+                  <div style="padding:4px 0;border-bottom:1px dashed var(--line);">
+                    <b class="mono" style="color:var(--primary);">#${escapeHtml(s.receiptNumber)}</b> — ${escapeHtml(s.device)}
+                    <div style="font-size:10.5px;color:var(--ink-secondary);">التكلفة: <b class="mono">${Number(s.totalCost || 0).toLocaleString()} ج.م</b> ${s.benchAction ? '• ' + escapeHtml(s.benchAction.slice(0, 65)) : ''}</div>
+                  </div>
+                `).join('')}
+              </div>
+              <div style="background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:8px 10px;">
+                <div style="font-weight:800;color:var(--ink);margin-bottom:4px;">📦 قطع غيار متوافقة متاحة بالمخزن (${compat.length}):</div>
+                ${compat.length === 0 ? '<div style="color:var(--ink-secondary);font-size:11px;">لا توجد قطع مطابقة بالمخزن حالياً.</div>' : compat.map(it => `
+                  <div style="display:flex;justify-content:space-between;align-items:center;padding:3px 0;border-bottom:1px dashed var(--line);gap:6px;">
+                    <span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escapeHtml(it.Name)} <small class="mono" style="color:#047857;">(×${Number(it.Quantity || 0)})</small></span>
+                    <b class="mono" style="color:var(--primary);flex-shrink:0;">${Number(it.SellPrice || it.PurchasePrice || 0).toLocaleString()} ج.م</b>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          `;
+        })()}
       </div>
 
       <!-- Diagnostic Body Container (Scrollable) -->
@@ -423,6 +483,15 @@ function openAiDiagnosisModal(rawR){
   document.body.appendChild(overlay);
 
   overlay.querySelector('#closeAiDiagModal').onclick = () => overlay.remove();
+
+  // Wire Action-Oriented AI Agent Draft Quote button (works both with Gemini & offline fallback!)
+  const draftQuoteBtn = overlay.querySelector('#aiAgentDraftQuoteBtn');
+  if(draftQuoteBtn){
+    draftQuoteBtn.onclick = () => openAiAgentQuoteApprovalModal(r, () => {
+      overlay.remove();
+      if(typeof openReceiptDetail === 'function') openReceiptDetail(r);
+    });
+  }
 
   const goToSettingsBtn = overlay.querySelector('#goToAiSettingsBtn');
   if(goToSettingsBtn){
@@ -593,3 +662,289 @@ window.openAiDiagnosisModalDirect = function(safeId, rNum){
   if(r) openAiDiagnosisModal(r);
   else showToast('لم يتم العثور على الإيصال المطلوب', 'error');
 };
+
+/* ============================================================
+   Odoo 20 Action-Oriented AI Agent: Approval-Before-Apply Quote Builder
+   ============================================================ */
+async function openAiAgentQuoteApprovalModal(receipt, onApplied){
+  if(!receipt) return;
+  const prev = document.getElementById('aiAgentApprovalModal');
+  if(prev) prev.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'aiAgentApprovalModal';
+  overlay.className = 'modal-overlay';
+  overlay.style.zIndex = '12650';
+  overlay.innerHTML = `
+    <div class="modal-content" style="max-width:600px;padding:20px;border-radius:14px;">
+      <div style="text-align:center;padding:30px 10px;">
+        <div class="spinner" style="width:32px;height:32px;margin:0 auto 12px;"></div>
+        <b style="font-size:14px;">جاري تجهيز مسودة المقايسة والقطع المقترحة...</b>
+        <div style="font-size:11.5px;color:var(--ink-secondary);margin-top:4px;">لن يتم تعديل أي بيانات قبل موافقتك الصريحة</div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+
+  const similar = (typeof findSimilarSolvedReceipts === 'function') ? findSimilarSolvedReceipts(receipt, state.receipts || [], 4) : [];
+  const compat = (typeof findCompatibleInventoryParts === 'function') ? findCompatibleInventoryParts(receipt, state.inventory || [], 5) : [];
+  const dBrand = receipt.device ? (receipt.device.brand === 'أخرى' ? receipt.device.brandOther : receipt.device.brand) : '';
+  const dModel = (receipt.device && receipt.device.model) || '';
+  const faults = Array.isArray(receipt.faults) ? receipt.faults.join('، ') : String(receipt.faults || '');
+
+  let plan = null;
+  let sourceLabel = 'ذاكرة الورشة المحلية (Offline)';
+
+  try {
+    const prompt = `أنت وكيل صيانة ERP محترف. أعد JSON فقط بدون أي نص خارجي يصف مسودة مقايسة للجهاز:
+الجهاز: ${(receipt.device && receipt.device.category) || ''} ${dBrand} ${dModel}
+الأعطال: ${faults}
+حالات سابقة مشابهة: ${JSON.stringify(similar)}
+قطع متاحة في المخزن: ${JSON.stringify(compat.map(c => ({ id: c.ID, name: c.Name, sellPrice: c.SellPrice, costPrice: c.PurchasePrice, qty: c.Quantity })))}
+أرجع JSON بالشكل الدقيق:
+{"serviceItems":[{"desc":"...","price":300}],"suggestedParts":[{"itemId":"","name":"...","qty":1,"sellPrice":0,"costPrice":0}],"customerReport":"تقرير مختصر للعميل"}`;
+    const raw = await callGeminiAI({ prompt, responseMimeType: 'application/json', maxTokens: 1200, temperature: 0.3 });
+    const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+    plan = JSON.parse(cleaned);
+    sourceLabel = 'Gemini AI Agent';
+  } catch (e) {
+    // Smart Offline Agent fallback using similar solved cases & compatible inventory
+    const avgCost = similar.length
+      ? Math.round(similar.reduce((s, x) => s + (Number(x.totalCost) || 0), 0) / similar.length)
+      : 350;
+    plan = {
+      serviceItems: [{ desc: `فحص وصيانة: ${faults || 'أعمال صيانة فنية'}`, price: Math.max(100, avgCost) }],
+      suggestedParts: compat.slice(0, 2).map(it => ({
+        itemId: it.ID || '',
+        name: it.Name || 'قطعة غيار',
+        qty: 1,
+        sellPrice: Number(it.SellPrice || it.PurchasePrice || 0),
+        costPrice: Number(it.PurchasePrice || 0)
+      })),
+      customerReport: generateOfflineExpertCostDraft(receipt, receipt.faultNotes || '')
+    };
+  }
+
+  const svcList = Array.isArray(plan.serviceItems) ? plan.serviceItems : [];
+  const partList = Array.isArray(plan.suggestedParts) ? plan.suggestedParts : [];
+  const custRep = String(plan.customerReport || '');
+
+  overlay.innerHTML = `
+    <div class="modal-content" style="max-width:620px;padding:20px;border-radius:14px;max-height:90vh;overflow-y:auto;">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:12px;">
+        <div>
+          <h3 style="margin:0;font-size:15.5px;font-weight:900;color:#5b21b6;">⚡ مراجعة واعتماد مسودة الوكيل الذكي (Approval Before Apply)</h3>
+          <div style="font-size:11px;color:var(--ink-secondary);margin-top:2px;">المصدر: <b>${escapeHtml(sourceLabel)}</b> • حدد البنود التي ترغب بإدراجها فعلياً في الإيصال #${escapeHtml(receipt.receiptNumber || '')}</div>
+        </div>
+        <button type="button" class="btn btn-ghost btn-xs" id="closeAiApprBtn">&times;</button>
+      </div>
+
+      <div style="margin-bottom:12px;">
+        <b style="font-size:12px;display:block;margin-bottom:6px;">بنود الصيانة وأجور اليد المقترحة:</b>
+        ${svcList.length === 0 ? '<div style="font-size:11.5px;color:var(--ink-secondary);">لا توجد بنود مقترحة.</div>' : svcList.map((s, idx) => `
+          <label style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--paper2);margin-bottom:5px;cursor:pointer;">
+            <span style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;">
+              <input type="checkbox" class="ai-appr-svc" data-idx="${idx}" checked style="width:15px;height:15px;margin:0;">
+              <span>${escapeHtml(s.desc || '')}</span>
+            </span>
+            <b class="mono" style="color:var(--primary);">${Number(s.price || 0).toLocaleString()} ج.م</b>
+          </label>
+        `).join('')}
+      </div>
+
+      <div style="margin-bottom:12px;">
+        <b style="font-size:12px;display:block;margin-bottom:6px;">قطع الغيار المقترحة من المخزن:</b>
+        ${partList.length === 0 ? '<div style="font-size:11.5px;color:var(--ink-secondary);">لا توجد قطع مقترحة.</div>' : partList.map((p, idx) => `
+          <label style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--paper2);margin-bottom:5px;cursor:pointer;">
+            <span style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;">
+              <input type="checkbox" class="ai-appr-part" data-idx="${idx}" checked style="width:15px;height:15px;margin:0;">
+              <span>${escapeHtml(p.name || '')} (×${Number(p.qty || 1)})</span>
+            </span>
+            <b class="mono" style="color:#047857;">${Number(p.sellPrice || 0).toLocaleString()} ج.م</b>
+          </label>
+        `).join('')}
+      </div>
+
+      <div class="field" style="margin-bottom:14px;">
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;font-weight:800;cursor:pointer;">
+          <input type="checkbox" id="aiApprReportChk" checked style="width:15px;height:15px;margin:0;">
+          <span>إدراج تقرير الفحص الفني في ملاحظات الإيصال:</span>
+        </label>
+        <textarea id="aiApprReportTxt" rows="3" style="font-size:12px;margin-top:4px;">${escapeHtml(custRep)}</textarea>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line);padding-top:10px;">
+        <button type="button" class="btn btn-ghost btn-sm" id="cancelAiApprBtn">إلغاء</button>
+        <button type="button" class="btn btn-primary btn-sm" id="confirmAiApprBtn" style="font-weight:800;padding:8px 16px;">اعتماد وتطبيق المحدد ✓</button>
+      </div>
+    </div>
+  `;
+
+  overlay.querySelector('#closeAiApprBtn').onclick = () => overlay.remove();
+  overlay.querySelector('#cancelAiApprBtn').onclick = () => overlay.remove();
+  overlay.querySelector('#confirmAiApprBtn').onclick = async () => {
+    const prevSnap = JSON.parse(JSON.stringify({
+      serviceItems: receipt.serviceItems || [],
+      partsList: receipt.partsList || [],
+      cost: receipt.cost || 0,
+      partsCost: receipt.partsCost || 0,
+      faultNotes: receipt.faultNotes || ''
+    }));
+
+    if(!Array.isArray(receipt.serviceItems)) receipt.serviceItems = [];
+    if(!Array.isArray(receipt.partsList)) receipt.partsList = [];
+
+    overlay.querySelectorAll('.ai-appr-svc:checked').forEach(cb => {
+      const s = svcList[Number(cb.dataset.idx)];
+      if(s) receipt.serviceItems.push({ desc: String(s.desc || ''), price: Number(s.price || 0) });
+    });
+    overlay.querySelectorAll('.ai-appr-part:checked').forEach(cb => {
+      const p = partList[Number(cb.dataset.idx)];
+      if(p) receipt.partsList.push({
+        id: 'part_ai_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+        itemId: p.itemId || '',
+        name: String(p.name || ''),
+        opType: 'add',
+        qty: Math.max(1, Number(p.qty || 1)),
+        costPrice: Number(p.costPrice || 0),
+        sellPrice: Number(p.sellPrice || 0),
+        warrantyDays: 30,
+        isStockDeducted: false
+      });
+    });
+
+    receipt.cost = receipt.serviceItems.reduce((s, x) => s + (Number(x.price) || 0), 0);
+    if(typeof computeReceiptPartsTotals === 'function'){
+      const pt = computeReceiptPartsTotals(receipt.partsList);
+      receipt.partsCost = pt.sellTotal;
+      receipt.partsBuyCost = pt.buyCostTotal;
+    }
+    if(overlay.querySelector('#aiApprReportChk')?.checked){
+      const repText = (overlay.querySelector('#aiApprReportTxt')?.value || '').trim();
+      if(repText) receipt.faultNotes = receipt.faultNotes ? (receipt.faultNotes + '\n' + repText) : repText;
+    }
+    if(typeof appendChatterEvent === 'function'){
+      appendChatterEvent(receipt, { cat: 'comm', author: (state.user && state.user.name) || 'AI Agent', text: `تم اعتماد مسودة مقايسة الوكيل الذكي (${sourceLabel})` });
+    }
+    await saveReceiptRemote(receipt);
+    overlay.remove();
+    if(typeof showUndoToast === 'function'){
+      showUndoToast('تم تطبيق بنود مسودة المقايسة بنجاح', async () => {
+        Object.assign(receipt, prevSnap);
+        await saveReceiptRemote(receipt);
+        showToast('تم التراجع عن تطبيق مسودة الذكاء الاصطناعي', 'info');
+      });
+    } else {
+      showToast('تم تطبيق مسودة المقايسة بنجاح', 'success');
+    }
+    if(typeof onApplied === 'function') onApplied(receipt);
+  };
+}
+
+/* ============================================================
+   AI Vision Intake OCR (Device Label / IMEI / Model Extractor)
+   ============================================================ */
+async function openAiIntakeOcrApprovalModal(imageDataUrl, onApproved){
+  const prev = document.getElementById('aiIntakeOcrModal');
+  if(prev) prev.remove();
+
+  const overlay = document.createElement('div');
+  overlay.id = 'aiIntakeOcrModal';
+  overlay.className = 'modal-overlay';
+  overlay.style.zIndex = '12680';
+  overlay.innerHTML = `
+    <div class="modal-content" style="max-width:520px;padding:20px;border-radius:14px;">
+      <div style="text-align:center;padding:26px 10px;">
+        <div class="spinner" style="width:32px;height:32px;margin:0 auto 12px;"></div>
+        <b style="font-size:14px;">جاري قراءة بيانات الجهاز والملصق بالذكاء الاصطناعي (Vision OCR)...</b>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+
+  let detected = { category: '', brand: '', model: '', serial: '', imei: '' };
+  let ocrErr = '';
+
+  try {
+    const prompt = `اقرأ ملصق الجهاز أو الشاشة في الصورة وأرجع JSON فقط بالشكل:
+{"category":"موبايل أو لابتوب أو كمبيوتر أو تابلت أو شاشة","brand":"الماركة بالإنجليزية","model":"الموديل الدقيق","serial":"السيريال إن وجد","imei":"رقم IMEI المكون من 15 رقم إن وجد"}`;
+    const raw = await callGeminiAI({
+      prompt,
+      inlineImage: imageDataUrl,
+      responseMimeType: 'application/json',
+      maxTokens: 600,
+      temperature: 0.1
+    });
+    const cleaned = raw.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+    const parsed = JSON.parse(cleaned);
+    detected = Object.assign(detected, parsed || {});
+  } catch (err) {
+    ocrErr = (err && err.message) ? err.message : 'تعذر الاتصال بمحرك Vision OCR — يمكنك تعديل الحقول يدوياً أدناه.';
+  }
+
+  const checkImeiLuhn = (val) => {
+    const digits = String(val || '').replace(/\D/g, '');
+    if(digits.length !== 15) return false;
+    let sum = 0;
+    for(let i = 0; i < 15; i++){
+      let d = parseInt(digits[i], 10);
+      if(i % 2 === 1){ d *= 2; if(d > 9) d -= 9; }
+      sum += d;
+    }
+    return sum % 10 === 0;
+  };
+  const imeiValid = detected.imei ? checkImeiLuhn(detected.imei) : null;
+  const serialMatch = (detected.serial || detected.imei) && typeof findSerialInfo === 'function'
+    ? findSerialInfo(detected.serial || detected.imei)
+    : null;
+
+  overlay.innerHTML = `
+    <div class="modal-content" style="max-width:540px;padding:20px;border-radius:14px;max-height:90vh;overflow-y:auto;">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:12px;">
+        <h3 style="margin:0;font-size:15px;font-weight:900;color:#5b21b6;">📷 مراجعة واعتماد بيانات المسح الذكي (Vision OCR)</h3>
+        <button type="button" class="btn btn-ghost btn-xs" id="closeOcrModBtn">&times;</button>
+      </div>
+
+      ${imageDataUrl ? `<div style="text-align:center;margin-bottom:10px;"><img src="${imageDataUrl}" alt="Device Label" style="max-height:130px;border-radius:8px;border:1px solid var(--line);object-fit:contain;"></div>` : ''}
+      ${ocrErr ? `<div style="background:#fef3c7;border:1px solid #fbbf24;color:#92400e;border-radius:8px;padding:8px 10px;font-size:11.5px;margin-bottom:10px;">${escapeHtml(ocrErr)}</div>` : ''}
+      ${serialMatch ? `<div style="background:#dcfce7;border:1px solid #86efac;color:#166534;border-radius:8px;padding:8px 10px;font-size:11.5px;margin-bottom:10px;">🛡️ تم العثور على هذا السيريال في سجل المبيعات والضمان! (${escapeHtml(serialMatch.ItemName || '')})</div>` : ''}
+
+      <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:14px;">
+        <div class="grid2" style="gap:8px;">
+          <div class="field" style="margin:0;"><label style="font-size:11.5px;">الفئة المقترحة</label><input type="text" id="ocrCat" value="${escapeHtml(detected.category || '')}" placeholder="موبايل / لابتوب"></div>
+          <div class="field" style="margin:0;"><label style="font-size:11.5px;">الماركة</label><input type="text" id="ocrBrand" value="${escapeHtml(detected.brand || '')}" placeholder="Apple / Dell / HP"></div>
+        </div>
+        <div class="field" style="margin:0;"><label style="font-size:11.5px;">الموديل</label><input type="text" id="ocrModel" value="${escapeHtml(detected.model || '')}"></div>
+        <div class="grid2" style="gap:8px;">
+          <div class="field" style="margin:0;"><label style="font-size:11.5px;">السيريال (Serial)</label><input type="text" id="ocrSerial" class="mono" value="${escapeHtml(detected.serial || '')}"></div>
+          <div class="field" style="margin:0;">
+            <label style="font-size:11.5px;">IMEI ${imeiValid === true ? '<span style="color:#059669;">(صحيح ✓)</span>' : (imeiValid === false ? '<span style="color:#dc2626;">(تحقق من الرقم)</span>' : '')}</label>
+            <input type="text" id="ocrImei" class="mono" value="${escapeHtml(detected.imei || '')}">
+          </div>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:flex-end;gap:8px;border-top:1px solid var(--line);padding-top:10px;">
+        <button type="button" class="btn btn-ghost btn-sm" id="cancelOcrModBtn">إلغاء</button>
+        <button type="button" class="btn btn-primary btn-sm" id="confirmOcrModBtn" style="font-weight:800;">اعتماد وتعبئة النموذج ✓</button>
+      </div>
+    </div>
+  `;
+
+  overlay.querySelector('#closeOcrModBtn').onclick = () => overlay.remove();
+  overlay.querySelector('#cancelOcrModBtn').onclick = () => overlay.remove();
+  overlay.querySelector('#confirmOcrModBtn').onclick = () => {
+    const out = {
+      category: overlay.querySelector('#ocrCat').value.trim(),
+      brand: overlay.querySelector('#ocrBrand').value.trim(),
+      model: overlay.querySelector('#ocrModel').value.trim(),
+      serial: overlay.querySelector('#ocrSerial').value.trim(),
+      imei: overlay.querySelector('#ocrImei').value.trim()
+    };
+    overlay.remove();
+    if(typeof onApproved === 'function') onApproved(out);
+  };
+}
+
+window.openAiAgentQuoteApprovalModal = openAiAgentQuoteApprovalModal;
+window.openAiIntakeOcrApprovalModal = openAiIntakeOcrApprovalModal;

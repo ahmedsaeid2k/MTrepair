@@ -160,6 +160,65 @@ declaredGlobals['JsBarcode'] = 'readonly';
   'setApiUrl'
 ].forEach((name) => { declaredGlobals[name] = 'writable'; });
 
+// Public API of Maintenance Pro & Odoo 20 UMD Engine (12-maintenance-pro-engine.js) & Modules (09e, 10f, 10g).
+[
+  'MaintenanceProEngine',
+  'DEFAULT_REPAIR_TEAMS',
+  'DEFAULT_QA_CHECKLISTS',
+  'POST_REPAIR_QC_ITEMS',
+  'EXT_RECEIPT_KEYS',
+  'getChecklistTemplateForCategory',
+  'inferRepairTeam',
+  'isHighRiskIntake',
+  'estimateRepairHours',
+  'normalizePartLine',
+  'computeReceiptPartsTotals',
+  'computeReceiptFinancialBreakdown',
+  'recordReceiptStageTransition',
+  'computeReceiptStageDurationsHours',
+  'computeMaintenanceCmmsMetrics',
+  'computeSmartReorderSuggestions',
+  'computeReceiptFieldDiffs',
+  'appendChatterEvent',
+  'getReceiptActivityStatus',
+  'doesReceiptNeedAction',
+  'findSimilarSolvedReceipts',
+  'findCompatibleInventoryParts',
+  'computeTechnicianCommissions',
+  'packReceiptExtJson',
+  'unpackReceiptExtJson',
+  'renderOdooMaintenanceGantt',
+  'attachOdooGanttHandlers',
+  'renderPatternLockSvg',
+  'mountPatternLockCanvas',
+  'mountSignaturePad',
+  'renderPreIntakeChecklistHtml',
+  'bindPreIntakeChecklist',
+  'openPostRepairQcModal',
+  'wipeReceiptCredentialsOnDelivery',
+  'anchorWarrantyFromDelivery',
+  'openSecureDeliveryProtocolModal',
+  'openTechHandoffModal',
+  'openOutsourceRepairModal',
+  'openPartRemoveOrRmaModal',
+  'openPartRfqModal',
+  'openActivitySchedulerModal',
+  'openQuickActivityPopover',
+  'getActiveBenchTimer',
+  'formatBenchDuration',
+  'startBenchTimer',
+  'stopBenchTimer',
+  'toggleBenchTimer',
+  'syncBenchTimerTopbarPill',
+  'renderMyBenchView',
+  'renderMaintenanceAnalyticsPro',
+  'renderWorkshopEquipmentCmms',
+  'renderSmartReorderView',
+  'renderRmaAndPartRequestsView',
+  'openAiAgentQuoteApprovalModal',
+  'openAiIntakeOcrApprovalModal'
+].forEach((name) => { declaredGlobals[name] = 'writable'; });
+
 export default [
   {
     ignores: [
@@ -253,7 +312,8 @@ export default [
       'app-modular/js/core/02e-transport-gas.js',
       'app-modular/js/core/09-finance-engine.js',
       'app-modular/js/core/10-whatsapp-engine.js',
-      'app-modular/js/core/11-odoo-search-engine.js'
+      'app-modular/js/core/11-odoo-search-engine.js',
+      'app-modular/js/core/12-maintenance-pro-engine.js'
     ],
     languageOptions: {
       globals: {

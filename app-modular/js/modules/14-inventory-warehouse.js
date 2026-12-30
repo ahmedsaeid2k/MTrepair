@@ -165,6 +165,12 @@ function renderInventoryHubApp(app){
         <div class="nav-item ${state.invHubTab==='bundles'?'active':''}" data-invhubtab="bundles">
           <span class="nav-item-icon">${getSvgIcon('package', 16)}</span><span>الأطقم والتجميعات (BOM)</span>
         </div>
+        <div class="nav-item ${state.invHubTab==='smart_reorder'?'active':''}" data-invhubtab="smart_reorder">
+          <span class="nav-item-icon">${getSvgIcon('trendUp', 16)}</span><span>إعادة الطلب الذكي (Min/Max)</span>
+        </div>
+        <div class="nav-item ${state.invHubTab==='rma_requests'?'active':''}" data-invhubtab="rma_requests">
+          <span class="nav-item-icon">${getSvgIcon('refresh', 16)}</span><span>التالف (RMA) وطلبات القطع</span>
+        </div>
 
         <div class="nav-section">المشتريات والموردين</div>
         <div class="nav-item ${state.invHubTab==='purchases'?'active':''}" data-invhubtab="purchases">
@@ -215,6 +221,8 @@ function renderInventoryHubApp(app){
   else if(state.invHubTab==='serials') renderSerialsView(main);
   else if(state.invHubTab==='stocktake') renderStocktakeView(main);
   else if(state.invHubTab==='bundles') renderBundlesView(main);
+  else if(state.invHubTab==='smart_reorder') (typeof renderSmartReorderView === 'function' ? renderSmartReorderView(main) : renderInventory(main, 'all', 'كل أصناف الشركة'));
+  else if(state.invHubTab==='rma_requests') (typeof renderRmaAndPartRequestsView === 'function' ? renderRmaAndPartRequestsView(main) : renderInventory(main, 'all', 'كل أصناف الشركة'));
   else renderInventory(main, state.invHubTab, state.invHubTab==='all' ? 'كل أصناف الشركة' : `مخزون: ${state.invHubTab}`);
 }
 
@@ -228,6 +236,8 @@ function refreshInventorySectionOrTab(){
     else if(state.invHubTab === 'serials') renderSerialsView(main);
     else if(state.invHubTab === 'stocktake') renderStocktakeView(main);
     else if(state.invHubTab === 'bundles') renderBundlesView(main);
+    else if(state.invHubTab === 'smart_reorder' && typeof renderSmartReorderView === 'function') renderSmartReorderView(main);
+    else if(state.invHubTab === 'rma_requests' && typeof renderRmaAndPartRequestsView === 'function') renderRmaAndPartRequestsView(main);
     else renderInventory(main, state.invHubTab || 'all', (state.invHubTab === 'all' || !state.invHubTab) ? 'كل أصناف الشركة' : `مخزون: ${state.invHubTab}`);
   } else if(state.currentSection === 'maintenance' && state.tab === 'inventory'){
     renderInventory(main, 'صيانة', 'مخزن قطع الغيار');

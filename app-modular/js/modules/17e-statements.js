@@ -911,31 +911,136 @@ window.shareCustomerStatementWhatsApp = shareCustomerStatementWhatsApp;
 window.shareSupplierStatementWhatsApp = shareSupplierStatementWhatsApp;
 
 function renderBonusPage(main){
+  const today = _stmtLocalToday();
+  const monthStart = today.slice(0, 7) + '-01';
+  const savedRules = (state.settings && state.settings.commissionRules) || {};
+
   main.innerHTML = `
-    <div class="top-header">
-      <div><h2 class="page-title">${getSvgIcon("tag", 22)} مكافآت الفنيين</h2></div>
-      <button class="btn btn-primary btn-sm" id="saveBonusesBtn" disabled>${getSvgIcon("check", 14)} حفظ المكافآت</button>
-    </div>
-    <div class="card">
-      <div class="field"><label>اختر الفني</label>
-        <select id="bTech"><option value="">-- اختر فني --</option>${(state.technicians||[]).map(t=>`<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('')}</select>
+    <div class="top-header" style="flex-wrap:wrap;gap:10px;">
+      <div>
+        <h2 class="page-title">${getSvgIcon("tag", 22)} محرك عمولات ومكافآت الفنيين التلقائي (Auto-Commission)</h2>
+        <div style="font-size:12px;color:var(--ink-secondary);margin-top:2px;">حساب العمولات بنسبة من أجور اليد أو صافي الربح أو مبلغ ثابت مع تقسيم Handoff وخصم المرتجعات وترحيل مباشر لمسير الرواتب</div>
       </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-green btn-sm" id="pushCommToPayrollBtn" style="font-weight:800;">${getSvgIcon("checkCircle", 14)} ترحيل العمولات لمسير الرواتب (HR)</button>
+        <button class="btn btn-primary btn-sm" id="saveBonusesBtn" disabled>${getSvgIcon("check", 14)} حفظ المكافآت اليدوية</button>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:14px;">
+      <div class="grid4" style="gap:10px;align-items:end;">
+        <div class="field" style="margin:0;">
+          <label>الفني</label>
+          <select id="bTech">
+            <option value="__ALL__">كل الفنيين (ملخص العمولات التلقائي)</option>
+            ${(state.technicians||[]).map(t=>`<option value="${escapeHtml(t)}">${escapeHtml(t)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="field" style="margin:0;"><label>من تاريخ</label><input type="date" id="bDateFrom" value="${monthStart}"></div>
+        <div class="field" style="margin:0;"><label>إلى تاريخ</label><input type="date" id="bDateTo" value="${today}"></div>
+        <div class="field" style="margin:0;">
+          <label>قاعدة الاحتساب الافتراضية</label>
+          <select id="bRuleMode">
+            <option value="labor_pct" ${(savedRules.mode||'labor_pct')==='labor_pct'?'selected':''}>نسبة % من أجور اليد</option>
+            <option value="net_profit_pct" ${savedRules.mode==='net_profit_pct'?'selected':''}>نسبة % من صافي الربح</option>
+            <option value="fixed_per_job" ${savedRules.mode==='fixed_per_job'?'selected':''}>مبلغ ثابت لكل جهاز</option>
+          </select>
+        </div>
+      </div>
+      <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;margin-top:10px;padding-top:10px;border-top:1px dashed var(--line);font-size:12px;">
+        <div style="display:flex;align-items:center;gap:6px;">
+          <label style="margin:0;font-weight:700;">النسبة / القيمة:</label>
+          <input type="number" id="bRuleRate" min="0" step="any" value="${Number(savedRules.rate != null ? savedRules.rate : 20)}" class="mono font-bold" style="width:75px;padding:4px 6px;">
+        </div>
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer;margin:0;font-weight:700;">
+          <input type="checkbox" id="bReqDelivered" ${savedRules.requireDeliveredAndPaid !== false ? 'checked' : ''} style="width:auto;margin:0;">
+          <span>احتساب المُسلَّم والمدفوع فقط</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:5px;cursor:pointer;margin:0;font-weight:700;color:#b91c1c;">
+          <input type="checkbox" id="bDeductComeback" ${savedRules.deductOnTechComeback !== false ? 'checked' : ''} style="width:auto;margin:0;">
+          <span>خصم عمولة المرتجعات بسبب عيب فني (Clawback)</span>
+        </label>
+        <button type="button" class="btn btn-xs btn-primary" id="bRecalcAutoBtn" style="margin-right:auto;">إعادة احتساب العمولات</button>
+      </div>
+    </div>
+
+    <div class="card">
       <div id="bonusResult"></div>
     </div>
   `;
+
   const dirtyMap = new Map();
   const saveBtn = document.getElementById('saveBonusesBtn');
+  let lastComputedComm = {};
 
-  document.getElementById('bTech').onchange = (e)=>{
+  function renderCommissionView(){
     dirtyMap.clear();
     if(saveBtn) saveBtn.disabled = true;
-    const tech = e.target.value;
-    const list = (state.receipts||[]).filter(r=>r.technician===tech);
+    const tech = document.getElementById('bTech').value;
+    const fromDate = document.getElementById('bDateFrom').value;
+    const toDate = document.getElementById('bDateTo').value;
+    const mode = document.getElementById('bRuleMode').value;
+    const rate = Math.max(0, Number(document.getElementById('bRuleRate').value) || 0);
+    const requireDeliveredAndPaid = Boolean(document.getElementById('bReqDelivered').checked);
+    const deductOnTechComeback = Boolean(document.getElementById('bDeductComeback').checked);
+
+    const rules = { mode, rate, requireDeliveredAndPaid, deductOnTechComeback };
+    if(!state.settings) state.settings = {};
+    state.settings.commissionRules = rules;
+
+    const receipts = (state.receipts || []).map(x => (typeof normalizeReceipt === 'function') ? (normalizeReceipt(x) || x) : x).filter(Boolean);
+    lastComputedComm = (typeof computeTechnicianCommissions === 'function')
+      ? computeTechnicianCommissions(receipts, rules, { fromDate, toDate })
+      : {};
+
     const box = document.getElementById('bonusResult');
-    if(!tech || !list.length){ box.innerHTML = '<div class="empty">لا توجد إيصالات منجزة لهذا الفني.</div>'; return; }
-    box.innerHTML = `<div class="table-wrap" style="margin-top:12px;"><table><thead><tr><th>الإيصال</th><th>التاريخ</th><th>الجهاز</th><th>الحالة</th><th>المكافأة (ج.م)</th></tr></thead><tbody>
-      ${list.map(r=>`<tr><td class="mono">${escapeHtml(r.receiptNumber||r.id)}</td><td>${escapeHtml(cleanDate(r.date))}</td><td>${escapeHtml((r.device && r.device.category)||'-')}</td><td>${escapeHtml(r.status||'')}</td><td><input type="number" min="0" step="any" value="${Number(r.bonus||0)}" style="width:90px;" data-bid="${escapeHtml(r.id)}"></td></tr>`).join('')}
-    </tbody></table></div>`;
+    if(tech === '__ALL__'){
+      const entries = Object.entries(lastComputedComm);
+      if(!entries.length){
+        box.innerHTML = '<div class="empty">لا توجد إيصالات مؤهلة للعمولة في الفترة المحددة.</div>';
+        return;
+      }
+      box.innerHTML = `
+        <h4 style="margin:0 0 10px 0;font-size:13.5px;">ملخص العمولات المستحقة تلقائياً (${fromDate} ← ${toDate})</h4>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>الفني</th>
+                <th style="text-align:center;">عدد الأجهزة</th>
+                <th style="text-align:center;">العمولة الإجمالية</th>
+                <th style="text-align:center;">خصم مرتجعات فنية</th>
+                <th style="text-align:center;">صافي العمولة المستحقة</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${entries.map(([tName, info]) => `
+                <tr>
+                  <td><b>${escapeHtml(tName)}</b></td>
+                  <td class="mono" style="text-align:center;">${info.jobsCount}</td>
+                  <td class="mono" style="text-align:center;color:var(--primary);">${info.grossCommission.toLocaleString()} ج.م</td>
+                  <td class="mono" style="text-align:center;color:var(--red);">-${info.clawback.toLocaleString()} ج.م</td>
+                  <td class="mono font-bold" style="text-align:center;color:#047857;font-size:13.5px;">${info.netCommission.toLocaleString()} ج.م</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `;
+      return;
+    }
+
+    const list = receipts.filter(r => r.technician === tech);
+    if(!list.length){ box.innerHTML = '<div class="empty">لا توجد إيصالات منجزة لهذا الفني.</div>'; return; }
+    const techSummary = lastComputedComm[tech] || { jobsCount: 0, grossCommission: 0, clawback: 0, netCommission: 0 };
+    box.innerHTML = `
+      <div style="background:rgba(16,185,129,0.08);border:1px solid #86efac;border-radius:8px;padding:10px 12px;margin-bottom:10px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px;font-size:12px;">
+        <span>العمولة الآلية المحسوبة للفني <b>${escapeHtml(tech)}</b>:</span>
+        <b class="mono" style="color:#047857;font-size:14px;">${techSummary.netCommission.toLocaleString()} ج.م</b>
+      </div>
+      <div class="table-wrap"><table><thead><tr><th>الإيصال</th><th>التاريخ</th><th>الجهاز</th><th>الحالة</th><th>أجور اليد</th><th>المكافأة اليدوية (ج.م)</th></tr></thead><tbody>
+        ${list.map(r=>`<tr><td class="mono">${escapeHtml(r.receiptNumber||r.id)}</td><td>${escapeHtml(cleanDate(r.date))}</td><td>${escapeHtml((r.device && r.device.category)||'-')}</td><td>${escapeHtml(r.status||'')}</td><td class="mono">${Number(r.cost||0).toLocaleString()}</td><td><input type="number" min="0" step="any" value="${Number(r.bonus||0)}" style="width:90px;" data-bid="${escapeHtml(r.id)}"></td></tr>`).join('')}
+      </tbody></table></div>`;
     box.querySelectorAll('[data-bid]').forEach(inp => {
       inp.oninput = () => {
         const val = Math.max(0, Number(inp.value) || 0);
@@ -943,7 +1048,31 @@ function renderBonusPage(main){
         if(saveBtn) saveBtn.disabled = dirtyMap.size === 0;
       };
     });
-  };
+  }
+
+  document.getElementById('bTech').onchange = renderCommissionView;
+  document.getElementById('bRecalcAutoBtn').onclick = renderCommissionView;
+  document.getElementById('bRuleMode').onchange = renderCommissionView;
+
+  const pushHrBtn = document.getElementById('pushCommToPayrollBtn');
+  if(pushHrBtn){
+    pushHrBtn.onclick = () => {
+      if(!state.pendingTechCommissions) state.pendingTechCommissions = {};
+      let count = 0;
+      Object.entries(lastComputedComm).forEach(([tName, info]) => {
+        if(info && info.netCommission > 0){
+          state.pendingTechCommissions[tName] = info.netCommission;
+          count++;
+        }
+      });
+      setCache('pending_tech_commissions', state.pendingTechCommissions);
+      if(count > 0){
+        showToast(`✅ تم ترحيل عمولات (${count}) فنيين إلى مسير الرواتب الشهري (HR) — ستظهر تلقائياً في عمود المكافآت!`, 'success', 4000);
+      } else {
+        showToast('لا توجد عمولات مستحقة أكبر من الصفر للترحيل في هذه الفترة', 'warning');
+      }
+    };
+  }
 
   if(saveBtn){
     saveBtn.onclick = async () => {
@@ -971,4 +1100,6 @@ function renderBonusPage(main){
       else showToast(`تم حفظ ${okCount} مكافأة بنجاح`, 'success');
     };
   }
+
+  renderCommissionView();
 }

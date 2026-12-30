@@ -301,14 +301,21 @@ async function renderPublicTrackingPortal(receiptNum = ''){
 
   const status = r.status || 'قيد الفحص';
   const isDelivered = status === 'تم التسليم';
-  const isDone = status === 'مكتمل' || isDelivered;
+  const isPartialDelivery = status === 'تسليم جزئي';
+  const isDone = status === 'مكتمل' || isDelivered || isPartialDelivery;
   const isRepair = status === 'الصيانة';
+  const isOutsourced = status === 'لدى ورشة خارجية';
   const isCheck = status === 'قيد الفحص';
-  const isPending = status === 'معلق';
-  const isRejected = status === 'مرفوض';
-  const isWarranty = status === 'ضمان';
+  const isAwaitApproval = status === 'بانتظار موافقة العميل' || (r.quotationStatus === 'sent' && r.quotationStatus !== 'approved' && r.quotationStatus !== 'rejected');
+  const isAwaitParts = status === 'بانتظار قطعة غيار';
+  const isPending = isAwaitApproval || isAwaitParts || status === 'معلق';
+  const isRejected = status === 'رفض العميل' || status === 'تعذرت الصيانة' || status === 'ملغي' || status === 'مرفوض';
+  const isWarranty = Boolean(r.isUnderWarranty) || status === 'ضمان';
+  const qcPassed = Boolean((r.qcReport && r.qcReport.passed) || r.qcPassed);
+  const todayIso = (typeof localDateStr === 'function') ? localDateStr() : new Date().toISOString().slice(0, 10);
+  const hasActiveWarranty = Boolean(r.warrantyEnd && String(r.warrantyEnd).slice(0, 10) >= todayIso);
 
-  // Status explanation messaging
+  // Status explanation messaging (Bug #3 fixed: handles all actual STATUSES)
   let statusBanner = {
     bg: '#eff6ff',
     border: '#bfdbfe',
@@ -318,7 +325,25 @@ async function renderPublicTrackingPortal(receiptNum = ''){
     desc: 'يقوم مهندس الصيانة حالياً بفحص الجهاز والدوائر الإلكترونية لتشخيص العطل بدقة وتقدير التكلفة المطلوبة.'
   };
 
-  if(isDone && !isDelivered){
+  if(isDelivered){
+    statusBanner = {
+      bg: '#f8fafc',
+      border: '#cbd5e1',
+      color: '#334155',
+      icon: getSvgIcon('check', 20),
+      title: 'تم تسليم الجهاز بنجاح للعميل',
+      desc: 'تم تسليم الجهاز وإغلاق دورة الصيانة. شكراً لثقتكم بخدمات مركزنا، ويسعدنا دائماً خدمتكم.'
+    };
+  } else if(isPartialDelivery){
+    statusBanner = {
+      bg: '#ecfdf5',
+      border: '#6ee7b7',
+      color: '#047857',
+      icon: getSvgIcon('check', 20),
+      title: 'تم التسليم الجزئي وجارٍ استكمال باقي الأجهزة',
+      desc: 'تم تسليم جزء من الأجهزة المدرجة في الإيصال وجارٍ العمل على إتمام باقي الأجهزة.'
+    };
+  } else if(isDone){
     statusBanner = {
       bg: '#ecfdf5',
       border: '#a7f3d0',
@@ -327,14 +352,14 @@ async function renderPublicTrackingPortal(receiptNum = ''){
       title: 'تم الانتهاء من الصيانة والجهاز جاهز للاستلام!',
       desc: 'تم إصلاح جهازكم واجتياز اختبارات الجودة بنجاح. نتشرف بزيارتكم للمركز لاستلام الجهاز.'
     };
-  } else if(isDelivered){
+  } else if(isOutsourced){
     statusBanner = {
-      bg: '#f8fafc',
-      border: '#cbd5e1',
-      color: '#334155',
-      icon: getSvgIcon('check', 20),
-      title: 'تم تسليم الجهاز بنجاح للعميل',
-      desc: 'تم تسليم الجهاز وإغلاق دورة الصيانة. شكراً لثقتكم بخدمات مركزنا، ويسعدنا دائماً خدمتكم.'
+      bg: '#fff7ed',
+      border: '#fdba74',
+      color: '#c2410c',
+      icon: getSvgIcon('truck', 20),
+      title: 'الجهاز لدى مركز فني متخصص (ورشة خارجية معتمدة)',
+      desc: 'تم تحويل الجهاز لوحدة متخصصة لإجراء عملية فنية دقيقة (ليزر/BGA/بيانات) تحت إشراف ومتابعة مركزنا.'
     };
   } else if(isRepair){
     statusBanner = {
@@ -345,14 +370,23 @@ async function renderPublicTrackingPortal(receiptNum = ''){
       title: 'جاري العمل والصيانة الفنية للجهاز',
       desc: 'الجهاز حالياً في مرحلة الإصلاح وتغيير قطع الغيار اللازمة على طاولة الفني المختص.'
     };
-  } else if(isPending){
+  } else if(isAwaitApproval){
     statusBanner = {
-      bg: '#fffbeb',
-      border: '#fde68a',
-      color: '#b45309',
-      icon: getSvgIcon('pause', 20),
-      title: 'صيانة الجهاز معلقة مؤقتاً',
-      desc: 'الصيانة معلقة بانتظار موافقة العميل على مقايسة التكلفة أو وصول قطع غيار أصلية مطلوبة.'
+      bg: '#f5f3ff',
+      border: '#c4b5fd',
+      color: '#6d28d9',
+      icon: getSvgIcon('fileText', 20),
+      title: 'بانتظار موافقتكم على مقايسة التكلفة للبدء في الإصلاح',
+      desc: 'اكتمل الفحص الفني! يمكنك مراجعة تفاصيل التكلفة واعتمادها إلكترونياً من البطاقة أدناه لبدء العمل فوراً.'
+    };
+  } else if(isAwaitParts){
+    statusBanner = {
+      bg: '#ecfeff',
+      border: '#67e8f9',
+      color: '#0e7490',
+      icon: getSvgIcon('package', 20),
+      title: 'بانتظار وصول قطعة غيار أصلية مطلوبة',
+      desc: 'تم طلب قطعة الغيار المطابقة لموديل جهازكم وسيتم البدء بالتركيب فور وصولها للمركز.'
     };
   } else if(isRejected){
     statusBanner = {
@@ -360,8 +394,17 @@ async function renderPublicTrackingPortal(receiptNum = ''){
       border: '#fecaca',
       color: '#b91c1c',
       icon: getSvgIcon('alert', 20),
-      title: 'تم الاعتذار عن الإصلاح / تعذر الصيانة',
-      desc: 'تعذر إتمام الصيانة لعدم جدوى الإصلاح أو عدم توفر القطع. الجهاز متاح للاستلام بالفرع.'
+      title: status === 'رفض العميل' ? 'تم إيقاف الصيانة بناءً على طلب العميل' : (status === 'ملغي' ? 'تم إلغاء طلب الصيانة' : 'تم الاعتذار عن الإصلاح / تعذر الصيانة'),
+      desc: 'الجهاز متاح للاستلام بالفرع في أي وقت خلال مواعيد العمل الرسمية.'
+    };
+  } else if(isPending){
+    statusBanner = {
+      bg: '#fffbeb',
+      border: '#fde68a',
+      color: '#b45309',
+      icon: getSvgIcon('pause', 20),
+      title: 'صيانة الجهاز معلقة مؤقتاً',
+      desc: 'الصيانة معلقة مؤقتاً بانتظار استكمال الإجراءات اللازمة.'
     };
   } else if(isWarranty){
     statusBanner = {
@@ -403,8 +446,10 @@ async function renderPublicTrackingPortal(receiptNum = ''){
         <div style="background:${statusBanner.bg};border:1.5px solid ${statusBanner.border};border-radius:var(--radius-sm);padding:14px;margin-bottom:20px;display:flex;gap:12px;align-items:flex-start;">
           <div style="display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;border-radius:var(--radius-sm);background:rgba(255,255,255,0.7);color:${statusBanner.color};flex-shrink:0;">${statusBanner.icon}</div>
           <div style="flex:1;">
-            <div style="font-weight:900;font-size:14px;color:${statusBanner.color};margin-bottom:3px;">
-              ${statusBanner.title}
+            <div style="font-weight:900;font-size:14px;color:${statusBanner.color};margin-bottom:3px;display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <span>${statusBanner.title}</span>
+              ${qcPassed ? '<span class="badge" style="background:#dcfce7;color:#166534;font-size:10.5px;padding:2px 7px;">✓ اجتاز فحص الجودة QC</span>' : ''}
+              ${isWarranty ? '<span class="badge" style="background:#fef3c7;color:#92400e;font-size:10.5px;padding:2px 7px;">🛡 تحت الضمان</span>' : ''}
             </div>
             <div style="font-size:12px;color:var(--ink-secondary);line-height:1.5;">
               ${statusBanner.desc}
@@ -575,6 +620,58 @@ async function renderPublicTrackingPortal(receiptNum = ''){
           </div>
         </div>
 
+        <!-- Two-Way Interactive Customer Portal Card: Quote Approval -->
+        ${isAwaitApproval ? `
+          <div class="card tracking-no-print" id="portalQuoteApprovalCard" style="background:linear-gradient(135deg,#faf5ff,#f5f3ff);border:1.5px solid #c4b5fd;border-radius:var(--radius-sm);padding:16px;margin-bottom:16px;">
+            <h4 style="margin:0 0 8px 0;font-size:14px;color:#5b21b6;font-weight:900;display:flex;align-items:center;gap:6px;">
+              ${getSvgIcon('checkCircle', 16)} <span>اعتماد مقايسة الصيانة إلكترونياً</span>
+            </h4>
+            <div style="font-size:12px;color:var(--ink-secondary);line-height:1.6;margin-bottom:10px;">
+              التكلفة الإجمالية المقترحة: <b class="mono" style="color:#5b21b6;font-size:14px;">${totalCost.toLocaleString()} ج.م</b>
+              ${Number(r.inspectionFee || 0) > 0 ? ` • (رسوم الفحص في حالة الرفض: <b class="mono">${Number(r.inspectionFee).toLocaleString()} ج.م</b>)` : ''}
+            </div>
+            <div id="portalApprovalSigSlot" style="margin-bottom:10px;"></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;">
+              <button type="button" class="btn btn-green btn-sm" id="portalApproveQuoteBtn" style="flex:1;font-weight:800;">✓ أوافق على التكلفة وبدء الصيانة</button>
+              <button type="button" class="btn btn-red btn-sm" id="portalRejectQuoteBtn" style="flex:1;font-weight:700;">✗ أرفض الإصلاح (استلام الجهاز)</button>
+            </div>
+            <div id="portalQuoteResultMsg" style="margin-top:8px;font-size:12px;font-weight:700;display:none;"></div>
+          </div>
+        ` : ''}
+
+        <!-- Two-Way Interactive Customer Portal Card: Post-Delivery CSAT Rating -->
+        ${isDelivered && !r.csat ? `
+          <div class="card tracking-no-print" id="portalCsatCard" style="background:var(--paper3);border:1.5px solid var(--line);border-radius:var(--radius-sm);padding:16px;margin-bottom:16px;">
+            <h4 style="margin:0 0 6px 0;font-size:14px;color:var(--ink);font-weight:900;">⭐ كيف تقيّم تجربتك مع صيانة مركزنا؟</h4>
+            <div style="font-size:11.5px;color:var(--ink-secondary);margin-bottom:10px;">رأيك يساعدنا على تحسين جودة الخدمة باستمرار</div>
+            <div style="display:flex;gap:8px;margin-bottom:10px;">
+              <button type="button" class="btn btn-ghost btn-sm portal-csat-opt" data-score="5" style="flex:1;border:1.5px solid #86efac;color:#047857;font-weight:800;">😊 ممتاز</button>
+              <button type="button" class="btn btn-ghost btn-sm portal-csat-opt" data-score="3" style="flex:1;border:1.5px solid #fcd34d;color:#b45309;font-weight:800;">🙂 جيد</button>
+              <button type="button" class="btn btn-ghost btn-sm portal-csat-opt" data-score="1" style="flex:1;border:1.5px solid #fca5a5;color:#b91c1c;font-weight:800;">😞 غير راضٍ</button>
+            </div>
+            <input type="text" id="portalCsatComment" placeholder="أضف تعليقاً أو اقتراحاً (اختياري)..." style="width:100%;margin-bottom:8px;font-size:12px;padding:7px 10px;">
+            <div id="portalCsatStatus" style="font-size:12px;font-weight:700;display:none;"></div>
+          </div>
+        ` : ''}
+
+        <!-- Two-Way Interactive Customer Portal Card: Warranty Claim -->
+        ${isDelivered && hasActiveWarranty ? `
+          <div class="card tracking-no-print" id="portalWarrantyClaimCard" style="background:rgba(16,185,129,0.06);border:1px solid #6ee7b7;border-radius:var(--radius-sm);padding:12px 14px;margin-bottom:16px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+              <div style="font-size:12px;">
+                <b style="color:#047857;">🛡️ ضمان ساري حتى: <span class="mono">${cleanDate(r.warrantyEnd)}</span></b>
+                <div style="color:var(--ink-secondary);font-size:11px;">في حال تكرار نفس العطل خلال فترة الضمان يمكنك فتح بلاغ ضمان مباشر</div>
+              </div>
+              <button type="button" class="btn btn-green btn-xs" id="portalOpenWarrantyClaimBtn">فتح بلاغ ضمان</button>
+            </div>
+            <div id="portalWarrantyClaimForm" style="display:none;margin-top:10px;border-top:1px dashed #6ee7b7;padding-top:10px;">
+              <textarea id="portalWarrantyClaimNote" rows="2" placeholder="اشرح المشكلة التي ظهرت مرة أخرى..." style="width:100%;font-size:12px;margin-bottom:6px;"></textarea>
+              <button type="button" class="btn btn-primary btn-xs" id="portalSubmitWarrantyClaimBtn">إرسال بلاغ الضمان للمركز</button>
+              <div id="portalWarrantyClaimMsg" style="font-size:11.5px;margin-top:6px;font-weight:700;display:none;"></div>
+            </div>
+          </div>
+        ` : ''}
+
         <!-- Action Buttons -->
         <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;" class="tracking-no-print">
           <a href="https://wa.me/${waPhone}?text=${encodeURIComponent(`السلام عليكم، بخصوص جهاز (${String((r.device && r.device.category) || 'جهاز')} ${String(r.device ? (r.device.brand === 'أخرى' ? (r.device.brandOther || '') : (r.device.brand || '')) : '')} ${String((r.device && r.device.model) || '')}) إيصال رقم #${String(r.receiptNumber || '')}.. أود الاستفسار عن حالة الصيانة.`)}" target="_blank" rel="noopener noreferrer" class="btn btn-whatsapp btn-sm">
@@ -595,5 +692,103 @@ async function renderPublicTrackingPortal(receiptNum = ''){
     if(gridEl && typeof renderDevicePhotosThumbnails === 'function'){
       renderDevicePhotosThumbnails(photosList, gridEl, { canDelete: false });
     }
+  }
+
+  // Bind Two-Way Interactive Customer Portal Handlers
+  let portalSigUrl = '';
+  const sigSlot = document.getElementById('portalApprovalSigSlot');
+  if(sigSlot && typeof mountSignaturePad === 'function'){
+    mountSignaturePad(sigSlot, '', (url) => { portalSigUrl = url; }, {
+      label: 'توقيعك الإلكتروني لتأكيد القرار (اختياري)',
+      height: 85
+    });
+  }
+
+  async function sendPortalAction(payload, fallbackWaText){
+    if(navigator.onLine && typeof apiPostDirect === 'function'){
+      try {
+        const res = await apiPostDirect('submitPortalAction', Object.assign({ token: cleanQuery }, payload), 9000);
+        if(res && res.ok) return { ok: true, remote: true };
+      } catch(e){ /* fallback below */ }
+    }
+    if(fallbackWaText){
+      window.open(`https://wa.me/${waPhone}?text=${encodeURIComponent(fallbackWaText)}`, '_blank', 'noopener');
+      return { ok: true, remote: false };
+    }
+    return { ok: false };
+  }
+
+  const apprBtn = document.getElementById('portalApproveQuoteBtn');
+  const rejBtn = document.getElementById('portalRejectQuoteBtn');
+  const qMsg = document.getElementById('portalQuoteResultMsg');
+  if(apprBtn){
+    apprBtn.onclick = async () => {
+      apprBtn.disabled = true;
+      const res = await sendPortalAction(
+        { portalAction: 'approve_quote', signature: portalSigUrl },
+        `أوافق رسمياً على مقايسة الصيانة للإيصال #${String(r.receiptNumber || '')} بتكلفة ${totalCost.toLocaleString()} ج.م وبدء العمل.`
+      );
+      if(qMsg){
+        qMsg.style.display = 'block';
+        qMsg.style.color = '#047857';
+        qMsg.textContent = res.remote ? '✅ تم تسجيل موافقتك إلكترونياً وإشعار مهندس الصيانة للبدء فوراً!' : '✅ تم تجهيز رسالة تأكيد الموافقة عبر واتساب للمركز.';
+      }
+    };
+  }
+  if(rejBtn){
+    rejBtn.onclick = async () => {
+      rejBtn.disabled = true;
+      const res = await sendPortalAction(
+        { portalAction: 'reject_quote', signature: portalSigUrl },
+        `أرغب في رفض مقايسة الصيانة للإيصال #${String(r.receiptNumber || '')} وسأحضر لاستلام الجهاز.`
+      );
+      if(qMsg){
+        qMsg.style.display = 'block';
+        qMsg.style.color = '#b91c1c';
+        qMsg.textContent = res.remote ? 'تم تسجيل قرارك وإبلاغ المركز بتجهيز الجهاز للاستلام.' : 'تم فتح محادثة واتساب لتأكيد قرار الاستلام.';
+      }
+    };
+  }
+
+  document.querySelectorAll('.portal-csat-opt').forEach(btn => {
+    btn.onclick = async () => {
+      const score = Number(btn.dataset.score || 5);
+      const comment = (document.getElementById('portalCsatComment')?.value || '').trim();
+      const csatSt = document.getElementById('portalCsatStatus');
+      const label = score >= 5 ? 'ممتاز' : (score >= 3 ? 'جيد' : 'غير راضٍ');
+      await sendPortalAction(
+        { portalAction: 'submit_csat', score, label, comment },
+        `تقييم خدمة الإيصال #${String(r.receiptNumber || '')}: ${label}${comment ? ' — ' + comment : ''}`
+      );
+      if(csatSt){
+        csatSt.style.display = 'block';
+        csatSt.style.color = '#047857';
+        csatSt.textContent = 'شكراً جزيلاً لتقييمك! تم حفظ ملاحظتك بنجاح.';
+      }
+    };
+  });
+
+  const openWcBtn = document.getElementById('portalOpenWarrantyClaimBtn');
+  const wcForm = document.getElementById('portalWarrantyClaimForm');
+  if(openWcBtn && wcForm){
+    openWcBtn.onclick = () => { wcForm.style.display = wcForm.style.display === 'none' ? 'block' : 'none'; };
+  }
+  const subWcBtn = document.getElementById('portalSubmitWarrantyClaimBtn');
+  if(subWcBtn){
+    subWcBtn.onclick = async () => {
+      const note = (document.getElementById('portalWarrantyClaimNote')?.value || '').trim();
+      const msgEl = document.getElementById('portalWarrantyClaimMsg');
+      if(!note){ return; }
+      subWcBtn.disabled = true;
+      await sendPortalAction(
+        { portalAction: 'warranty_claim', note },
+        `بلاغ ضمان للإيصال #${String(r.receiptNumber || '')} (ضمان ساري حتى ${cleanDate(r.warrantyEnd)}): ${note}`
+      );
+      if(msgEl){
+        msgEl.style.display = 'block';
+        msgEl.style.color = '#047857';
+        msgEl.textContent = '✅ تم إرسال بلاغ الضمان بنجاح وسيتواصل معك فريق الخدمة.';
+      }
+    };
   }
 }

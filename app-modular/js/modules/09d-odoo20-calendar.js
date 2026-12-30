@@ -84,6 +84,29 @@
       });
     }
 
+    // 4. Workshop Equipment Preventive Maintenance (CMMS)
+    if (scopeFilter === 'all' || scopeFilter === 'equipment') {
+      const eqList = (Array.isArray(state.workshopEquipment) && state.workshopEquipment.length)
+        ? state.workshopEquipment
+        : (typeof getCache === 'function' ? (getCache('workshop_equipment', []) || []) : []);
+      eqList.forEach(eq => {
+        if (!eq) return;
+        const dt = cleanDate(eq.nextPmDate || '');
+        const item = {
+          uid: 'equip::' + eq.id,
+          kind: 'equipment',
+          id: String(eq.id),
+          date: dt,
+          title: `معايرة معدة: ${eq.name || eq.id}`,
+          sub: `${eq.category || 'ورشة'} • العهدة: ${eq.custodian || 'عام'}`,
+          tone: (dt && dt < todayIso) ? 'red' : 'amber',
+          raw: eq
+        };
+        if (dt && /^\d{4}-\d{2}-\d{2}$/.test(dt)) events.push(item);
+        else unscheduled.push(item);
+      });
+    }
+
     return { events, unscheduled };
   }
 
@@ -153,6 +176,21 @@
             if (document.getElementById('odooCalendarOverlay')) draw();
           });
         }
+      } else if (kind === 'equip') {
+        const eqList = Array.isArray(state.workshopEquipment) ? state.workshopEquipment : [];
+        const eq = eqList.find(x => String(x.id) === recId);
+        if (!eq || cleanDate(eq.nextPmDate) === targetDateIso) return;
+        const prevDate = eq.nextPmDate || '';
+        eq.nextPmDate = targetDateIso;
+        setCache('workshop_equipment', eqList);
+        draw();
+        if (typeof showUndoToast === 'function') {
+          showUndoToast(`تمت جدولة معايرة المعدة (${eq.name}) ليوم ${targetDateIso}`, () => {
+            eq.nextPmDate = prevDate;
+            setCache('workshop_equipment', eqList);
+            if (document.getElementById('odooCalendarOverlay')) draw();
+          });
+        }
       }
     }
 
@@ -217,6 +255,7 @@
             <button type="button" class="odoo-scope-tab ${activeScope === 'all' ? 'active' : ''}" data-cal-scope="all">الكل</button>
             <button type="button" class="odoo-scope-tab ${activeScope === 'maintenance' ? 'active' : ''}" data-cal-scope="maintenance">الصيانة</button>
             <button type="button" class="odoo-scope-tab ${activeScope === 'cctv' ? 'active' : ''}" data-cal-scope="cctv">زيارات الكاميرات</button>
+            <button type="button" class="odoo-scope-tab ${activeScope === 'equipment' ? 'active' : ''}" data-cal-scope="equipment">معدات الورشة</button>
             <button type="button" class="btn btn-ghost btn-xs" id="calCloseBtn" style="font-size:17px;line-height:1;">&times;</button>
           </div>
         </div>

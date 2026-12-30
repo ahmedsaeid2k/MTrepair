@@ -117,7 +117,7 @@ function getCachedSpreadsheet_() {
 
 // Whitelist of allowed column names per sheet to prevent schema pollution attacks
 const ALLOWED_HEADERS = {
-  'Receipts': ['ID','ReceiptNumber','TrackToken','Date','Time','ReceivedAt','CustomerTitle','CustomerName','CustomerPhone','CustomerEmail','Category','Brand','Model','Accessories','Password','Faults','FaultNotes','Technician','Cost','Deposit','Refunded','RefundMethod','RefundReason','PartsCost','PartsUsed','PartsJSON','InspectionFee','EstimateTime','Warranty','WarrantyMonths','WarrantyEnd','CustomerApprovalJSON','ServiceItems','Devices','Photos','OtherAccountDesc','OtherAccountAmount','DeliveryDate','Status','Paid','Bonus','CreatedBy','UpdatedBy','UpdatedAt','PreviousReceiptID','PreviousReceiptNumber','RootReceiptID','ReIntakeReason','ServiceCycle','NextReceiptID','NextReceiptNumber','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
+  'Receipts': ['ID','ReceiptNumber','TrackToken','Date','Time','ReceivedAt','CustomerTitle','CustomerName','CustomerPhone','CustomerEmail','Category','Brand','Model','Accessories','Password','Faults','FaultNotes','Technician','Cost','Deposit','Refunded','RefundMethod','RefundReason','PartsCost','PartsUsed','PartsJSON','InspectionFee','EstimateTime','Warranty','WarrantyMonths','WarrantyEnd','CustomerApprovalJSON','ServiceItems','Devices','Photos','OtherAccountDesc','OtherAccountAmount','DeliveryDate','Status','Paid','Bonus','CreatedBy','UpdatedBy','UpdatedAt','PreviousReceiptID','PreviousReceiptNumber','RootReceiptID','ReIntakeReason','ServiceCycle','NextReceiptID','NextReceiptNumber','OdooExtJSON','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
   'Customers': ['Name','Phone','Email','Address','TaxNumber','Debt','Notes','Title','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
   'Technicians': ['Name','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
   'Settings': ['Key','Value','_Rev','_UpdatedAt','_DeletedAt','_DeviceId'],
@@ -1746,12 +1746,21 @@ function handleTrackReceipt(tokenParam) {
   const r = {};
   headers.forEach((h, i) => r[h] = matchedRow[i]);
 
-  // Calculate customer-facing totals without exposing internal costs, partsCost, or wholesale margins
-  const customerTotal = Number(r.Cost || 0) + Number(r.OtherAccountAmount || 0);
+  // Unpack safe public fields from OdooExtJSON (never exposing internal bench logs or passwords)
+  let ext = {};
+  if (r.OdooExtJSON) {
+    try { ext = JSON.parse(String(r.OdooExtJSON)) || {}; } catch (e) { ext = {}; }
+  }
+  const isUnderWarranty = Boolean(ext.isUnderWarranty);
+  const qcPassed = Boolean(ext.qcReport && ext.qcReport.passed);
+  const csat = ext.csat || null;
+
+  // Calculate customer-facing totals without exposing internal purchase costs or wholesale margins
+  const customerTotal = isUnderWarranty ? 0 : (Number(r.Cost || 0) + Number(r.PartsCost || 0) + Number(r.OtherAccountAmount || 0));
   const deposit = Number(r.Deposit || 0);
   const refunded = Number(r.Refunded || 0);
   const remainingDue = Math.max(0, customerTotal - deposit + refunded);
-  const isPaid = (customerTotal > 0 && remainingDue <= 0) || String(r.Paid || '').toUpperCase() === 'TRUE';
+  const isPaid = isUnderWarranty || (customerTotal > 0 && remainingDue <= 0) || String(r.Paid || '').toUpperCase() === 'TRUE';
 
   // Mask customer name (e.g. 'محمد ***')
   const rawName = String(r.CustomerName || '').trim();
@@ -1776,9 +1785,105 @@ function handleTrackReceipt(tokenParam) {
       deposit: deposit,
       remaining: remainingDue,
       isPaid: isPaid,
-      deliveryDate: r.DeliveryDate || ''
+      deliveryDate: r.DeliveryDate || '',
+      warrantyEnd: r.WarrantyEnd || '',
+      inspectionFee: Number(r.InspectionFee || 0),
+      isUnderWarranty: isUnderWarranty,
+      qcPassed: qcPassed,
+      csat: csat
     }
   });
+}
+
+/**
+ * Public Two-Way Customer Portal Action Handler (Token-Scoped)
+ * Allows customers with a valid high-entropy TrackToken to approve/reject quotes,
+ * submit CSAT ratings, or open warranty claims without exposing any admin/internal data.
+ */
+function handleSubmitPortalAction(body) {
+  const qToken = String(body.token || body.t || '').trim();
+  const portalAction = String(body.portalAction || '').trim();
+  if (!qToken || qToken.length < 16) return jsonOut({ error: 'رمز التتبع غير صالح' }, 400);
+  if (!['approve_quote', 'reject_quote', 'submit_csat', 'warranty_claim'].includes(portalAction)) {
+    return jsonOut({ error: 'إجراء البوابة غير مدعوم' }, 400);
+  }
+
+  const lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(10000);
+    const sh = getSheet(SHEET_RECEIPTS);
+    const values = sh.getDataRange().getValues();
+    if (values.length <= 1) return jsonOut({ error: 'الإيصال غير موجود' }, 404);
+    const headers = values[0].map(h => String(h || '').trim());
+    const tokenCol = headers.indexOf('TrackToken');
+    if (tokenCol === -1) return jsonOut({ error: 'رمز التتبع غير متاح' }, 404);
+
+    let rowIdx = -1;
+    for (let i = 1; i < values.length; i++) {
+      if (String(values[i][tokenCol] || '').trim() === qToken) {
+        rowIdx = i;
+        break;
+      }
+    }
+    if (rowIdx === -1) return jsonOut({ error: 'الإيصال غير موجود' }, 404);
+
+    const r = {};
+    headers.forEach((h, i) => { r[h] = values[rowIdx][i]; });
+    let ext = {};
+    if (r.OdooExtJSON) {
+      try { ext = JSON.parse(String(r.OdooExtJSON)) || {}; } catch (e) { ext = {}; }
+    }
+    if (!Array.isArray(ext.chatterEvents)) ext.chatterEvents = [];
+    const nowIso = new Date().toISOString();
+
+    const patch = { ID: r.ID, UpdatedAt: nowIso, UpdatedBy: 'بوابة العميل' };
+
+    if (portalAction === 'approve_quote') {
+      const approvedCost = Number(r.Cost || 0) + Number(r.PartsCost || 0) + Number(r.OtherAccountAmount || 0);
+      patch.Status = 'الصيانة';
+      patch.CustomerApprovalJSON = JSON.stringify({
+        approved: true,
+        approverName: String(r.CustomerName || 'العميل'),
+        channel: 'بوابة العميل الإلكترونية',
+        approvedCost: approvedCost,
+        approvedAt: nowIso,
+        notes: 'موافقة إلكترونية عبر بوابة التتبع'
+      });
+      ext.chatterEvents.unshift({ id: 'ev_p_' + Date.now(), cat: 'comm', author: 'العميل (البوابة)', at: nowIso, text: 'تم اعتماد مقايسة التكلفة إلكترونياً عبر بوابة العميل.' });
+    } else if (portalAction === 'reject_quote') {
+      patch.Status = 'رفض العميل';
+      ext.chatterEvents.unshift({ id: 'ev_p_' + Date.now(), cat: 'comm', author: 'العميل (البوابة)', at: nowIso, text: 'رفض العميل المقايسة وطلب استلام الجهاز.' });
+    } else if (portalAction === 'submit_csat') {
+      const score = Math.max(1, Math.min(5, Number(body.score || 5)));
+      const comment = String(body.comment || '').slice(0, 400);
+      ext.csat = { score: score, label: String(body.label || ''), comment: comment, at: nowIso };
+      ext.chatterEvents.unshift({ id: 'ev_p_' + Date.now(), cat: 'comm', author: 'تقييم العميل', at: nowIso, text: 'تقييم الخدمة: ' + score + '/5' + (comment ? ' — ' + comment : '') });
+    } else if (portalAction === 'warranty_claim') {
+      const note = String(body.note || '').slice(0, 500);
+      if (!Array.isArray(ext.activities)) ext.activities = [];
+      ext.activities.push({
+        id: 'act_wc_' + Date.now(),
+        type: 'call',
+        title: 'بلاغ ضمان من العميل: ' + note.slice(0, 80),
+        dueDate: nowIso.slice(0, 10),
+        assigneeType: 'role',
+        assignee: 'استقبال',
+        done: false,
+        createdAt: nowIso,
+        createdBy: 'بوابة العميل'
+      });
+      ext.chatterEvents.unshift({ id: 'ev_p_' + Date.now(), cat: 'comm', author: 'بلاغ ضمان (العميل)', at: nowIso, text: note });
+    }
+
+    patch.OdooExtJSON = JSON.stringify(ext);
+    upsertRow(SHEET_RECEIPTS, patch, 'ID');
+    logAudit(r.ID, 'بوابة العميل', 'تنفيذ إجراء بوابة العميل: ' + portalAction);
+    return jsonOut({ ok: true, portalAction: portalAction });
+  } catch (err) {
+    return jsonOut({ error: err.message || 'تعذر تنفيذ الطلب' }, 500);
+  } finally {
+    try { lock.releaseLock(); } catch (eRel) {}
+  }
 }
 
 function doGet(e) {
@@ -1965,6 +2070,14 @@ function handleDoPost_(e) {
     }
     const qToken = body.t || body.token || body.receiptNumber || body.r || '';
     return handleTrackReceipt(qToken);
+  }
+
+  // Public: Two-Way Customer Portal Actions (token-scoped, rate-limited)
+  if (action === 'submitPortalAction') {
+    if (!checkRateLimit('public_portal_post', 30)) {
+      return jsonOut({ error: 'تم تجاوز الحد الأقصى لمعدل الطلبات في الدقيقة. يرجى الانتظار قليلاً.' }, 429);
+    }
+    return handleSubmitPortalAction(body);
   }
 
   if (action === 'ping' || action === 'handshake') {

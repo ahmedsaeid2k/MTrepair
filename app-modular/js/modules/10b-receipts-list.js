@@ -1,11 +1,14 @@
 /* ---------------- Archive & Overdue Reminders ---------------- */
 const STATUS_GROUPS = {
   all: {label:'الكل', statuses:null},
-  active: {label:'قيد العمل', statuses:['قيد الفحص','بانتظار موافقة العميل','بانتظار قطعة غيار','الصيانة','تسليم جزئي']},
+  needsAction: {label:'تحتاج إجراء ⚡', statuses:null},
+  myActivities: {label:'أنشطتي ⏰', statuses:null},
+  active: {label:'قيد العمل', statuses:['قيد الفحص','بانتظار موافقة العميل','بانتظار قطعة غيار','الصيانة','لدى ورشة خارجية','تسليم جزئي']},
   underCheck: {label:'قيد الفحص', statuses:['قيد الفحص']},
   quotationWaiting: {label:'بانتظار موافقة العميل', statuses:null},
   awaitParts: {label:'بانتظار قطعة غيار', statuses:['بانتظار قطعة غيار']},
   inRepair: {label:'الصيانة', statuses:['الصيانة']},
+  outsourced: {label:'لدى ورشة خارجية', statuses:['لدى ورشة خارجية']},
   delayed48h: {label:'متأخرة بالورشة (+48 س)', statuses:null},
   done: {label:'جاهزة للاستلام', statuses:['مكتمل']},
   delivered: {label:'تم التسليم', statuses:['تم التسليم','تسليم جزئي']},
@@ -151,6 +154,12 @@ function archiveTable(list){
     const safeTargetId = rId || rNum;
     const isChecked = selIds.includes(String(safeTargetId));
     const isSelected = isChecked || (String(safeTargetId) === String(state.selectedReceiptId));
+    const kState = r.kanbanState || 'normal';
+    const actSt = (typeof getReceiptActivityStatus === 'function') ? getReceiptActivityStatus(r) : { status: 'none', count: 0 };
+    const prioBadge = r.priority === 'vip'
+      ? '<span class="badge" style="background:#fef3c7;color:#92400e;font-size:9.5px;padding:1px 5px;font-weight:800;">VIP ⭐</span>'
+      : (r.priority === 'urgent' ? '<span class="badge" style="background:#fee2e2;color:#b91c1c;font-size:9.5px;padding:1px 5px;font-weight:800;">مستعجل ⚡</span>' : '');
+    const binBadge = r.binLocation ? `<span class="badge mono" style="background:var(--paper2);color:var(--primary);border:1px solid var(--line);font-size:9.5px;padding:0 5px;">رف: ${escapeHtml(r.binLocation)}</span>` : '';
 
     const isMultiDev = Array.isArray(r.devices) && r.devices.length > 1;
     const deviceHtml = isMultiDev ? `
@@ -180,11 +189,14 @@ function archiveTable(list){
         <input type="checkbox" class="receipt-select-cb" value="${safeTargetId}" ${isChecked ? 'checked' : ''} style="cursor:pointer;width:16px;height:16px;" />
       </td>
       <td data-col-key="receipt" style="${colStyle('receipt')}">
-        <div style="display:flex;align-items:center;gap:4px;">
+        <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
           ${isSelected ? `<span class="selected-badge-indicator" title="إيصال محدد">${getSvgIcon('check', 11)}</span>` : ''}
+          <button type="button" class="mpro-kanban-state-dot ks-${escapeHtml(kState)}" data-stop-prop="1" data-kstate-toggle="${safeTargetId}" title="حالة التقدم: ${kState==='ready'?'جاهز للمرحلة التالية':(kState==='blocked'?'متوقف/معطل':'قيد العمل')} (انقر للتبديل)"></button>
           <span class="mono" style="font-weight:800;font-size:13px;color:var(--primary);direction:ltr;unicode-bidi:isolate;display:inline-block;">${rNum}</span>
+          <button type="button" class="mpro-activity-dot act-${escapeHtml(actSt.status)}" data-stop-prop="1" data-act-pop="${safeTargetId}" title="${actSt.next ? 'النشاط القادم: ' + escapeHtml(actSt.next.title) + ' (' + escapeHtml(actSt.next.dueDate) + ')' : 'جدولة نشاط تالٍ (Odoo 20)'}">⏰${actSt.count > 0 ? actSt.count : ''}</button>
           <button type="button" class="btn btn-ghost btn-xs" data-stop-prop="1" data-rcpt-split="${safeTargetId}" title="معاينة جانبية سريعة (Split-View)" style="padding:1px 4px;margin-right:auto;color:var(--ink-secondary);">${getSvgIcon('eye', 11)}</button>
         </div>
+        ${(prioBadge || binBadge) ? `<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:2px;">${prioBadge}${binBadge}</div>` : ''}
         ${r.previousReceiptNumber ? `<div style="font-size:10px;color:#b45309;font-weight:700;margin-top:1px;direction:ltr;unicode-bidi:isolate;">صيانة راجعة (#${escapeHtml(r.previousReceiptNumber)})</div>` : ''}
         <div style="color:var(--ink-secondary);font-size:11px;display:flex;align-items:center;gap:4px;margin-top:2px;">
           <span>${getSvgIcon("calendar", 11)} ${cleanDate(r.receivedAt || r.date || r.Date)}</span>
@@ -310,6 +322,12 @@ function archiveCards(list){
     const safeTargetId = rId || rNum;
     const isChecked = selIds.includes(String(safeTargetId));
     const isSelected = isChecked || (String(safeTargetId) === String(state.selectedReceiptId));
+    const kState = r.kanbanState || 'normal';
+    const actSt = (typeof getReceiptActivityStatus === 'function') ? getReceiptActivityStatus(r) : { status: 'none', count: 0 };
+    const prioBadge = r.priority === 'vip'
+      ? '<span class="badge" style="background:#fef3c7;color:#92400e;font-size:9.5px;padding:1px 5px;font-weight:800;">VIP ⭐</span>'
+      : (r.priority === 'urgent' ? '<span class="badge" style="background:#fee2e2;color:#b91c1c;font-size:9.5px;padding:1px 5px;font-weight:800;">مستعجل ⚡</span>' : '');
+    const binBadge = r.binLocation ? `<span class="badge mono" style="background:var(--paper2);color:var(--primary);border:1px solid var(--line);font-size:9.5px;padding:0 5px;">رف: ${escapeHtml(r.binLocation)}</span>` : '';
 
     const isMultiDev = Array.isArray(r.devices) && r.devices.length > 1;
 
@@ -321,9 +339,12 @@ function archiveCards(list){
             <div>
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                 ${isSelected ? `<span class="selected-badge-indicator">${getSvgIcon('check', 11)} محدد</span>` : ''}
+                <button type="button" class="mpro-kanban-state-dot ks-${escapeHtml(kState)}" data-stop-prop="1" data-kstate-toggle="${safeTargetId}" title="تبديل حالة التقدم"></button>
                 <span class="badge" style="background:var(--paper2);color:var(--primary);font-size:11.5px;font-weight:800;border:1px solid var(--line);padding:2px 8px;border-radius:4px;">
                   إيصال <span class="mono" style="direction:ltr;unicode-bidi:isolate;display:inline-block;font-size:12.5px;">${rNum}</span>
                 </span>
+                <button type="button" class="mpro-activity-dot act-${escapeHtml(actSt.status)}" data-stop-prop="1" data-act-pop="${safeTargetId}" title="${actSt.next ? escapeHtml(actSt.next.title) : 'جدولة نشاط'}">⏰${actSt.count > 0 ? actSt.count : ''}</button>
+                ${prioBadge}${binBadge}
                 ${isMultiDev ? `<span class="badge" style="background:#e0e7ff;color:#3730a3;font-size:10px;font-weight:800;">${r.devices.length} أجهزة</span>` : ''}
                 ${r.previousReceiptNumber ? `<span class="badge" style="background:#fef3c7;color:#b45309;font-size:10px;font-weight:700;">صيانة راجعة (<span class="mono" style="direction:ltr;unicode-bidi:isolate;display:inline-block;">${escapeHtml(r.previousReceiptNumber)}</span>)</span>` : ''}
               </div>
@@ -442,11 +463,26 @@ function archiveKanban(list){
             const dModel = escapeHtml((r.device && r.device.model) || '');
             const remaining = (typeof getReceiptRemaining === 'function') ? getReceiptRemaining(r) : 0;
             const overdueDays = getReceiptOverdueDays(r);
-            return `<div class="smart-receipt-card odoo-kanban-card" draggable="true" data-receipt-id="${safeTargetId || rNum}" data-receipt-num="${rNum}" data-stage="${escapeHtml(col.status)}" tabindex="0" role="button" style="padding:10px;margin:0;${overdueDays > 7 ? 'border-right:3px solid var(--amber);' : ''}">
+            const kState = r.kanbanState || 'normal';
+            const actSt = (typeof getReceiptActivityStatus === 'function') ? getReceiptActivityStatus(r) : { status: 'none', count: 0 };
+            return `<div class="smart-receipt-card odoo-kanban-card" draggable="true" data-receipt-id="${safeTargetId || rNum}" data-receipt-num="${rNum}" data-stage="${escapeHtml(col.status)}" tabindex="0" role="button" style="padding:10px;margin:0;${overdueDays > 7 ? 'border-right:3px solid var(--amber);' : (r.priority === 'vip' ? 'border-right:3px solid #f59e0b;' : (r.priority === 'urgent' ? 'border-right:3px solid #ef4444;' : ''))}">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;margin-bottom:4px;">
-                <b class="mono" style="color:var(--primary);font-size:12px;direction:ltr;unicode-bidi:isolate;">#${rNum}</b>
-                ${overdueDays > 7 ? `<span class="badge" style="background:#fef3c7;color:#92400e;font-size:9.5px;padding:1px 5px;">متأخر ${overdueDays}ي</span>` : `<span style="font-size:10px;color:var(--ink-muted);" class="mono">${cleanDate(r.receivedAt || r.date)}</span>`}
+                <div style="display:flex;align-items:center;gap:5px;">
+                  <button type="button" class="mpro-kanban-state-dot ks-${escapeHtml(kState)}" data-stop-prop="1" data-kstate-toggle="${safeTargetId || rNum}" title="تبديل حالة التقدم (عادي/جاهز/متوقف)"></button>
+                  <b class="mono" style="color:var(--primary);font-size:12px;direction:ltr;unicode-bidi:isolate;">#${rNum}</b>
+                </div>
+                <div style="display:flex;align-items:center;gap:4px;">
+                  <button type="button" class="mpro-activity-dot act-${escapeHtml(actSt.status)}" data-stop-prop="1" data-act-pop="${safeTargetId || rNum}" title="${actSt.next ? escapeHtml(actSt.next.title) : 'جدولة نشاط'}">⏰${actSt.count > 0 ? actSt.count : ''}</button>
+                  ${overdueDays > 7 ? `<span class="badge" style="background:#fef3c7;color:#92400e;font-size:9.5px;padding:1px 5px;">متأخر ${overdueDays}ي</span>` : `<span style="font-size:10px;color:var(--ink-muted);" class="mono">${cleanDate(r.receivedAt || r.date)}</span>`}
+                </div>
               </div>
+              ${(r.binLocation || r.priority === 'vip' || r.priority === 'urgent') ? `
+                <div style="display:flex;gap:4px;flex-wrap:wrap;margin-bottom:4px;">
+                  ${r.priority === 'vip' ? '<span class="badge" style="background:#fef3c7;color:#92400e;font-size:9px;padding:1px 5px;">VIP ⭐</span>' : ''}
+                  ${r.priority === 'urgent' ? '<span class="badge" style="background:#fee2e2;color:#b91c1c;font-size:9px;padding:1px 5px;">مستعجل ⚡</span>' : ''}
+                  ${r.binLocation ? `<span class="badge mono" style="background:var(--paper2);color:var(--primary);border:1px solid var(--line);font-size:9px;padding:0 5px;">رف: ${escapeHtml(r.binLocation)}</span>` : ''}
+                </div>
+              ` : ''}
               <div style="font-size:12.5px;font-weight:800;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${cName}</div>
               <div style="font-size:11px;color:var(--ink-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;">${dCat} ${dBrand} ${dModel}</div>
               <div style="display:flex;justify-content:space-between;align-items:center;margin-top:6px;padding-top:5px;border-top:1px dashed var(--line);font-size:11px;">
@@ -469,6 +505,41 @@ function archiveKanban(list){
 
 function attachKanbanDragDropHandlers(rootEl, onUpdated){
   if(!rootEl) return;
+
+  // Kanban State Dot toggle (normal -> ready -> blocked -> normal)
+  rootEl.querySelectorAll('[data-kstate-toggle]').forEach(btn => {
+    btn.onclick = async (e) => {
+      e.stopPropagation();
+      const rec = (typeof findReceiptByIdOrNum === 'function') ? findReceiptByIdOrNum(btn.dataset.kstateToggle) : null;
+      if(!rec) return;
+      const order = ['normal', 'ready', 'blocked'];
+      const curIdx = order.indexOf(rec.kanbanState || 'normal');
+      const next = order[(curIdx + 1) % order.length];
+      rec.kanbanState = next;
+      rec.updatedAt = new Date().toISOString();
+      rec.updatedBy = (state.user && state.user.name) || 'نظام';
+      if(typeof onUpdated === 'function') onUpdated();
+      await saveReceiptRemote(rec);
+      const lbl = next === 'ready' ? 'جاهز للمرحلة التالية 🟢' : (next === 'blocked' ? 'متوقف / معطل 🔴' : 'قيد العمل الطبيعي ⚪');
+      showToast(`إيصال #${rec.receiptNumber}: ${lbl}`, 'info', 1800);
+    };
+  });
+
+  // Next Activity Quick Popover
+  rootEl.querySelectorAll('[data-act-pop]').forEach(btn => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const rec = (typeof findReceiptByIdOrNum === 'function') ? findReceiptByIdOrNum(btn.dataset.actPop) : null;
+      if(rec && typeof openQuickActivityPopover === 'function'){
+        openQuickActivityPopover(rec, () => { if(typeof onUpdated === 'function') onUpdated(); });
+      }
+    };
+  });
+
+  // Gantt handlers if Gantt view is active
+  if(typeof attachOdooGanttHandlers === 'function' && rootEl.querySelector('.mpro-gantt-wrap')){
+    attachOdooGanttHandlers(rootEl, onUpdated);
+  }
 
   // Split-View preview buttons (Table + Kanban)
   rootEl.querySelectorAll('[data-rcpt-split], [data-kb-split]').forEach(btn => {
@@ -559,6 +630,19 @@ function attachKanbanDragDropHandlers(rootEl, onUpdated){
           return;
         }
       }
+      if(targetStage === 'مكتمل' && (!rec.qcReport || !rec.qcReport.passed) && typeof openPostRepairQcModal === 'function'){
+        openPostRepairQcModal(rec, async () => {
+          rec.status = 'مكتمل';
+          if(!rec.completedAt) rec.completedAt = new Date().toISOString();
+          if(typeof recordReceiptStageTransition === 'function') recordReceiptStageTransition(rec, 'مكتمل', (state.user && state.user.name) || 'نظام');
+          rec.updatedAt = new Date().toISOString();
+          rec.updatedBy = (state.user && state.user.name) || 'نظام';
+          if(typeof onUpdated === 'function') onUpdated();
+          await saveReceiptRemote(rec);
+          showToast(`تم اجتياز فحص الجودة ونقل #${rec.receiptNumber} إلى «مكتمل»`, 'success');
+        });
+        return;
+      }
       if(targetStage === 'تم التسليم'){
         if(typeof openDeliverDeviceModalDirect === 'function'){
           openDeliverDeviceModalDirect(rec.id || rec.receiptNumber, rec.receiptNumber);
@@ -586,6 +670,8 @@ function attachKanbanDragDropHandlers(rootEl, onUpdated){
       validTargets.forEach(item => {
         item.status = targetStage;
         if(targetStage === 'مكتمل' && !item.completedAt) item.completedAt = new Date().toISOString();
+        if(typeof recordReceiptStageTransition === 'function') recordReceiptStageTransition(item, targetStage, (state.user && state.user.name) || 'نظام');
+        if(typeof appendChatterEvent === 'function') appendChatterEvent(item, { cat: 'diff', author: (state.user && state.user.name) || 'نظام', text: `نقل كانبان إلى مرحلة: ${targetStage}` });
         item.updatedBy = state.user ? state.user.name : 'نظام';
         item.updatedAt = new Date().toISOString();
       });
@@ -616,6 +702,7 @@ function attachKanbanDragDropHandlers(rootEl, onUpdated){
 
 function renderMaintenanceView(list){
   const mode = state.maintenanceViewMode || 'table';
+  if(mode === 'gantt' && typeof renderOdooMaintenanceGantt === 'function') return renderOdooMaintenanceGantt(list);
   if(mode === 'cards') return archiveCards(list);
   if(mode === 'kanban') return archiveKanban(list);
   return archiveTable(list);
@@ -626,7 +713,12 @@ function getFilteredArchiveReceipts(){
   if(!f.group) f.group = 'all';
   let list = [...state.receipts];
 
-  if(f.group==='overdue'){
+  if(f.group==='needsAction'){
+    list = list.filter(r => (typeof doesReceiptNeedAction === 'function') ? doesReceiptNeedAction(r) : false);
+  } else if(f.group==='myActivities'){
+    const me = (state.user && state.user.name) || '';
+    list = list.filter(r => Array.isArray(r.activities) && r.activities.some(a => a && !a.done && (!me || a.assignee === me || a.assigneeType === 'role')));
+  } else if(f.group==='overdue'){
     list = list.filter(r => getReceiptOverdueDays(r) > 7);
   } else if(f.group==='delayed48h'){
     list = list.filter(r=>{
@@ -673,6 +765,12 @@ function getFilteredArchiveReceipts(){
   }
   if(f.status) list = list.filter(r=>r.status===f.status);
   if(f.tech) list = list.filter(r=>r.technician===f.tech);
+  if(f.team) {
+    list = list.filter(r => {
+      const rTeam = r.team || ((typeof inferRepairTeam === 'function') ? inferRepairTeam(r) : '');
+      return rTeam === f.team;
+    });
+  }
 
   return list;
 }
@@ -693,7 +791,7 @@ function renderArchive(main){
 
   const list = getFilteredArchiveReceipts();
   const ordered = list.slice().reverse();
-  const isKanban = state.maintenanceViewMode === 'kanban';
+  const isKanban = state.maintenanceViewMode === 'kanban' || state.maintenanceViewMode === 'gantt';
   const pager = state._archivePager;
   const totalCount = ordered.length;
   const effectivePageSize = (isKanban || pager.pageSize === 0) ? Math.max(totalCount, 1) : pager.pageSize;
@@ -727,6 +825,10 @@ function renderArchive(main){
     if(f.groupBy){
       const gbLbl = (GROUP_BY_OPTIONS.find(x => x.key === f.groupBy) || {}).label || f.groupBy;
       pills.push(`<span class="odoo-facet-pill facet-group"><span>${escapeHtml(gbLbl)}</span><button type="button" class="odoo-facet-remove" data-rm-facet="groupBy" title="إلغاء التجميع">&times;</button></span>`);
+    }
+    if(f.team){
+      const tObj = (typeof DEFAULT_REPAIR_TEAMS !== 'undefined' ? DEFAULT_REPAIR_TEAMS : []).find(x => x.id === f.team);
+      pills.push(`<span class="odoo-facet-pill"><span>الفريق: ${escapeHtml((tObj && tObj.name) || f.team)}</span><button type="button" class="odoo-facet-remove" data-rm-facet="team" title="إزالة">&times;</button></span>`);
     }
     return pills.join('');
   }
@@ -858,6 +960,7 @@ function renderArchive(main){
           <div class="view-mode-toggle">
             <button type="button" class="view-mode-btn ${(!state.maintenanceViewMode || state.maintenanceViewMode==='table')?'active':''}" id="archViewTableBtn" title="عرض جدول">${getSvgIcon("fileText", 13)} جدول</button>
             <button type="button" class="view-mode-btn ${state.maintenanceViewMode==='kanban'?'active':''}" id="archViewKanbanBtn" title="لوحة كانبان التفاعلية (سحب وإفلات)">${getSvgIcon("layers", 13)} كانبان</button>
+            <button type="button" class="view-mode-btn ${state.maintenanceViewMode==='gantt'?'active':''}" id="archViewGanttBtn" title="مخطط جانت لتوزيع طاقة الفنيين (Odoo 20)">${getSvgIcon("calendar", 13)} جانت</button>
             <button type="button" class="view-mode-btn ${state.maintenanceViewMode==='cards'?'active':''}" id="archViewCardsBtn" title="عرض بطاقات ذكية">${getSvgIcon("folder", 13)} بطاقات</button>
           </div>
         </div>
@@ -865,12 +968,21 @@ function renderArchive(main){
 
       <!-- Quick Status Chips Ribbon -->
       <div class="chip-group" id="groupTabs" style="gap:5px;">
-        ${['all','active','underCheck','quotationWaiting','awaitParts','inRepair','delayed48h','done','delivered','overdue','warranty','rejected'].map(k => {
+        ${['all','needsAction','myActivities','active','underCheck','quotationWaiting','awaitParts','inRepair','outsourced','delayed48h','done','delivered','overdue','warranty','rejected'].map(k => {
           const g = STATUS_GROUPS[k];
           if(!g) return '';
           return `<div class="chip ${f.group===k?'sel':''}" data-g="${escapeHtml(k)}" role="button" tabindex="0" style="padding:4px 10px;font-size:11.5px;">${escapeHtml(g.label)}</div>`;
         }).join('')}
       </div>
+
+      <!-- Repair Teams Filter Bar (Odoo 20 Teams) -->
+      ${(typeof DEFAULT_REPAIR_TEAMS !== 'undefined' && DEFAULT_REPAIR_TEAMS.length) ? `
+        <div class="chip-group" id="teamTabs" style="gap:5px;margin-top:5px;padding-top:5px;border-top:1px dashed var(--line);">
+          <span style="font-size:11px;font-weight:800;color:var(--ink-secondary);align-self:center;margin-left:4px;">الفرق:</span>
+          <div class="chip ${!f.team ? 'sel' : ''}" data-team="" role="button" tabindex="0" style="padding:2px 9px;font-size:11px;">كل الفرق</div>
+          ${DEFAULT_REPAIR_TEAMS.map(tm => `<div class="chip ${f.team === tm.id ? 'sel' : ''}" data-team="${escapeHtml(tm.id)}" role="button" tabindex="0" style="padding:2px 9px;font-size:11px;">${escapeHtml(tm.name)}</div>`).join('')}
+        </div>
+      ` : ''}
     </div>
 
     <div id="archBatchActionSlot"></div>
@@ -905,7 +1017,7 @@ function renderArchive(main){
     }
     const filteredList = getFilteredArchiveReceipts().slice().reverse();
     const tCount = filteredList.length;
-    const isKb = state.maintenanceViewMode === 'kanban';
+    const isKb = state.maintenanceViewMode === 'kanban' || state.maintenanceViewMode === 'gantt';
     const effSize = (isKb || pager.pageSize === 0) ? Math.max(tCount, 1) : pager.pageSize;
     const tPages = Math.max(1, Math.ceil(tCount / effSize));
     if(pager.page > tPages) pager.page = tPages;
@@ -960,6 +1072,9 @@ function renderArchive(main){
           if(el) el.value = '';
         } else if(k === 'groupBy'){
           f.groupBy = '';
+        } else if(k === 'team'){
+          f.team = '';
+          document.querySelectorAll('#teamTabs .chip').forEach(ch => ch.classList.toggle('sel', !ch.dataset.team));
         }
         pager.page = 1;
         updateListOnly();
@@ -990,6 +1105,7 @@ function renderArchive(main){
     f.q = '';
     f.status = '';
     f.tech = '';
+    f.team = '';
     f.group = 'all';
     f.groupBy = '';
     pager.page = 1;
@@ -1001,6 +1117,9 @@ function renderArchive(main){
     if(ftEl) ftEl.value = '';
     document.querySelectorAll('#groupTabs .chip').forEach(ch => {
       ch.classList.toggle('sel', ch.dataset.g === 'all');
+    });
+    document.querySelectorAll('#teamTabs .chip').forEach(ch => {
+      ch.classList.toggle('sel', !ch.dataset.team);
     });
     updateListOnly();
     if(fqEl) fqEl.focus();
@@ -1219,17 +1338,31 @@ function renderArchive(main){
   const btnTable = document.getElementById('archViewTableBtn');
   const btnCards = document.getElementById('archViewCardsBtn');
   const btnKanban = document.getElementById('archViewKanbanBtn');
+  const btnGantt = document.getElementById('archViewGanttBtn');
   const setMaintViewMode = (mode) => {
     state.maintenanceViewMode = mode;
     try{ localStorage.setItem('microerp_maint_view_mode', mode); }catch(e){ console.warn('[archive] save mode failed:', e); }
     if(btnTable) btnTable.classList.toggle('active', mode === 'table');
     if(btnCards) btnCards.classList.toggle('active', mode === 'cards');
     if(btnKanban) btnKanban.classList.toggle('active', mode === 'kanban');
+    if(btnGantt) btnGantt.classList.toggle('active', mode === 'gantt');
     updateListOnly();
   };
   if(btnTable) btnTable.onclick = () => setMaintViewMode('table');
   if(btnCards) btnCards.onclick = () => setMaintViewMode('cards');
   if(btnKanban) btnKanban.onclick = () => setMaintViewMode('kanban');
+  if(btnGantt) btnGantt.onclick = () => setMaintViewMode('gantt');
+
+  document.querySelectorAll('#teamTabs .chip').forEach(c => {
+    const activateTeam = () => {
+      f.team = c.dataset.team || '';
+      pager.page = 1;
+      document.querySelectorAll('#teamTabs .chip').forEach(ch => ch.classList.toggle('sel', (ch.dataset.team || '') === f.team));
+      updateListOnly();
+    };
+    c.onclick = activateTeam;
+    c.onkeydown = (e) => { if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); activateTeam(); } };
+  });
 
   const archBulkWa = document.getElementById('archBulkOverdueBtn');
   if(archBulkWa) archBulkWa.onclick = ()=>{ closePopovers(); openBulkOverdueWhatsappModal(7); };

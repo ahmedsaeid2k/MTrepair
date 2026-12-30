@@ -7,6 +7,22 @@ async function openReceiptDetail(rawR){
   try {
     const r = (typeof normalizeReceipt === 'function') ? (normalizeReceipt(rawR) || rawR) : rawR;
     const initialStatus = r.status;
+    const initialReceiptSnap = JSON.parse(JSON.stringify({
+      status: r.status,
+      technician: r.technician,
+      cost: r.cost,
+      partsCost: r.partsCost,
+      binLocation: r.binLocation || '',
+      priority: r.priority || 'normal',
+      team: r.team || '',
+      isUnderWarranty: Boolean(r.isUnderWarranty),
+      deliveryDate: r.deliveryDate || ''
+    }));
+    const activeBenchTimer = (typeof getActiveBenchTimer === 'function') ? getActiveBenchTimer() : null;
+    const isTimerRunningHere = Boolean(activeBenchTimer && String(activeBenchTimer.receiptId) === String(r.id || r.receiptNumber));
+    const pinnedEvents = (Array.isArray(r.chatterEvents) ? r.chatterEvents : []).filter(ev => ev && ev.pinned);
+    const totalSessionMins = (Array.isArray(r.workSessions) ? r.workSessions : []).reduce((s, w) => s + (Number(w.minutes) || 0), 0);
+    const repairTeams = (typeof DEFAULT_REPAIR_TEAMS !== 'undefined') ? DEFAULT_REPAIR_TEAMS : [];
     const remaining = (typeof getReceiptRemaining === 'function') ? getReceiptRemaining(r) : Math.max(0, Number(r.cost||0)+Number(r.partsCost||0)+Number(r.otherAccountAmount||0)-Number(r.deposit||0)+Number(r.refunded||0));
     const existing = document.getElementById('receiptDetailModalOverlay');
     if(existing) existing.remove();
@@ -22,12 +38,36 @@ async function openReceiptDetail(rawR){
     <div class="modal-content" style="max-width:790px;">
       <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:14px;flex-wrap:wrap;gap:8px;">
         <h3 style="margin:0;font-size:17px;display:flex;align-items:center;gap:6px;">${getSvgIcon("tool", 18)} إيصال صيانة: <span class="mono" style="color:var(--primary);">${escapeHtml(r.receiptNumber)}</span></h3>
-        <div style="display:flex;align-items:center;gap:6px;">
-          <button type="button" class="btn btn-xs" id="detailAiDiagBtn" style="background:linear-gradient(135deg,#7c3aed,#a855f7);color:#fff;border:none;border-radius:6px;font-weight:700;display:inline-flex;align-items:center;gap:4px;box-shadow:0 2px 5px rgba(124,58,237,0.25);cursor:pointer;" title="المساعد الذكي لتشخيص العطل واقتراح القياسات">
-            <span>${getSvgIcon('chart', 14)}</span> تشخيص الأعطال
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-xs ${isTimerRunningHere ? 'btn-red' : 'btn-green'}" id="detailBenchTimerBtn" style="font-weight:800;display:inline-flex;align-items:center;gap:4px;" title="مؤقت طاولة الصيانة الفعلي">
+            ${isTimerRunningHere ? '⏸ إيقاف المؤقت' : '▶ مؤقت العمل'}${totalSessionMins > 0 ? ` (${totalSessionMins} د)` : ''}
+          </button>
+          <button type="button" class="btn btn-ghost btn-xs" id="detailHandoffBtn" style="border:1px solid var(--line);font-weight:700;" title="تحويل الجهاز لفني آخر مع تقسيم العمولة">
+            ${getSvgIcon('users', 13)} تحويل لفني
+          </button>
+          <button type="button" class="btn btn-ghost btn-xs" id="detailOutsourceBtn" style="border:1px solid #fbbf24;color:#b45309;font-weight:700;" title="توجيه الجهاز لورشة خارجية">
+            ${getSvgIcon('truck', 13)} ورشة خارجية
+          </button>
+          <button type="button" class="btn btn-xs" id="detailAiDiagBtn" style="background:linear-gradient(135deg,#7c3aed,#a855f7);color:#fff;border:none;border-radius:6px;font-weight:700;display:inline-flex;align-items:center;gap:4px;box-shadow:0 2px 5px rgba(124,58,237,0.25);cursor:pointer;" title="المساعد الذكي لتشخيص العطل واقتراح القياسات والمقايسة">
+            <span>${getSvgIcon('chart', 14)}</span> وكيل AI والتشخيص
           </button>
           <button class="btn btn-ghost btn-xs" id="closeDetailBtn">إغلاق</button>
         </div>
+      </div>
+
+      ${pinnedEvents.length > 0 ? `
+        <div class="mpro-pinned-banner" id="detailPinnedNotesBanner">
+          <div style="font-weight:900;font-size:11.5px;color:#92400e;margin-bottom:4px;">📌 ملاحظات مثبتة هامة للفريق:</div>
+          ${pinnedEvents.map(ev => `<div style="font-size:11.5px;color:var(--ink);">• ${escapeHtml(ev.text)} <span style="color:var(--ink-secondary);font-size:10px;">(${escapeHtml(ev.author || '')})</span></div>`).join('')}
+        </div>
+      ` : ''}
+
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">
+        ${r.qcReport && r.qcReport.passed ? `<span class="badge" style="background:#dcfce7;color:#166534;font-weight:800;font-size:11px;">✓ اجتاز فحص الجودة QC (${escapeHtml(r.qcReport.checkedBy || '')})</span>` : ''}
+        ${r.isUnderWarranty ? `<span class="badge" style="background:#fef3c7;color:#92400e;font-weight:800;font-size:11px;">🛡 صيانة تحت الضمان (فاتورة العميل 0 ج.م)</span>` : ''}
+        ${r.outsource && r.outsource.vendorName ? `<span class="badge" style="background:#ffedd5;color:#9a3412;font-weight:800;font-size:11px;">🚚 ورشة خارجية: ${escapeHtml(r.outsource.vendorName)} (${Number(r.outsource.outsourceCost || 0).toLocaleString()} ج.م)</span>` : ''}
+        ${Array.isArray(r.techHandoffs) && r.techHandoffs.length ? `<span class="badge" style="background:#ede9fe;color:#5b21b6;font-weight:800;font-size:11px;">🔁 تحويلات فنيين: ${r.techHandoffs.length}</span>` : ''}
+        ${totalSessionMins > 0 ? `<span class="badge" style="background:#e0f2fe;color:#0369a1;font-weight:800;font-size:11px;">⏱ وقت العمل المسجل: ${totalSessionMins} دقيقة</span> <button type="button" class="btn btn-xs btn-ghost" id="detailConvertTimerBtn" style="font-size:10.5px;padding:1px 7px;border:1px solid #38bdf8;color:#0369a1;">+ تحويل الوقت لبند خدمة</button>` : ''}
       </div>
 
       <div style="background:var(--paper2);border:1px solid var(--line);border-radius:var(--radius-sm);padding:7px 12px;margin-bottom:10px;font-size:12px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
@@ -161,6 +201,73 @@ async function openReceiptDetail(rawR){
         </div>
     </div>
 
+    <!-- بيانات التنظيم والأولوية والفريق والضمان المجاني -->
+    <div class="grid4" style="gap:8px;margin-top:6px;">
+      <div class="field" style="margin-bottom:0;">
+        <label style="font-size:11px;">موقع التخزين (Bin / Shelf)</label>
+        <input type="text" id="eBinLocation" class="mono" value="${escapeHtml(r.binLocation || '')}" placeholder="A-12 / S-04">
+      </div>
+      <div class="field" style="margin-bottom:0;">
+        <label style="font-size:11px;">الأولوية</label>
+        <select id="ePriority">
+          <option value="normal" ${(r.priority || 'normal') === 'normal' ? 'selected' : ''}>عادي</option>
+          <option value="urgent" ${r.priority === 'urgent' ? 'selected' : ''}>مستعجل ⚡</option>
+          <option value="vip" ${r.priority === 'vip' ? 'selected' : ''}>VIP ⭐</option>
+        </select>
+      </div>
+      <div class="field" style="margin-bottom:0;">
+        <label style="font-size:11px;">فريق الصيانة</label>
+        <select id="eRepairTeam">
+          <option value="">-- تلقائي --</option>
+          ${repairTeams.map(tm => `<option value="${escapeHtml(tm.id)}" ${r.team === tm.id ? 'selected' : ''}>${escapeHtml(tm.name)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="field" style="margin-bottom:0;">
+        <label style="font-size:11px;">الوقت التقديري (ساعة)</label>
+        <input type="number" id="eEstHours" min="0.5" max="48" step="0.5" class="mono" value="${Number(r.estimatedHours || 2)}">
+      </div>
+    </div>
+
+    <div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(245,158,11,0.08);border:1px solid rgba(245,158,11,0.3);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+      <label style="display:flex;align-items:center;gap:7px;font-size:12px;font-weight:800;color:var(--amber-text);cursor:pointer;margin:0;">
+        <input type="checkbox" id="eIsUnderWarranty" ${r.isUnderWarranty ? 'checked' : ''} style="width:16px;height:16px;margin:0;">
+        <span>صيانة تحت الضمان (تصفير المستحق على العميل مع تتبع تكلفة القطع على حساب 5103)</span>
+      </label>
+      <span id="eWarrantyAbsorbHint" class="mono" style="font-size:11px;font-weight:800;color:#b45309;${r.isUnderWarranty ? '' : 'display:none;'}">تكلفة ممتصة: ${Number(r.partsBuyCost || 0).toLocaleString()} ج.م</span>
+    </div>
+
+    ${(r.device && r.device.lockPattern && typeof renderPatternLockSvg === 'function') ? `
+      <div style="margin-top:8px;padding:8px 12px;border-radius:8px;background:var(--paper2);border:1px solid var(--line);display:flex;align-items:center;gap:12px;">
+        <div>${renderPatternLockSvg(r.device.lockPattern, 74)}</div>
+        <div style="font-size:11.5px;">
+          <b style="color:var(--primary);">نمط قفل الشاشة (للفني فقط):</b>
+          <div class="mono" style="font-weight:800;margin-top:2px;">${escapeHtml(String(r.device.lockPattern).replace(/-/g, ' → '))}</div>
+          <div style="font-size:10.5px;color:var(--ink-secondary);">مخفي عن نسخة العميل ويُمسح تلقائياً فور التسليم.</div>
+        </div>
+      </div>
+    ` : ''}
+
+    <!-- سجل الصيانة الفني المتخصص (Bench Log) -->
+    <details id="detailBenchLogCard" class="card" style="background:var(--paper3);padding:10px 12px;border-radius:var(--radius-sm);margin-top:10px;border:1px solid var(--line);" ${(r.device && r.device.benchLog && Object.values(r.device.benchLog).some(Boolean)) ? 'open' : ''}>
+      <summary style="cursor:pointer;font-size:13px;font-weight:800;color:var(--primary);display:flex;align-items:center;justify-content:space-between;">
+        <span>🔬 سجل الصيانة الفني المتخصص (Board / PSU / IC / BIOS — داخلي للفنيين)</span>
+        <span style="font-size:10.5px;color:var(--ink-secondary);">لا يظهر للعميل</span>
+      </summary>
+      <div style="margin-top:10px;display:flex;flex-direction:column;gap:8px;">
+        <div class="grid4" style="gap:8px;">
+          <div class="field" style="margin:0;"><label style="font-size:11px;">كود البوردة (Board Code)</label><input type="text" id="eBenchBoard" class="mono" value="${escapeHtml((r.device && r.device.benchLog && r.device.benchLog.boardCode) || '')}" placeholder="LA-K091P / 820-01700"></div>
+          <div class="field" style="margin:0;"><label style="font-size:11px;">سحب الباور قبل (PSU Before)</label><input type="text" id="eBenchPsuBefore" class="mono" value="${escapeHtml((r.device && r.device.benchLog && r.device.benchLog.psuBefore) || '')}" placeholder="0.00A / 19V 0.45A"></div>
+          <div class="field" style="margin:0;"><label style="font-size:11px;">سحب الباور بعد (PSU After)</label><input type="text" id="eBenchPsuAfter" class="mono" value="${escapeHtml((r.device && r.device.benchLog && r.device.benchLog.psuAfter) || '')}" placeholder="19V 1.8A Boot"></div>
+          <div class="field" style="margin:0;"><label style="font-size:11px;">الخط / الشورت (Rail/Line)</label><input type="text" id="eBenchRail" class="mono" value="${escapeHtml((r.device && r.device.benchLog && r.device.benchLog.shortedRail) || '')}" placeholder="PPBUS_G3H / 3VALW"></div>
+        </div>
+        <div class="grid2" style="gap:8px;">
+          <div class="field" style="margin:0;"><label style="font-size:11px;">IC / المكثفات المستبدلة</label><input type="text" id="eBenchIc" value="${escapeHtml((r.device && r.device.benchLog && r.device.benchLog.icReplaced) || '')}" placeholder="مثال: BQ24780S + مكثف PC402"></div>
+          <div class="field" style="margin:0;"><label style="font-size:11px;">إصدار البايوس / السوفتوير</label><input type="text" id="eBenchBios" value="${escapeHtml((r.device && r.device.benchLog && r.device.benchLog.biosFirmware) || '')}" placeholder="Clean ME / iOS 18.2"></div>
+        </div>
+        <div class="field" style="margin:0;"><label style="font-size:11px;">الإجراء الفني المنفّذ والتقرير الداخلي</label><input type="text" id="eBenchAction" value="${escapeHtml((r.device && r.device.benchLog && r.device.benchLog.actionTaken) || '')}" placeholder="تفاصيل العمل الدقيق كمرجع في حالة عودة الجهاز مستقبلاً"></div>
+      </div>
+    </details>
+
     <!-- كارت توثيق موافقة العميل وفترة الضمان -->
     <div class="card" style="background:var(--paper3);padding:12px;border-radius:var(--radius-sm);margin-top:10px;border:1px solid var(--line);">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
@@ -290,7 +397,8 @@ async function openReceiptDetail(rawR){
         </div>
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
           <button type="button" class="btn btn-primary btn-xs" id="detailAddInventoryPartBtn">${getSvgIcon("package", 14)} إضافة من المخزن</button>
-          <button type="button" class="btn btn-ghost btn-xs" id="detailAddCustomPartBtn" style="border:1px solid var(--line);background:var(--paper2);">+ قطعة خارجية يدوية</button>
+          <button type="button" class="btn btn-ghost btn-xs" id="detailAddCustomPartBtn" style="border:1px solid var(--line);background:var(--paper2);">+ قطعة خارجية / فك / تدوير</button>
+          <button type="button" class="btn btn-amber btn-xs" id="detailRequestPartRfqBtn" title="طلب شراء قطعة غيار من المورد أو المشتريات">${getSvgIcon("download", 13)} طلب قطعة (RFQ)</button>
         </div>
       </div>
       <div id="detailSparePartsList" style="display:flex;flex-direction:column;gap:6px;">
@@ -362,20 +470,41 @@ async function openReceiptDetail(rawR){
 
     ${renderDeviceHistoryCard(r)}
 
-    <!-- Odoo 20 Interactive Filterable Chatter & Internal Note Composer -->
+    <!-- Odoo 20 Interactive Filterable Chatter, Activities, Field Diffs & Pinning -->
     <div class="odoo-chatter" id="detailChatterBox" style="margin-top:12px;">
-      <div class="odoo-chatter-tabs">
+      <div class="odoo-chatter-tabs" style="flex-wrap:wrap;">
         <span style="font-weight:800;font-size:12px;display:inline-flex;align-items:center;gap:5px;">${getSvgIcon('message', 13)} سجل النشاط (Chatter)</span>
         <button type="button" class="odoo-chatter-tab active" data-chatter-filter="all">الكل</button>
         <button type="button" class="odoo-chatter-tab" data-chatter-filter="notes">ملاحظات داخلية</button>
+        <button type="button" class="odoo-chatter-tab" data-chatter-filter="diff">تعديلات الحقول</button>
+        <button type="button" class="odoo-chatter-tab" data-chatter-filter="activity">أنشطة مجدولة</button>
         <button type="button" class="odoo-chatter-tab" data-chatter-filter="system">تحديثات وواتساب</button>
-        <span style="color:var(--ink-secondary);font-size:10.5px;margin-right:auto;">${r.updatedBy ? `آخر تعديل: ${escapeHtml(r.updatedBy)}` : ''}</span>
+        <button type="button" class="btn btn-xs btn-primary" id="detailScheduleActBtn" style="margin-right:auto;font-size:10.5px;padding:2px 8px;">+ جدولة نشاط</button>
       </div>
-      <div id="detailChatterFeed" style="padding:10px 12px;display:flex;flex-direction:column;gap:6px;max-height:170px;overflow-y:auto;font-size:11.5px;">
+      <div id="detailChatterFeed" style="padding:10px 12px;display:flex;flex-direction:column;gap:6px;max-height:210px;overflow-y:auto;font-size:11.5px;">
         ${typeof formatWaLastNotificationLine === 'function' ? `<div class="chatter-ev" data-ev-cat="system" id="detailWaChatterLine" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;"><span>${formatWaLastNotificationLine(r.id)}</span>${(typeof getLastWaNotificationFor==='function' && typeof confirmLastWaNotificationSent==='function' && (()=>{ const l = getLastWaNotificationFor(r.id); return l && (l.deliveryState||'opened')!=='confirmed'; })()) ? `<button type="button" class="btn btn-xs btn-ghost" id="detailConfirmWaSentBtn" style="color:#047857;border:1px solid #86efac;padding:1px 7px;font-size:10px;font-weight:700;">تأكيد تم الإرسال ✓</button>` : ''}</div>` : ''}
         ${r.customerApproval && r.customerApproval.approved ? `<div class="chatter-ev" data-ev-cat="system" style="color:#047857;">✅ موافقة عميل موثقة: <b>${escapeHtml(r.customerApproval.approverName||'')}</b> (${escapeHtml(r.customerApproval.channel||'')}) — ${Number(r.customerApproval.approvedCost||0).toLocaleString()} ج.م</div>` : ''}
         ${r.completedAt ? `<div class="chatter-ev" data-ev-cat="system" style="color:var(--primary);">✔ اكتمل الإصلاح في: <span class="mono">${cleanDate(r.completedAt)}</span></div>` : ''}
-        <div class="chatter-ev" data-ev-cat="notes" id="detailChatterNotesBlock" style="color:var(--ink-secondary);border-top:1px dashed var(--line);padding-top:5px;white-space:pre-wrap;${r.notes ? '' : 'display:none;'}"><b>ملاحظات داخلية:</b>\n${escapeHtml(r.notes || '')}</div>
+        ${(Array.isArray(r.activities) ? r.activities.filter(a => a && !a.done) : []).map(a => `
+          <div class="chatter-ev" data-ev-cat="activity" style="display:flex;justify-content:space-between;align-items:center;gap:6px;background:rgba(113,75,103,0.06);border:1px solid rgba(113,75,103,0.2);padding:5px 8px;border-radius:6px;">
+            <span>⏰ <b>${escapeHtml(a.title)}</b> — الموعد: <span class="mono">${escapeHtml(a.dueDate)}</span> (${escapeHtml(a.assignee || '')})</span>
+            <button type="button" class="btn btn-xs btn-green detail-chatter-act-done" data-aid="${escapeHtml(a.id)}" style="padding:1px 7px;font-size:10px;">تم ✓</button>
+          </div>
+        `).join('')}
+        ${(Array.isArray(r.chatterEvents) ? r.chatterEvents : []).map(ev => {
+          const catMap = ev.cat === 'note' ? 'notes' : (ev.cat === 'diff' ? 'diff' : (ev.cat === 'activity' ? 'activity' : 'system'));
+          return `
+            <div class="chatter-ev" data-ev-cat="${catMap}" style="display:flex;justify-content:space-between;align-items:flex-start;gap:6px;padding:4px 6px;border-radius:5px;background:${ev.pinned ? 'rgba(245,158,11,0.1)' : 'transparent'};border-bottom:1px dashed var(--line);">
+              <div>
+                <span style="font-size:10px;color:var(--ink-secondary);" class="mono">${cleanDate(ev.at)}</span>
+                <b style="margin:0 4px;">${escapeHtml(ev.author || '')}:</b>
+                <span>${escapeHtml(ev.text || '')}</span>
+              </div>
+              <button type="button" class="btn btn-ghost btn-xs detail-chatter-pin-btn" data-evid="${escapeHtml(ev.id)}" title="${ev.pinned ? 'إلغاء التثبيت' : 'تثبيت الملاحظة أعلى الإيصال'}" style="padding:0 5px;font-size:11px;opacity:${ev.pinned ? '1' : '0.45'};">📌</button>
+            </div>
+          `;
+        }).join('')}
+        <div class="chatter-ev" data-ev-cat="notes" id="detailChatterNotesBlock" style="color:var(--ink-secondary);border-top:1px dashed var(--line);padding-top:5px;white-space:pre-wrap;${r.notes ? '' : 'display:none;'}"><b>ملاحظات إضافية:</b>\n${escapeHtml(r.notes || '')}</div>
       </div>
       <div class="odoo-chatter-composer">
         <input type="text" id="detailChatterNoteInp" placeholder="أضف ملاحظة داخلية للفريق (تُحفظ باسمك وتاريخ اليوم)...">
@@ -486,20 +615,21 @@ async function openReceiptDetail(rawR){
     const txt = noteInp ? noteInp.value.trim() : '';
     if(!txt) return;
     const author = (state.user && state.user.name) || 'موظف';
-    const stamp = new Date().toLocaleDateString('ar-EG') + ' ' + new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
-    const line = `[${stamp} — ${author}]: ${txt}`;
-    r.notes = r.notes ? (r.notes + '\n' + line) : line;
+    if (typeof appendChatterEvent === 'function') {
+      appendChatterEvent(r, { cat: 'note', author, text: txt, pinned: false });
+    } else {
+      const stamp = new Date().toLocaleDateString('ar-EG') + ' ' + new Date().toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+      const line = `[${stamp} — ${author}]: ${txt}`;
+      r.notes = r.notes ? (r.notes + '\n' + line) : line;
+    }
     r.updatedBy = author;
     r.updatedAt = new Date().toISOString();
     noteInp.value = '';
-    const notesBlock = overlay.querySelector('#detailChatterNotesBlock');
-    if(notesBlock){
-      notesBlock.style.display = '';
-      notesBlock.innerHTML = '<b>ملاحظات داخلية:</b>\n' + escapeHtml(r.notes);
-    }
     try {
       await saveReceiptRemote(r);
       showToast('تم حفظ الملاحظة الداخلية في سجل النشاط', 'success', 2000);
+      overlay.remove();
+      openReceiptDetail(r);
     } catch(err){
       showToast('حُفظت الملاحظة محلياً (سيتم مزامنتها لاحقاً)', 'warning', 2200);
     }
@@ -508,6 +638,65 @@ async function openReceiptDetail(rawR){
   if(noteInp){
     noteInp.onkeydown = (e) => {
       if(e.key === 'Enter'){ e.preventDefault(); submitChatterNote(); }
+    };
+  }
+
+  // Schedule Activity, Complete Activity, Pin Chatter Note, Timer, Handoff, Outsource, Convert Time
+  const schedActBtn = overlay.querySelector('#detailScheduleActBtn');
+  if (schedActBtn && typeof openActivitySchedulerModal === 'function') {
+    schedActBtn.onclick = () => openActivitySchedulerModal(r, () => { overlay.remove(); openReceiptDetail(r); });
+  }
+  overlay.querySelectorAll('.detail-chatter-act-done').forEach(btn => {
+    btn.onclick = async () => {
+      const target = (r.activities || []).find(a => a.id === btn.dataset.aid);
+      if (target) {
+        target.done = true;
+        target.doneAt = new Date().toISOString();
+        target.doneBy = (state.user && state.user.name) || 'موظف';
+        if (typeof appendChatterEvent === 'function') {
+          appendChatterEvent(r, { cat: 'activity', author: target.doneBy, text: `تم إنجاز النشاط: ${target.title}` });
+        }
+        await saveReceiptRemote(r);
+        showToast('تم إغلاق النشاط بنجاح', 'success');
+        overlay.remove();
+        openReceiptDetail(r);
+      }
+    };
+  });
+  overlay.querySelectorAll('.detail-chatter-pin-btn').forEach(btn => {
+    btn.onclick = async () => {
+      const ev = (r.chatterEvents || []).find(e => e.id === btn.dataset.evid);
+      if (ev) {
+        ev.pinned = !ev.pinned;
+        await saveReceiptRemote(r);
+        showToast(ev.pinned ? 'تم تثبيت الملاحظة أعلى الإيصال' : 'تم إلغاء تثبيت الملاحظة', 'info', 1800);
+        overlay.remove();
+        openReceiptDetail(r);
+      }
+    };
+  });
+  const benchTimerBtn = overlay.querySelector('#detailBenchTimerBtn');
+  if (benchTimerBtn && typeof toggleBenchTimer === 'function') {
+    benchTimerBtn.onclick = () => toggleBenchTimer(r, () => { overlay.remove(); openReceiptDetail(r); });
+  }
+  const handoffBtn = overlay.querySelector('#detailHandoffBtn');
+  if (handoffBtn && typeof openTechHandoffModal === 'function') {
+    handoffBtn.onclick = () => openTechHandoffModal(r, () => { overlay.remove(); openReceiptDetail(r); });
+  }
+  const outsourceBtn = overlay.querySelector('#detailOutsourceBtn');
+  if (outsourceBtn && typeof openOutsourceRepairModal === 'function') {
+    outsourceBtn.onclick = () => openOutsourceRepairModal(r, () => { overlay.remove(); openReceiptDetail(r); });
+  }
+  const convertTimerBtn = overlay.querySelector('#detailConvertTimerBtn');
+  if (convertTimerBtn) {
+    convertTimerBtn.onclick = () => {
+      const hourlyRate = Number((state.settings && state.settings.defaultHourlyLaborRate) || 150);
+      const hrs = Math.max(0.25, Math.round((totalSessionMins / 60) * 4) / 4);
+      const computedPrice = Math.round(hrs * hourlyRate);
+      detailServiceItems.push({ desc: `أجور عمل فني (${totalSessionMins} دقيقة × ${hourlyRate} ج.م/ساعة)`, price: computedPrice });
+      renderDetailServiceItems();
+      recalcDetailFinances('serviceItem');
+      showToast(`تمت إضافة بند خدمة بقيمة ${computedPrice.toLocaleString()} ج.م — اضغط حفظ للاعتماد`, 'success');
     };
   }
 
@@ -615,7 +804,6 @@ async function openReceiptDetail(rawR){
   let detailSpareParts = (Array.isArray(r.partsList) && r.partsList.length)
     ? JSON.parse(JSON.stringify(r.partsList))
     : [];
-  const initiallyDeductedParts = detailSpareParts.filter(p => p.isStockDeducted && p.itemId);
 
   function recalcDetailFinances(fromSource){
     const sumSvc = detailServiceItems.reduce((acc, cur) => acc + (parseFloat(toEngDigits(cur.price)) || 0), 0);
@@ -633,16 +821,24 @@ async function openReceiptDetail(rawR){
     }
     const otherVal = parseFloat(toEngDigits(overlay.querySelector('#eOtherAmount')?.value || '0')) || 0;
 
-    // Calculate spare parts (sell price to client and cost price to shop)
-    // Fall back to costPrice/purchasePrice when sellPrice is absent (e.g. intake receipts created before sellPrice)
-    const partsSellTotal = detailSpareParts.reduce((acc, cur) => {
-      const sp = (cur.sellPrice != null && cur.sellPrice !== '') ? parseFloat(toEngDigits(cur.sellPrice)) : (parseFloat(toEngDigits(cur.costPrice || cur.purchasePrice)) || 0);
-      return acc + ((isNaN(sp) ? 0 : sp) * (Number(cur.qty || 1)));
-    }, 0);
-    const partsCostTotal = detailSpareParts.reduce((acc, cur) => {
-      const cp = parseFloat(toEngDigits(cur.costPrice != null ? cur.costPrice : cur.purchasePrice)) || 0;
-      return acc + (cp * (Number(cur.qty || 1)));
-    }, 0);
+    // Tri-Mode Spare Parts Calculation (add bills customer; remove/recycle = 0 customer charge)
+    const partsTotals = (typeof computeReceiptPartsTotals === 'function')
+      ? computeReceiptPartsTotals(detailSpareParts)
+      : {
+        sellTotal: detailSpareParts.reduce((acc, cur) => {
+          if (cur.opType === 'remove' || cur.opType === 'recycle') return acc;
+          const sp = (cur.sellPrice != null && cur.sellPrice !== '') ? parseFloat(toEngDigits(cur.sellPrice)) : (parseFloat(toEngDigits(cur.costPrice || cur.purchasePrice)) || 0);
+          return acc + ((isNaN(sp) ? 0 : sp) * (Number(cur.qty || 1)));
+        }, 0),
+        buyCostTotal: detailSpareParts.reduce((acc, cur) => {
+          if (cur.opType === 'remove' || cur.opType === 'recycle') return acc;
+          const cp = parseFloat(toEngDigits(cur.costPrice != null ? cur.costPrice : cur.purchasePrice)) || 0;
+          return acc + (cp * (Number(cur.qty || 1)));
+        }, 0),
+        recycledValue: 0
+      };
+    const partsSellTotal = partsTotals.sellTotal;
+    const partsCostTotal = partsTotals.buyCostTotal;
     r.partsCost = partsSellTotal;
     r.partsBuyCost = partsCostTotal;
 
@@ -663,7 +859,14 @@ async function openReceiptDetail(rawR){
     const otherDisplay = overlay.querySelector('#eOtherDisplay');
     if(otherDisplay) otherDisplay.value = otherVal;
 
-    const totalDue = costVal + partsSellTotal + otherVal;
+    const isWarrantyChecked = Boolean(overlay.querySelector('#eIsUnderWarranty')?.checked);
+    const absorbHint = overlay.querySelector('#eWarrantyAbsorbHint');
+    if(absorbHint){
+      absorbHint.style.display = isWarrantyChecked ? '' : 'none';
+      absorbHint.textContent = `تكلفة ممتصة (5103): ${partsCostTotal.toLocaleString()} ج.م`;
+    }
+
+    const totalDue = isWarrantyChecked ? 0 : (costVal + partsSellTotal + otherVal);
     const effectivePaid = Math.max(0, depositVal - refundedVal);
     const currentRem = Math.max(0, (typeof round2 === 'function' ? round2(totalDue - effectivePaid) : (totalDue - effectivePaid)));
 
@@ -696,51 +899,72 @@ async function openReceiptDetail(rawR){
     if(summaryBox) summaryBox.style.display = 'flex';
 
     list.innerHTML = detailSpareParts.map((part, idx) => {
+      const opType = part.opType || 'add';
       const invItem = part.itemId ? (state.inventory || []).find(x => x.ID === part.itemId) : null;
       const currentStock = invItem ? Number(invItem.Quantity || 0) : null;
-      const stockBadge = (currentStock !== null)
-        ? `<span class="badge" style="background:${currentStock > 0 ? '#dcfce7' : '#fee2e2'};color:${currentStock > 0 ? '#166534' : '#991b1b'};font-size:10.5px;padding:2px 6px;">مخزن: ${currentStock}</span>`
-        : `<span class="badge" style="background:#f1f5f9;color:#475569;font-size:10.5px;padding:2px 6px;">قطعة خارجية</span>`;
+      const stockBadge = opType === 'recycle'
+        ? `<span class="badge" style="background:#dcfce7;color:#166534;font-size:10px;padding:2px 6px;">♻️ تدوير للمخزن</span>`
+        : (opType === 'remove'
+          ? `<span class="badge" style="background:#fef3c7;color:#92400e;font-size:10px;padding:2px 6px;">🔧 فك فقط</span>`
+          : ((currentStock !== null)
+            ? `<span class="badge" style="background:${currentStock > 0 ? '#dcfce7' : '#fee2e2'};color:${currentStock > 0 ? '#166534' : '#991b1b'};font-size:10.5px;padding:2px 6px;">مخزن: ${currentStock}</span>`
+            : `<span class="badge" style="background:#f1f5f9;color:#475569;font-size:10.5px;padding:2px 6px;">قطعة خارجية</span>`));
 
       const partSellUnit = (part.sellPrice != null && part.sellPrice !== '') ? Number(part.sellPrice) : Number(part.costPrice || part.purchasePrice || 0);
-      const partTotal = (Number(part.qty || 1) * partSellUnit);
+      const partTotal = opType === 'add' ? (Number(part.qty || 1) * partSellUnit) : 0;
 
       return `
-        <div style="display:flex;gap:6px;align-items:center;background:var(--paper2);padding:7px 10px;border-radius:var(--radius-xs);border:1px solid var(--line);flex-wrap:wrap;">
+        <div style="display:flex;gap:6px;align-items:center;background:var(--paper2);padding:7px 10px;border-radius:var(--radius-xs);border:1px solid ${opType==='recycle'?'#86efac':(opType==='remove'?'#fde68a':'var(--line)')};flex-wrap:wrap;">
           <span style="font-size:11px;color:var(--ink-secondary);font-weight:bold;width:18px;text-align:center;">${idx + 1}</span>
-          <div style="flex:3;min-width:170px;display:flex;align-items:center;gap:6px;">
+          <select class="detail-part-optype" data-idx="${idx}" style="padding:4px 4px;font-size:11px;font-weight:800;max-width:108px;" title="نوع حركة القطعة (Odoo 20 Tri-Mode)">
+            <option value="add" ${opType==='add'?'selected':''}>➕ تركيب (Add)</option>
+            <option value="remove" ${opType==='remove'?'selected':''}>➖ فك (Remove)</option>
+            <option value="recycle" ${opType==='recycle'?'selected':''}>♻️ تدوير (Recycle)</option>
+          </select>
+          <div style="flex:2.6;min-width:160px;display:flex;align-items:center;gap:5px;">
             <input type="text" class="detail-part-name" data-idx="${idx}" value="${escapeHtml(part.name || '')}" placeholder="اسم القطعة وموديلها..." style="flex:1;padding:5px 8px;font-size:12px;font-weight:700;">
             ${stockBadge}
           </div>
-          <div style="display:flex;align-items:center;gap:3px;min-width:92px;">
+          <input type="text" class="detail-part-serial mono" data-idx="${idx}" value="${escapeHtml(part.partSerial || '')}" placeholder="سيريال/دفعة القطعة" style="width:115px;padding:4px 6px;font-size:11px;" title="سيريال القطعة لمطابقة الضمان">
+          <div style="display:flex;align-items:center;gap:3px;min-width:85px;">
             <select class="detail-part-tier" data-idx="${idx}" style="padding:4px 3px;font-size:11px;font-weight:700;" title="جودة القطعة">
-              ${['أصلي','وكالة','فرز أول','تجاري'].map(tr => `<option value="${escapeHtml(tr)}" ${(part.qualityTier||'فرز أول')===tr?'selected':''}>${escapeHtml(tr)}</option>`).join('')}
+              ${['أصلي','وكالة','فرز أول','تجاري','مستعمل تقطيع'].map(tr => `<option value="${escapeHtml(tr)}" ${(part.qualityTier||'فرز أول')===tr?'selected':''}>${escapeHtml(tr)}</option>`).join('')}
             </select>
           </div>
-          <div style="display:flex;align-items:center;gap:3px;flex:1;min-width:70px;">
+          <div style="display:flex;align-items:center;gap:3px;width:68px;">
             <label style="font-size:10px;color:var(--ink-secondary);">كمية:</label>
             <input type="number" min="1" step="1" class="detail-part-qty" data-idx="${idx}" value="${part.qty || 1}" style="width:100%;padding:5px 4px;text-align:center;font-size:12px;font-weight:bold;">
           </div>
-          <div style="display:flex;align-items:center;gap:3px;flex:1.2;min-width:90px;">
-            <label style="font-size:10px;color:var(--ink-secondary);">بيع:</label>
-            <input type="number" min="0" step="any" class="detail-part-price" data-idx="${idx}" value="${partSellUnit}" placeholder="0" style="width:100%;padding:5px 4px;font-size:12px;font-weight:bold;color:var(--primary);">
-            <span style="font-size:10px;color:var(--ink-secondary);">ج.م</span>
-          </div>
-          <div style="display:flex;align-items:center;gap:3px;flex:1.4;min-width:105px;">
-            <label style="font-size:10px;color:var(--ink-secondary);">ضمان:</label>
-            <select class="detail-part-warranty" data-idx="${idx}" style="width:100%;padding:4px 3px;font-size:11px;font-weight:700;">
-              <option value="0" ${Number(part.warrantyDays) === 0 ? 'selected' : ''}>بدون ضمان</option>
-              <option value="14" ${Number(part.warrantyDays) === 14 ? 'selected' : ''}>14 يوم تجربة</option>
-              <option value="30" ${Number(part.warrantyDays) === 30 || !part.warrantyDays ? 'selected' : ''}>شهر (30 يوم) - الافتراضي</option>
-              <option value="90" ${Number(part.warrantyDays) === 90 ? 'selected' : ''}>3 أشهر</option>
-              <option value="180" ${Number(part.warrantyDays) === 180 ? 'selected' : ''}>6 أشهر</option>
-              <option value="365" ${Number(part.warrantyDays) === 365 ? 'selected' : ''}>سنة كاملة</option>
+          ${opType === 'add' ? `
+            <div style="display:flex;align-items:center;gap:3px;width:94px;">
+              <label style="font-size:10px;color:var(--ink-secondary);">بيع:</label>
+              <input type="number" min="0" step="any" class="detail-part-price" data-idx="${idx}" value="${partSellUnit}" placeholder="0" style="width:100%;padding:5px 4px;font-size:12px;font-weight:bold;color:var(--primary);">
+            </div>
+            <div style="display:flex;align-items:center;gap:3px;width:104px;">
+              <select class="detail-part-warranty" data-idx="${idx}" style="width:100%;padding:4px 3px;font-size:11px;font-weight:700;">
+                <option value="0" ${Number(part.warrantyDays) === 0 ? 'selected' : ''}>بدون ضمان</option>
+                <option value="14" ${Number(part.warrantyDays) === 14 ? 'selected' : ''}>14 يوم تجربة</option>
+                <option value="30" ${Number(part.warrantyDays) === 30 || !part.warrantyDays ? 'selected' : ''}>شهر (30 يوم)</option>
+                <option value="90" ${Number(part.warrantyDays) === 90 ? 'selected' : ''}>3 أشهر</option>
+                <option value="180" ${Number(part.warrantyDays) === 180 ? 'selected' : ''}>6 أشهر</option>
+                <option value="365" ${Number(part.warrantyDays) === 365 ? 'selected' : ''}>سنة كاملة</option>
+              </select>
+            </div>
+          ` : (opType === 'recycle' ? `
+            <div style="display:flex;align-items:center;gap:3px;width:115px;">
+              <label style="font-size:10px;color:#166534;">قيمة تقديرية:</label>
+              <input type="number" min="0" step="any" class="detail-part-cost" data-idx="${idx}" value="${Number(part.costPrice || 0)}" placeholder="0" style="width:100%;padding:4px;font-size:11.5px;font-weight:700;color:#166534;">
+            </div>
+          ` : `
+            <select class="detail-part-disp" data-idx="${idx}" style="padding:4px;font-size:11px;font-weight:700;">
+              <option value="return_to_customer" ${(part.removeDisposition||'return_to_customer')==='return_to_customer'?'selected':''}>تسليم التالف للعميل</option>
+              <option value="scrap" ${part.removeDisposition==='scrap'?'selected':''}>خردة / إعدام بالورشة</option>
             </select>
+          `)}
+          <div style="font-size:11.5px;font-weight:800;color:${opType==='add'?'var(--green)':'var(--ink-secondary)'};min-width:60px;text-align:left;">
+            ${opType === 'add' ? `${partTotal.toLocaleString()} ج.م` : '0 ج.م'}
           </div>
-          <div style="font-size:11.5px;font-weight:800;color:var(--green);min-width:65px;text-align:left;">
-            ${partTotal.toLocaleString()} ج.م
-          </div>
-          <button type="button" class="btn btn-ghost btn-xs detail-part-del-btn" data-idx="${idx}" title="حذف هذه القطعة" style="color:var(--red);padding:4px 6px;">&times;</button>
+          <button type="button" class="btn btn-ghost btn-xs detail-part-del-btn" data-idx="${idx}" title="حذف أو تحويل لمرتجع تالف RMA" style="color:var(--red);padding:4px 6px;">&times;</button>
         </div>
       `;
     }).join('');
@@ -780,6 +1004,37 @@ async function openReceiptDetail(rawR){
         if(detailSpareParts[idx]) detailSpareParts[idx].qualityTier = e.target.value;
       };
     });
+    overlay.querySelectorAll('.detail-part-optype').forEach(sel => {
+      sel.onchange = (e) => {
+        const idx = Number(e.target.dataset.idx);
+        if(detailSpareParts[idx]){
+          detailSpareParts[idx].opType = e.target.value;
+          if(e.target.value !== 'add') detailSpareParts[idx].sellPrice = 0;
+          renderDetailSpareParts();
+        }
+      };
+    });
+    overlay.querySelectorAll('.detail-part-serial').forEach(inp => {
+      inp.oninput = (e) => {
+        const idx = Number(e.target.dataset.idx);
+        if(detailSpareParts[idx]) detailSpareParts[idx].partSerial = e.target.value;
+      };
+    });
+    overlay.querySelectorAll('.detail-part-cost').forEach(inp => {
+      inp.oninput = (e) => {
+        const idx = Number(e.target.dataset.idx);
+        if(detailSpareParts[idx]){
+          detailSpareParts[idx].costPrice = Number(e.target.value || 0);
+          recalcDetailFinances();
+        }
+      };
+    });
+    overlay.querySelectorAll('.detail-part-disp').forEach(sel => {
+      sel.onchange = (e) => {
+        const idx = Number(e.target.dataset.idx);
+        if(detailSpareParts[idx]) detailSpareParts[idx].removeDisposition = e.target.value;
+      };
+    });
     overlay.querySelectorAll('.detail-part-warranty').forEach(sel => {
       sel.onchange = (e) => {
         const idx = Number(e.target.dataset.idx);
@@ -791,23 +1046,36 @@ async function openReceiptDetail(rawR){
         const idx = Number(btn.dataset.idx);
         const removed = detailSpareParts[idx];
         if(!removed) return;
-        if(removed.isStockDeducted && removed.itemId){
-          try {
-            const rRes = await adjustInventoryQtyRemote(removed.itemId, Number(removed.qty || 1));
-            removed.isStockDeducted = false;
-            if(rRes && (rRes.queued || rRes.offline)){
-              showToast(`تمت جدولة إعادة ${removed.qty} من (${removed.name}) في طابور المزامنة`, 'warning');
-            } else {
-              showToast(`تمت إعادة ${removed.qty} من (${removed.name}) إلى رصيد المخزن`, 'info');
+        const doRemove = async (dest) => {
+          if(dest === 'restock' && removed.isStockDeducted && removed.itemId && (removed.opType || 'add') === 'add'){
+            try {
+              const rRes = await adjustInventoryQtyRemote(removed.itemId, Number(removed.qty || 1));
+              removed.isStockDeducted = false;
+              if(rRes && (rRes.queued || rRes.offline)){
+                showToast(`تمت جدولة إعادة ${removed.qty} من (${removed.name}) في طابور المزامنة`, 'warning');
+              } else {
+                showToast(`تمت إعادة ${removed.qty} من (${removed.name}) إلى رصيد المخزن`, 'info');
+              }
+            } catch(err){
+              console.error('Restock failed on part remove:', err);
+              showToast(`تعذرت إعادة (${removed.name}) للمخزن — لم يتم حذف البند`, 'error');
+              return;
             }
-          } catch(err){
-            console.error('Restock failed on part remove:', err);
-            showToast(`تعذرت إعادة (${removed.name}) للمخزن — لم يتم حذف البند`, 'error');
-            return;
+          } else if (dest === 'rma') {
+            removed._removedAsRma = true;
+            if (typeof appendChatterEvent === 'function') {
+              appendChatterEvent(r, { cat: 'comm', author: (state.user && state.user.name) || 'نظام', text: `تم تحويل القطعة (${removed.name}) إلى صندوق التالف / مرتجع مورد (DOA/RMA) دون إعادتها للمخزن السليم.` });
+            }
+            showToast(`تم تحويل (${removed.name}) لصندوق التالف ومرتجعات الموردين (RMA)`, 'warning');
           }
+          detailSpareParts.splice(idx, 1);
+          renderDetailSpareParts();
+        };
+        if((removed.opType || 'add') === 'add' && (removed.isStockDeducted || removed.itemId) && typeof openPartRemoveOrRmaModal === 'function'){
+          openPartRemoveOrRmaModal(removed, r, doRemove);
+        } else {
+          await doRemove('restock');
         }
-        detailSpareParts.splice(idx, 1);
-        renderDetailSpareParts();
       };
     });
   }
@@ -893,10 +1161,17 @@ async function openReceiptDetail(rawR){
     };
   }
 
+  const reqRfqBtn = overlay.querySelector('#detailRequestPartRfqBtn');
+  if(reqRfqBtn && typeof openPartRfqModal === 'function'){
+    reqRfqBtn.onclick = () => openPartRfqModal(null, r, () => { overlay.remove(); openReceiptDetail(r); });
+  }
+
   const eCostInp = overlay.querySelector('#eCost');
   if(eCostInp) eCostInp.oninput = () => recalcDetailFinances('costInput');
   const eOtherInp = overlay.querySelector('#eOtherAmount');
   if(eOtherInp) eOtherInp.oninput = () => recalcDetailFinances('otherInput');
+  const eWarChk = overlay.querySelector('#eIsUnderWarranty');
+  if(eWarChk) eWarChk.onchange = () => recalcDetailFinances('warrantyToggle');
 
   const custApprBtn = overlay.querySelector('#detailCustomerApprovalBtn');
   if(custApprBtn){
@@ -1282,15 +1557,35 @@ async function openReceiptDetail(rawR){
     }
     r.serviceItems = detailServiceItems.filter(it => (it.desc && it.desc.trim()) || Number(it.price) > 0);
     r.partsList = detailSpareParts;
-    r.partsCost = detailSpareParts.reduce((sum, p) => {
-      const sp = (p.sellPrice != null && p.sellPrice !== '') ? Number(p.sellPrice) : Number(p.costPrice || p.purchasePrice || 0);
-      return sum + (sp * Number(p.qty || 1));
-    }, 0);
-    r.partsBuyCost = detailSpareParts.reduce((sum, p) => sum + (Number(p.costPrice != null ? p.costPrice : p.purchasePrice || 0) * Number(p.qty || 1)), 0);
-    r.partsUsed = detailSpareParts.map(p => `${p.name} (x${p.qty||1})`).join('، ');
+    const pTotals = (typeof computeReceiptPartsTotals === 'function')
+      ? computeReceiptPartsTotals(detailSpareParts)
+      : {
+        sellTotal: detailSpareParts.reduce((sum, p) => (p.opType === 'remove' || p.opType === 'recycle') ? sum : sum + (((p.sellPrice != null && p.sellPrice !== '') ? Number(p.sellPrice) : Number(p.costPrice || p.purchasePrice || 0)) * Number(p.qty || 1)), 0),
+        buyCostTotal: detailSpareParts.reduce((sum, p) => (p.opType === 'remove' || p.opType === 'recycle') ? sum : sum + (Number(p.costPrice != null ? p.costPrice : p.purchasePrice || 0) * Number(p.qty || 1)), 0)
+      };
+    r.partsCost = pTotals.sellTotal;
+    r.partsBuyCost = pTotals.buyCostTotal;
+    r.partsUsed = detailSpareParts.map(p => `${p.name} (x${p.qty||1})${p.opType==='recycle'?' [تدوير]':(p.opType==='remove'?' [فك]':'')}`).join('، ');
     r.otherAccountDesc = (overlay.querySelector('#eOtherDesc')?.value || '').trim();
     r.otherAccountAmount = parseFloat(toEngDigits(overlay.querySelector('#eOtherAmount')?.value || '0')) || 0;
     r.cost = parseFloat(toEngDigits(overlay.querySelector('#eCost')?.value || '0')) || 0;
+    r.binLocation = (overlay.querySelector('#eBinLocation')?.value || '').trim();
+    r.priority = overlay.querySelector('#ePriority')?.value || 'normal';
+    r.team = overlay.querySelector('#eRepairTeam')?.value || '';
+    r.estimatedHours = Math.max(0.5, Number(overlay.querySelector('#eEstHours')?.value) || 2);
+    r.isUnderWarranty = Boolean(overlay.querySelector('#eIsUnderWarranty')?.checked);
+    // Collect Technical Bench Log
+    const benchLogObj = {
+      boardCode: (overlay.querySelector('#eBenchBoard')?.value || '').trim(),
+      psuBefore: (overlay.querySelector('#eBenchPsuBefore')?.value || '').trim(),
+      psuAfter: (overlay.querySelector('#eBenchPsuAfter')?.value || '').trim(),
+      shortedRail: (overlay.querySelector('#eBenchRail')?.value || '').trim(),
+      icReplaced: (overlay.querySelector('#eBenchIc')?.value || '').trim(),
+      biosFirmware: (overlay.querySelector('#eBenchBios')?.value || '').trim(),
+      actionTaken: (overlay.querySelector('#eBenchAction')?.value || '').trim()
+    };
+    if(r.device) r.device.benchLog = benchLogObj;
+    if(Array.isArray(r.devices) && r.devices[currentEditDevIdx]) r.devices[currentEditDevIdx].benchLog = benchLogObj;
     const wMonthsVal = Number(overlay.querySelector('#eWarrantyMonths')?.value != null ? overlay.querySelector('#eWarrantyMonths').value : 0);
     r.warrantyMonths = wMonthsVal;
     r.warrantyEnd = wMonthsVal > 0 ? (overlay.querySelector('#eWarrantyEnd')?.value || '') : '';
@@ -1303,7 +1598,7 @@ async function openReceiptDetail(rawR){
     r.updatedAt = new Date().toISOString();
   }
 
-  const runSaveEdit = async (skipApprovalCheck = false) => {
+  const runSaveEdit = async (skipApprovalCheck = false, skipQcCheck = false, skipDeliveryProtocol = false) => {
     collectEdits();
 
     const _canTransition = (typeof window !== 'undefined' && typeof window.canTransitionReceiptStatus === 'function')
@@ -1319,17 +1614,55 @@ async function openReceiptDetail(rawR){
       openCustomerApprovalModal(r, async (appr)=>{
         recordAuditLog('اعتماد موافقة العميل', 'صيانة', `تم تسجيل موافقة العميل (${appr.approverName}) عبر [${appr.channel}] بتكلفة ${appr.approvedCost} ج.م للإيصال #${r.receiptNumber}`, r.id);
         showToast('تم تسجيل موافقة العميل بنجاح، جاري استكمال الحفظ...', 'info');
-        await runSaveEdit(true);
+        await runSaveEdit(true, skipQcCheck, skipDeliveryProtocol);
       }, ()=>{
         showToast(`لا يمكن تحويل الجهاز إلى «${r.status}» دون توثيق موافقة العميل المعتمدة`, 'warning');
       });
       return;
     }
 
-    // Deduct un-deducted inventory parts (with explicit error warning)
+    // بوابة فحص الجودة الإلزامية قبل التحويل إلى «مكتمل» (Post-Repair QC Gate)
+    if(!skipQcCheck && r.status === 'مكتمل' && initialStatus !== 'مكتمل' && (!r.qcReport || !r.qcReport.passed) && typeof openPostRepairQcModal === 'function'){
+      openPostRepairQcModal(r, async () => {
+        await runSaveEdit(true, true, skipDeliveryProtocol);
+      }, () => {
+        showToast('لم يتم اعتماد فحص الجودة — أُلغي تحويل الإيصال إلى مكتمل', 'info');
+      });
+      return;
+    }
+
+    // بروتوكول التسليم الآمن + مسح كلمة المرور + بدء الضمان من تاريخ التسليم الفعلي
+    if(!skipDeliveryProtocol && r.status === 'تم التسليم' && initialStatus !== 'تم التسليم' && typeof openSecureDeliveryProtocolModal === 'function'){
+      openSecureDeliveryProtocolModal(r, async () => {
+        await runSaveEdit(true, true, true);
+      });
+      return;
+    }
+
+    // Record Field Audit Diffs & Stage Transition History
+    if(typeof computeReceiptFieldDiffs === 'function' && typeof appendChatterEvent === 'function'){
+      const diffs = computeReceiptFieldDiffs(initialReceiptSnap, r);
+      diffs.forEach(d => {
+        appendChatterEvent(r, {
+          cat: 'diff',
+          author: (state.user && state.user.name) || 'نظام',
+          text: `تعديل ${d.label}: ${d.from} ← ${d.to}`
+        });
+      });
+    }
+    if(r.status !== initialStatus && typeof recordReceiptStageTransition === 'function'){
+      recordReceiptStageTransition(r, r.status, (state.user && state.user.name) || 'نظام');
+    }
+    if(r.status === 'تم التسليم' && initialStatus !== 'تم التسليم'){
+      if(typeof wipeReceiptCredentialsOnDelivery === 'function') wipeReceiptCredentialsOnDelivery(r);
+      if(typeof anchorWarrantyFromDelivery === 'function') anchorWarrantyFromDelivery(r);
+    }
+
+    // Tri-Mode Inventory Sync (add -> deduct, remove -> skip, recycle -> add to recycled warehouse)
     let stockFailed = 0;
     for(const p of detailSpareParts){
-      if(p.itemId && !p.isStockDeducted){
+      const opType = p.opType || 'add';
+      if(opType === 'add' && p.itemId && !p.isStockDeducted){
         try {
           await adjustInventoryQtyRemote(p.itemId, -Number(p.qty || 1));
           p.isStockDeducted = true;
@@ -1337,20 +1670,36 @@ async function openReceiptDetail(rawR){
           stockFailed++;
           console.warn('Error deducting stock for part:', p.name, e);
         }
-      }
-    }
-    // Restock any removed initially deducted parts
-    for(const initP of initiallyDeductedParts){
-      const stillPresent = detailSpareParts.some(p => (initP.id && p.id === initP.id) || (p.itemId === initP.itemId && p.isStockDeducted));
-      if(!stillPresent){
+      } else if(opType === 'recycle' && !p.isStockDeducted){
         try {
-          await adjustInventoryQtyRemote(initP.itemId, Number(initP.qty || 1));
+          if(p.itemId){
+            await adjustInventoryQtyRemote(p.itemId, Number(p.qty || 1));
+          } else if(typeof saveInventoryItemRemote === 'function'){
+            const recItem = {
+              ID: 'rec_' + Date.now() + '_' + Math.floor(Math.random() * 1000),
+              Name: (p.name || 'قطعة تقطيع') + ' (تدوير)',
+              Category: 'صيانة',
+              Warehouse: 'قطع مستعملة / تدوير',
+              Quantity: Number(p.qty || 1),
+              MinQty: 0,
+              PurchasePrice: Number(p.costPrice || 0),
+              SellPrice: Number(p.sellPrice || p.costPrice || 0),
+              Barcode: p.partSerial || ('RCY-' + Date.now().toString().slice(-5)),
+              Notes: `تدوير من إيصال #${r.receiptNumber}`
+            };
+            if(Array.isArray(state.inventory)) state.inventory.push(recItem);
+            await saveInventoryItemRemote(recItem);
+            p.itemId = recItem.ID;
+          }
+          p.isStockDeducted = true;
         } catch(e){
           stockFailed++;
-          console.warn('Error restocking removed part:', initP.name, e);
+          console.warn('Error recycling part into stock:', p.name, e);
         }
       }
     }
+    // Note: removed parts were already explicitly handled via Safe Restock vs RMA modal during deletion,
+    // so we do NOT blindly restock removed DOA parts here!
     if(stockFailed > 0){
       showToast(`تحذير: تعذرت مزامنة رصيد المخزن لـ (${stockFailed}) قطعة غيار`, 'warning');
     }
